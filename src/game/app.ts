@@ -319,7 +319,7 @@ export class App implements Actions, Host {
 		this.audio.resume();
 		this.audio.menu = mode === 'menu' || mode === 'result' || (mode === 'settings' && this.settingsFrom === 'menu');
 		this.audio.paused = mode === 'pause' || (mode === 'settings' && this.settingsFrom === 'pause');
-		this.menu.show(mode, { level: this.levelIndex, result: this.result });
+		this.menu.show(mode, { level: this.levelIndex, result: this.result, leg: this.tour ? this.tour.at + 1 : 0 });
 		// you can look around until the slow motion ends
 		if (mode !== 'play' && mode !== 'win') this.input.release();
 		this.quality.calm();

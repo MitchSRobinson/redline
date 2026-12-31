@@ -33,8 +33,6 @@ export async function openSite() {
 	const server = http.createServer((request, response) => {
 		if (request.url.startsWith('/api/')) return api(request, response);
 		const name = decodeURIComponent(new URL(request.url, 'http://x').pathname);
-		// there is no server behind the boards here: answer as a host does that only has files
-		if (name.startsWith('/api/')) return response.writeHead(200, { 'content-type': TYPES['.html'] }).end();
 		const file = path.join(SITE, name === '/' ? 'index.html' : name);
 		if (!file.startsWith(SITE) || !fs.existsSync(file)) return response.writeHead(404).end();
 		response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });

@@ -88,7 +88,7 @@ export class Menu implements Around {
 	}
 
 	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there. */
-	show(mode: Mode, data: { level?: number; result?: Result } = {}) {
+	show(mode: Mode, data: { level?: number; result?: Result; leg?: number } = {}) {
 		const from = this.screen;
 		const { level = 0 } = data;
 		this.result.hide();
@@ -97,6 +97,7 @@ export class Menu implements Around {
 			this.go(this.settings);
 		} else if (mode === 'pause') {
 			this.pause.level = level;
+			this.pause.leg = data.leg ?? 0;
 			this.go(this.pause, from === this.settings ? this.pause.settingsRow : 0);
 		} else if (mode === 'result') {
 			this.result.set(data.result!);

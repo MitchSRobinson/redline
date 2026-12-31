@@ -1,6 +1,6 @@
 import type { Actions, Result } from '../game/actions.ts';
 import { myName } from '../game/online.ts';
-import { isOpen, record, seriesBoard } from '../game/records.ts';
+import { isOpen } from '../game/records.ts';
 import { clock, gap, settings } from '../game/settings.ts';
 import { LEVELS, SERIES, placeOf } from '../levels/index.ts';
 import { nextMedal } from '../levels/medals.ts';
@@ -157,7 +157,7 @@ export class ResultScreen implements Screen {
 			const { rank, total } = standing.judged;
 			big = `#${rank}`;
 			small = `OF ${total}`;
-			if (firstOnBoards()) small += `\nON THE BOARD AS ${myName()}.\nCHANGE IT IN SETTINGS.`;
+			if (standing.first) small += `\nON THE BOARD AS ${myName()}.\nCHANGE IT IN SETTINGS.`;
 		}
 		box.className = `standing ${state}`;
 		box.style.setProperty('--letters', String(big.length));
@@ -248,8 +248,3 @@ const REFUSED: Record<string, string> = {
 	copied: 'THIS RUN IS ON THE BOARD\nUNDER ANOTHER NAME.',
 	invalid: 'THE BOARD COULD NOT\nCHECK THIS RUN.',
 };
-
-/** Is this the only board this player is on? Then they have not been told what they are called there. */
-const firstOnBoards = () =>
-	!settings.name &&
-	[...LEVELS.map(l => l.id), ...SERIES.map((_, i) => seriesBoard(i))].filter(b => record(b)?.sent).length <= 1;
