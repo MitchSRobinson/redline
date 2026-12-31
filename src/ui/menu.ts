@@ -1,68 +1,51 @@
 import type { Actions, Mode, Result } from '../game/actions.ts';
-import { isOpen, medalOfLevel, record } from '../game/records.ts';
-import { GHOSTS, clock, settings } from '../game/settings.ts';
-import { LEVELS, placeOf } from '../levels/index.ts';
-import { goalsOf, nextMedal } from '../levels/medals.ts';
-import { TIMES } from '../levels/times.ts';
 import { clamp } from '../sim/math.ts';
-import { caps, controls } from './controls.ts';
-import { Figures, Flash, add, setClass, setText } from './dom.ts';
-import './ui.css';
+import { BoardScreen } from './board.ts';
+import { controls } from './controls.ts';
+import { add, setClass } from './dom.ts';
+import { SeriesScreen, TitleScreen, Whereabouts } from './levels.ts';
+import './menu.css';
+import { PauseScreen } from './pause.ts';
+import { ResultScreen } from './result.ts';
+import type { Around, Row, Screen } from './screen.ts';
+import { SettingsScreen } from './settings_page.ts';
 
-export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'restart' | 'respawn';
-type Screen = 'menu' | 'pause' | 'settings' | 'result';
+export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'restart' | 'respawn' | 'board';
 
-/** RED / LINE / RED / LINE before the result appears: how long, and how long each word. */
-const CHANT_TIME = 1.75;
-const CHANT_BEAT = 0.29;
-/** Seconds the result takes to count up the time. */
-const COUNT_TIME = 0.8;
-/** The film behind the title changes once the selection has rested this long. */
-const PREVIEW_AFTER = 0.14;
 /** Seconds a chosen level may take before the menu says that it is loading. */
 const PATIENCE = 0.15;
 
-/** One row of a screen. */
-interface Row {
-	name: string;
-	/** Level number, in front of the name. */
-	number?: string;
-	/** Shown on the right. */
-	value?: () => string;
-	/** What choosing it does. */
-	run?: () => void;
-	/** Or, for a setting: step it by d, +1 or -1. */
-	change?: (d: number) => void;
-	/** Where it is in its range, 0..1, for settings that have one, and how to put it there. */
-	share?: () => number;
-	put?: (k: number) => void;
-	/** Or whether it is on, for a switch. */
-	on?: () => boolean;
-	locked?: boolean;
-	cls?: string;
-}
-
-/** Every menu screen: the title with its levels, pause, settings and the result. */
-export class Menu {
+/**
+ * The menus: which screen is up, its rows, and moving through them with keys, pad, mouse and fingers. What the screens
+ * show is in levels.ts, board.ts, result.ts, settings_page.ts and pause.ts.
+ */
+export class Menu implements Around {
 	/** A chosen level is on its way: until it is here, nothing else can be chosen. */
 	busy = false;
+	/** The row that is selected. */
+	sel = 0;
 
 	private readonly actions: Actions;
 	private readonly el: HTMLElement;
 	private readonly page: HTMLElement;
-	private readonly chant: Flash;
+	private readonly here: Whereabouts;
+	private readonly title: TitleScreen;
+	private readonly series: SeriesScreen;
+	private readonly boards: BoardScreen;
+	private readonly settings: SettingsScreen;
+	private readonly pause: PauseScreen;
+	private readonly result: ResultScreen;
 	private screen: Screen | null = null;
+	/** Where the settings were opened from. */
+	private before: Screen | null = null;
 	private rows: Row[] = [];
 	private rowEls: HTMLElement[] = [];
-	private sel = 0;
-	private level = 0;
-	private previewIn = -1;
-	/** The level being filmed behind the title. */
-	private filmed = -1;
-	private result: Result | null = null;
-	/** Seconds since the result was shown, chant included. */
-	private t = 0;
-	private count: Figures | null = null;
+	/** The text being typed, and its row. */
+	private typing: { input: HTMLInputElement; row: Row } | null = null;
+	/** Five levels are being run as one, which is what to come back to. */
+	private asSeries = false;
+	/** The levels have been up before. */
+	private beenHere = false;
 	/** Seconds spent busy. */
 	private waited = 0;
 	/** The names of the controls have changed since the page was built. */
@@ -76,7 +59,13 @@ export class Menu {
 		add(this.el, 'panel');
 		add(this.el, 'panel right');
 		this.page = add(this.el, 'page');
-		this.chant = new Flash(this.el, 0.74, 0.95);
+		this.here = new Whereabouts(actions);
+		this.boards = new BoardScreen(this, this.actions);
+		this.title = new TitleScreen(this.here, this.actions, this, () => this.go(this.series, this.series.at));
+		this.series = new SeriesScreen(this.here, this.actions, this, this.boards, this.title);
+		this.settings = new SettingsScreen(this, this.actions);
+		this.pause = new PauseScreen(this.actions);
+		this.result = new ResultScreen(this.el, this, this.actions, this.boards);
 		this.page.addEventListener('pointermove', this.hover);
 		// on all of the screen: a click anywhere cuts the chant short, when the page is not to be seen yet
 		this.el.addEventListener('click', this.click);
@@ -84,229 +73,166 @@ export class Menu {
 		this.page.addEventListener('pointerdown', this.drag);
 		this.page.addEventListener('pointermove', this.drag);
 		// a click or tap selects by itself: only Tab may do it by moving the focus
-		this.page.addEventListener('mousedown', e => e.preventDefault());
+		this.page.addEventListener('mousedown', e => {
+			if (e.target !== this.typing?.input) e.preventDefault();
+		});
 		this.page.addEventListener('focusin', this.focus);
+		// Tab opens the board where there is one, and moves on through the rows everywhere else
+		this.el.addEventListener('keydown', e => {
+			if (e.code !== 'Tab' || e.shiftKey || e.repeat || !this.screen?.toBoard) return;
+			e.preventDefault();
+			this.key('board');
+		});
 		document.addEventListener('fullscreenchange', () => this.refresh());
 		controls.onChange(() => (this.stale = true));
 	}
 
-	/** Go to the screen for this mode, or put the menus away. `level` is the one to select on the title. */
+	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there. */
 	show(mode: Mode, data: { level?: number; result?: Result } = {}) {
 		const from = this.screen;
-		if (data.level !== undefined) this.level = data.level;
-		this.screen = mode === 'menu' || mode === 'pause' || mode === 'settings' || mode === 'result' ? mode : null;
-		this.chant.hide();
-		// a film still to come was for the screen before
-		this.previewIn = -1;
-		if (!this.screen) {
-			this.el.dataset.at = 'none';
-			return;
+		const { level = 0 } = data;
+		this.result.hide();
+		if (mode === 'settings') {
+			this.before = from;
+			this.go(this.settings);
+		} else if (mode === 'pause') {
+			this.pause.level = level;
+			this.go(this.pause, from === this.settings ? this.pause.settingsRow : 0);
+		} else if (mode === 'result') {
+			this.result.set(data.result!);
+			this.asSeries = !!data.result!.series;
+			this.go(this.result);
+		} else if (mode === 'menu') this.showLevels(from === this.settings ? this.before : from, from, level);
+		else {
+			this.stopTyping(true);
+			this.screen = null;
+			this.place();
 		}
-		this.sel = 0;
-		if (mode === 'menu') this.sel = this.filmed = this.level;
-		if (mode === 'result') {
-			this.result = data.result!;
-			this.level = this.result.level;
-			this.t = 0;
-			this.el.dataset.at = 'chant';
-			this.beat(0);
-		} else {
-			this.el.dataset.at = mode;
-		}
+	}
+
+	/** Back to where the player was among the levels: at first the title, and after a run the level that was run. */
+	private showLevels(was: Screen | null, from: Screen | null, level: number) {
+		this.result.look();
+		if (was === this.boards) was = this.boards.parent;
+		if (from === this.settings && was === this.title) return this.go(this.title, this.title.settingsRow);
+		if (was === this.series) return this.go(this.series, this.series.at);
+		if (was === this.title) return this.go(this.title, this.here.series);
+		this.here.at(level, this.asSeries);
+		if (this.beenHere) this.go(this.series, this.series.at);
+		else this.go(this.title, this.here.series);
+		this.beenHere = true;
+	}
+
+	go(screen: Screen, sel = 0) {
+		this.stopTyping(true);
+		this.screen = screen;
+		this.sel = sel;
 		this.build();
-		// back from the settings: their row is where you left
-		if (from === 'settings')
-			this.select(
-				this.rows.findIndex(r => r.name === 'SETTINGS'),
-				false,
-			);
+	}
+
+	redraw(screen: Screen, sel = this.sel) {
+		if (this.screen !== screen) return;
+		this.sel = sel;
+		this.build();
+	}
+
+	/** What the server says about the run on the result screen has changed. */
+	standingChanged() {
+		if (this.screen === this.result) this.result.standingChanged();
 	}
 
 	/** A key or button, already translated by Input. False while the menu does not listen. */
 	key(what: MenuKey): boolean {
-		if (!this.screen || this.busy) return false;
-		if (this.chanting) {
-			if (what === 'restart') this.actions.restart();
-			else if (what === 'ok') this.hush();
+		const { screen } = this;
+		if (!screen || this.busy) return false;
+		if (screen.deaf) {
+			if (what === 'restart') screen.restart?.();
+			else if (what === 'ok') screen.hush?.();
 			return false;
+		}
+		// a pad while a text is being typed
+		if (this.typing) {
+			this.stopTyping(what === 'back');
+			if (what === 'back' || what === 'ok') return true;
 		}
 		const row = this.rows[this.sel];
 		const n = this.rows.length;
 		if (what === 'down') this.select((this.sel + 1) % n);
 		else if (what === 'up') this.select((this.sel + n - 1) % n);
-		else if (what === 'left' || what === 'right') this.change(row, what === 'right' ? 1 : -1);
-		else if (what === 'ok') this.choose();
-		else if (what === 'restart') {
-			if (this.screen === 'result' || this.screen === 'pause') this.actions.restart();
-		} else if (what === 'respawn') {
-			if (this.screen === 'pause') this.actions.respawn();
-		} else if (this.screen === 'pause') this.actions.resume();
-		else if (this.screen === 'settings') this.actions.closeSettings();
-		else if (this.screen === 'result') this.actions.toMenu();
+		else if (what === 'left' || what === 'right') {
+			const d = what === 'right' ? 1 : -1;
+			if (row.change) this.change(row, d);
+			else screen.aside?.(d);
+		} else if (what === 'ok') this.choose();
+		else if (what === 'restart') screen.restart?.();
+		else if (what === 'respawn') screen.respawn?.();
+		else if (what === 'board') screen.toBoard?.();
+		else screen.back();
 		return true;
 	}
 
 	update(dt: number) {
 		if (!this.screen) return;
-		if (this.stale) this.build();
+		if (this.stale && !this.typing) this.build();
 		this.waited = this.busy ? this.waited + dt : 0;
 		setClass(this.page, 'loading', this.waited > PATIENCE);
-		if (!this.busy && this.previewIn > 0 && (this.previewIn -= dt) <= 0) {
-			this.filmed = this.sel;
-			this.actions.preview(this.sel);
-		}
-		if (this.screen === 'result') this.tickResult(dt);
+		if (!this.busy) this.screen.update?.(dt);
+		this.place();
 	}
 
-	// --- rows --------------------------------------------------------------------
-	private list(screen: Screen): Row[] {
-		const { actions } = this;
-		if (screen === 'pause') {
-			return [
-				{ name: 'RESUME', run: () => actions.resume() },
-				{ name: 'LAST CHECKPOINT', run: () => actions.respawn() },
-				{ name: 'RESTART', run: () => actions.restart() },
-				{ name: 'SETTINGS', run: () => actions.openSettings() },
-				{ name: 'MENU', run: () => actions.toMenu() },
-			];
-		}
-		if (screen === 'result') {
-			const rows: Row[] = [
-				{ name: 'RUN IT AGAIN', run: () => actions.restart() },
-				{ name: 'MENU', run: () => actions.toMenu() },
-			];
-			if (this.level < LEVELS.length - 1) {
-				rows.unshift({ name: 'NEXT LEVEL', run: () => actions.play(this.level + 1) });
-			}
-			return rows;
-		}
-		if (screen === 'settings') return this.settingRows();
-		return [
-			...LEVELS.map((l, i): Row => {
-				const best = record(l.id)?.ms ?? 0;
-				const medal = medalOfLevel(i) ?? '';
-				return {
-					name: l.name,
-					number: two(i),
-					value: () => (best > 0 ? `${clock(best)}<b class="rank">${medal[0] ?? ''}</b>` : ''),
-					locked: !isOpen(placeOf(i).series),
-					run: () => actions.play(i),
-				};
-			}),
-			{ name: 'SETTINGS', run: () => actions.openSettings(), cls: 'apart' },
-		];
-	}
-
-	private settingRows(): Row[] {
-		const { actions } = this;
-		type Numbers = 'sens' | 'padSens' | 'fov' | 'music' | 'sound' | 'bob';
-		const range = (
-			name: string,
-			key: Numbers,
-			lo: number,
-			hi: number,
-			step: number,
-			text: (x: number) => string,
-		): Row => {
-			const set = (x: number) => (settings[key] = clamp(lo + Math.round((x - lo) / step) * step, lo, hi));
-			return {
-				name,
-				value: () => text(settings[key]),
-				change: d => set(settings[key] + d * step),
-				share: () => (settings[key] - lo) / (hi - lo),
-				put: k => set(lo + k * (hi - lo)),
-			};
-		};
-		const toggle = (name: string, key: 'invert' | 'roll'): Row => ({
-			name,
-			value: () => (settings[key] ? 'ON' : 'OFF'),
-			on: () => settings[key],
-			change: () => (settings[key] = !settings[key]),
-		});
-		const percent = (x: number) => String(Math.round(x * 100));
-		const details = ['auto', 'high', 'low'] as const;
-		const { device } = controls;
-		const rows: Row[] = [
-			// a stick has a speed of its own; whoever opens the settings with a pad is asking about that one
-			device === 'pad'
-				? range('PAD LOOK SPEED', 'padSens', 0.2, 2.5, 0.1, percent)
-				: range(device === 'keys' ? 'MOUSE SPEED' : 'LOOK SPEED', 'sens', 0.0004, 0.008, 0.0002, x =>
-						(x * 1000).toFixed(1),
-					),
-			toggle('INVERT LOOK', 'invert'),
-			range('FIELD OF VIEW', 'fov', 60, 96, 2, String),
-			range('MUSIC', 'music', 0, 1, 0.1, percent),
-			range('SOUND', 'sound', 0, 1, 0.1, percent),
-			range('CAMERA MOTION', 'bob', 0, 1.5, 0.25, percent),
-			toggle('CAMERA ROLL', 'roll'),
-			{
-				name: 'GHOST',
-				value: () => settings.ghost.toUpperCase(),
-				change: d => (settings.ghost = GHOSTS[(GHOSTS.indexOf(settings.ghost) + d + GHOSTS.length) % GHOSTS.length]),
-			},
-			{
-				name: 'DETAIL',
-				value: () => settings.detail.toUpperCase(),
-				change: d => (settings.detail = details[(details.indexOf(settings.detail) + d + 3) % 3]),
-			},
-		];
-		// phones that cannot do it are not offered it
-		if (document.fullscreenEnabled) {
-			rows.push({
-				name: 'FULLSCREEN',
-				value: () => (actions.isFullscreen() ? 'ON' : 'OFF'),
-				on: () => actions.isFullscreen(),
-				change: () => actions.toggleFullscreen(),
-			});
-		}
-		rows.push(
-			{
-				name: 'ALL LEVELS',
-				value: () => (settings.allOpen ? 'OPEN' : 'UNLOCK'),
-				change: () => (settings.allOpen = true),
-			},
-			{ name: 'BACK', run: () => actions.closeSettings(), cls: 'apart' },
-		);
-		return rows;
+	/** Move the sheets of paper to where this screen wants them. */
+	private place() {
+		const at = !this.screen ? 'none' : this.screen.deaf ? 'chant' : this.screen.name;
+		if (this.el.dataset.at === at) return;
+		const arrived = this.el.dataset.at === 'chant';
+		this.el.dataset.at = at;
+		// what is hidden cannot have the focus, so it comes with the page
+		if (arrived) this.rowEls[this.sel]?.focus({ preventScroll: true });
 	}
 
 	// --- drawing -----------------------------------------------------------------
 	private build() {
 		const screen = this.screen!;
 		this.stale = false;
-		this.rows = this.list(screen);
-		this.page.className = `page ${screen === 'menu' ? 'title' : screen}`;
-		this.page.innerHTML = HEADS[screen](this);
+		this.place();
+		this.rows = screen.rows();
+		this.page.className = `page ${screen.name}`;
+		this.page.innerHTML = screen.head();
 		const list = add(this.page, 'rows');
+		const foot = add(this.page, 'rows foot');
 		this.rowEls = this.rows.map((r, i) => {
-			const el = add(list, `row ${r.cls ?? ''}`);
-			el.style.setProperty('--i', String(i));
+			const el = add(r.foot ? foot : list, `row ${r.cls ?? ''}`);
+			el.style.setProperty('--i', String(r.foot ? 0 : i));
 			el.dataset.row = String(i);
 			el.tabIndex = 0;
-			el.role = r.share ? 'slider' : r.on ? 'switch' : 'button';
+			el.role = r.share ? 'slider' : r.on ? 'switch' : r.field ? 'group' : 'button';
 			// a slider and a switch are not named by what is in them
-			if (r.change) el.ariaLabel = r.name;
+			if (r.change || r.field) el.ariaLabel = r.name;
 			if (r.locked) el.ariaDisabled = 'true';
-			let html = `${r.number ? `<i>${r.number}</i>` : ''}<b class="name">${r.name}</b>`;
-			if (r.share) html += '<span class="track"><span></span></span>';
-			if (r.change) html += '<span class="step less" data-d="-1"></span>';
-			if (r.value) html += '<span class="value"></span>';
-			if (r.change) html += '<span class="step more" data-d="1"></span>';
-			el.innerHTML = html;
+			if (r.number) add(el, '', r.number, 'i');
+			if (r.mark) el.insertAdjacentHTML('beforeend', r.mark);
+			add(el, 'name', '', 'b').textContent = r.name;
+			if (r.share) add(el, 'track', '<span></span>', 'span');
+			if (r.change) add(el, 'step less', '', 'span').dataset.d = '-1';
+			if (r.value) add(el, 'value', '', 'span');
+			if (r.change) add(el, 'step more', '', 'span').dataset.d = '1';
+			if (r.field) this.addField(el, r);
 			setClass(el, 'locked', !!r.locked);
 			return el;
 		});
-		if (screen === 'result') this.drawResult();
+		this.sel = clamp(this.sel, 0, this.rows.length - 1);
+		screen.built?.(this.page);
 		this.refresh();
 		this.select(this.sel, false);
 	}
 
 	/** Show every value as it is now. */
-	private refresh() {
+	refresh() {
 		this.rows.forEach((r, i) => {
 			const el = this.rowEls[i];
 			if (r.value) el.querySelector('.value')!.innerHTML = r.value();
 			if (r.on) el.ariaChecked = String(r.on());
+			if (r.field && this.typing?.row !== r) el.querySelector('input')!.value = r.field.text();
 			if (!r.share) return;
 			el.querySelector<HTMLElement>('.track span')!.style.transform = `scaleX(${r.share()})`;
 			el.ariaValueNow = String(Math.round(r.share() * 100));
@@ -314,43 +240,27 @@ export class Menu {
 		});
 	}
 
-	/** Move to a row. `heard` is off when it was not the player who moved. */
-	private select(i: number, heard = true) {
+	/** Move to a row. `heard` is off when it was not the player who moved, `seen` when it is in view anyway. */
+	private select(i: number, heard = true, seen = false) {
 		if (heard && i === this.sel) return;
+		this.stopTyping();
 		this.sel = i;
 		this.rowEls.forEach((el, k) => setClass(el, 'on', k === i));
 		this.rowEls[i].focus({ preventScroll: true });
+		if (!seen) this.bringIntoView(this.rowEls[i], heard);
 		if (heard) this.actions.sound('ui_move', -10);
-		if (this.screen === 'menu') this.drawChosen(i, heard);
+		this.screen!.moved?.(i, heard);
 	}
 
-	/** The selected level, large, in the corner of the title. */
-	private drawChosen(i: number, film: boolean) {
-		const box = this.page.querySelector<HTMLElement>('.chosen')!;
-		box.hidden = i >= LEVELS.length;
-		if (box.hidden) {
-			this.previewIn = -1;
-			return;
-		}
-		const { id, name, tagline } = LEVELS[i];
-		const open = isOpen(placeOf(i).series);
-		const echo = TIMES[id]?.echo.ms ?? 0;
-		setText(box.querySelector('.name')!, name);
-		setText(box.querySelector('.tagline')!, open ? tagline : 'Finish three levels of the series before.');
-		setText(box.querySelector('.number')!, two(i));
-		box.querySelector('.times')!.innerHTML = echo > 0 ? `ECHO&ensp;<b>${clock(echo)}</b>` : '';
-		setClass(box, 'locked', !open);
-		for (const el of box.querySelectorAll('.name, .tagline')) {
-			if (film)
-				el.animate(
-					[
-						{ transform: 'translateX(9vw)', opacity: 0 },
-						{ transform: 'none', opacity: 1 },
-					],
-					SNAP,
-				);
-		}
-		this.previewIn = film && i !== this.filmed ? PREVIEW_AFTER : -1;
+	/** Rows that scroll: just far enough, or, on a new page, to the middle, with a whole row at the top. */
+	private bringIntoView(el: HTMLElement, near: boolean) {
+		const list = el.parentElement!;
+		if (list.scrollHeight <= list.clientHeight) return;
+		const { offsetTop: at, offsetHeight: high } = el;
+		const top = near
+			? clamp(list.scrollTop, at + high + EDGE - list.clientHeight, at)
+			: Math.round((at - list.clientHeight / 2) / high) * high;
+		list.scrollTop = top;
 	}
 
 	private choose() {
@@ -358,61 +268,117 @@ export class Menu {
 		if (row.locked) {
 			this.actions.sound('land', -8);
 			this.rowEls[this.sel].animate(SHAKE, 240);
-			return;
-		}
-		if (row.run) {
+		} else if (row.run) {
 			this.actions.sound('ui_ok', -8);
+			this.asSeries = row.asSeries ?? this.asSeries;
 			row.run();
-		} else {
-			this.change(row, 1);
-		}
+		} else if (row.field) this.type(row);
+		else this.change(row, 1);
 	}
 
 	private change(row: Row, d: number) {
 		if (!row.change) return;
 		row.change(d);
+		this.changed(-10);
+	}
+
+	private changed(db: number) {
 		this.actions.settingsChanged();
-		this.actions.sound('ui_move', -10);
+		this.actions.sound('ui_move', db);
 		this.refresh();
+		this.settings.explain();
+	}
+
+	// --- typing ------------------------------------------------------------------
+	private addField(el: HTMLElement, row: Row) {
+		const field = row.field!;
+		const input = document.createElement('input');
+		Object.assign(input, { maxLength: field.longest, tabIndex: -1, spellcheck: false, ariaLabel: row.name });
+		for (const [k, v] of Object.entries(PLAIN)) input.setAttribute(k, v);
+		el.append(input);
+		input.addEventListener('keydown', e => {
+			// none of this is for the menu or the game. A key let go still is: Input counts which ones are down
+			e.stopPropagation();
+			if (e.isComposing || !this.typing) return;
+			if (e.code === 'Tab') e.preventDefault();
+			// the Enter that began it may still be down
+			if ((e.key === 'Enter' && !e.repeat) || e.code === 'Tab') this.stopTyping(false, true);
+			else if (e.key === 'Escape') this.stopTyping(true);
+		});
+		input.addEventListener('input', () => {
+			const tidy = field.tidy(input.value);
+			if (tidy === input.value) return;
+			const at = (input.selectionStart ?? tidy.length) - (input.value.length - tidy.length);
+			input.value = tidy;
+			input.setSelectionRange(at, at);
+		});
+		input.addEventListener('blur', () => this.stopTyping());
+	}
+
+	private type(row: Row) {
+		const input = this.rowEls[this.rows.indexOf(row)].querySelector('input')!;
+		this.typing = { input, row };
+		input.focus({ preventScroll: true });
+		input.select();
+		this.actions.sound('ui_ok', -8);
+	}
+
+	/** Take what was typed, or forget it. `insist` stays with a text that will not do. */
+	private stopTyping(forget = false, insist = false) {
+		const { typing } = this;
+		if (!typing) return;
+		const { input, row } = typing;
+		if (!forget && !row.field!.put(input.value) && insist) {
+			this.actions.sound('land', -8);
+			this.rowEls[this.sel].animate(SHAKE, 240);
+			return;
+		}
+		this.typing = null;
+		input.setSelectionRange(0, 0);
+		this.refresh();
+		// the focus goes back to the row, and with it a phone's keyboard goes away
+		if (document.activeElement === input) this.rowEls[this.sel].focus({ preventScroll: true });
 	}
 
 	// --- mouse and fingers -------------------------------------------------------
+	private get deaf(): boolean {
+		return this.busy || !!this.screen?.deaf;
+	}
+
 	private rowAt(e: Event): number {
 		return Number((e.target as Element).closest<HTMLElement>('.row')?.dataset.row ?? -1);
 	}
 
 	private readonly hover = (e: PointerEvent) => {
 		// a browser also reports a move, of no distance, when a page changes under a resting mouse
-		if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY) || this.deaf) return;
+		if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY) || this.deaf || this.typing) return;
 		const i = this.rowAt(e);
-		if (i >= 0) this.select(i);
+		if (i >= 0) this.select(i, true, true);
 	};
 
 	private readonly focus = (e: Event) => {
 		const i = this.rowAt(e);
-		if (i >= 0 && !this.deaf) this.select(i);
+		if (i >= 0 && !this.deaf && !this.typing) this.select(i);
 	};
 
 	private readonly click = (e: Event) => {
-		e.preventDefault();
-		if (this.busy) return;
-		if (this.chanting) return this.hush();
 		const target = e.target as Element;
+		if (target === this.typing?.input) return;
+		e.preventDefault();
+		const { screen } = this;
+		if (this.busy || !screen) return;
+		if (screen.deaf) return screen.hush?.();
 		if (target.closest('.play')) return this.choose();
+		if (screen.clicked?.(target)) return;
 		const i = this.rowAt(e);
 		if (i < 0 || target.closest('.track')) return;
 		const was = this.sel;
-		this.select(i);
+		this.select(i, true, true);
 		const row = this.rows[i];
 		const step = target.closest<HTMLElement>('[data-d]')?.dataset.d;
 		if (row.change) this.change(row, step ? Number(step) : e.type === 'contextmenu' ? -1 : 1);
 		// a finger cannot hover: the first tap shows a level, the second runs it
-		else if (
-			e.type === 'click' &&
-			(controls.device !== 'touch' || this.screen !== 'menu' || !row.number || was === i)
-		) {
-			this.choose();
-		}
+		else if (e.type === 'click' && (controls.device !== 'touch' || !row.shows || was === i)) this.choose();
 	};
 
 	/** Slide a setting along its track. */
@@ -425,128 +391,13 @@ export class Menu {
 		const box = track.getBoundingClientRect();
 		const before = row.value!();
 		row.put!(clamp((e.clientX - box.left) / box.width, 0, 1));
-		this.select(i);
-		if (row.value!() === before) return;
-		this.actions.settingsChanged();
-		this.actions.sound('ui_move', -14);
-		this.refresh();
+		this.select(i, true, true);
+		if (row.value!() !== before) this.changed(-14);
 	};
-
-	// --- the result --------------------------------------------------------------
-	private get chanting(): boolean {
-		return this.screen === 'result' && this.t < CHANT_TIME;
-	}
-
-	private get deaf(): boolean {
-		return this.busy || this.chanting;
-	}
-
-	/** Straight to the result: its next frame is the first after the chant. */
-	private hush() {
-		this.t = CHANT_TIME - 1e-6;
-	}
-
-	private beat(k: number) {
-		const red = k % 2 === 0;
-		this.chant.show(red ? 'RED' : 'LINE', red);
-		this.actions.sound('hit', -4, red ? 1 : 0.84, 0);
-	}
-
-	private tickResult(dt: number) {
-		const before = this.t;
-		this.t += dt;
-		const { t } = this;
-		this.chant.update(dt);
-		if (t < CHANT_TIME) {
-			const k = Math.floor(t / CHANT_BEAT);
-			if (k !== Math.floor(before / CHANT_BEAT)) this.beat(k);
-			return;
-		}
-		if (before < CHANT_TIME) {
-			this.chant.hide();
-			this.el.dataset.at = 'result';
-			this.page.classList.add('in');
-		}
-		const r = this.result!;
-		const since = t - CHANT_TIME;
-		const k = clamp((since - 0.2) / COUNT_TIME, 0, 1);
-		if (before - CHANT_TIME < 0.2 + COUNT_TIME) this.count!.set(clock(r.ms * (1 - Math.pow(1 - k, 3))));
-		const passed = (at: number) => since >= at && before - CHANT_TIME < at;
-		if (passed(0.2 + COUNT_TIME)) {
-			this.page.classList.add('counted');
-			if (r.newBest) this.actions.sound('checkpoint', -10, 1.2);
-		}
-		if (passed(0.45 + COUNT_TIME)) {
-			this.page.classList.add('stamped');
-			this.actions.sound(r.medal === 'REDLINE' ? 'slam' : 'hit', -5, 1, 0);
-		}
-	}
-
-	private drawResult() {
-		const r = this.result!;
-		const echo = TIMES[LEVELS[r.level].id]?.echo.ms ?? 0;
-		const { old } = r;
-		const goals = goalsOf(LEVELS[r.level]);
-		const gap = (than: number) => {
-			const d = r.ms - than;
-			return `<span class="${d <= 0 ? 'red' : ''}">${(Math.abs(d) / 1000).toFixed(3)} ${d <= 0 ? 'FASTER' : 'SLOWER'}</span>`;
-		};
-		const next = nextMedal(r.ms, goals);
-		const lines: [string, string, string][] = [];
-		if (echo > 0) lines.push(['ECHO', clock(echo), gap(echo)]);
-		if (old > 0) lines.push([r.newBest ? 'OLD BEST' : 'BEST', clock(old), gap(old)]);
-		if (next) lines.push([next, clock(goals![next]), 'OR FASTER']);
-		lines.push(['FALLS', String(r.deaths), ''], ['TOP SPEED', r.topSpeed.toFixed(1), '']);
-		this.page.querySelector('.stats')!.innerHTML = lines
-			.map(([a, b, c], i) => `<div style="--i:${i}"><span>${a}</span><b>${b}</b><small>${c}</small></div>`)
-			.join('');
-		this.count = new Figures(this.page.querySelector('.time')!, '00:00.000');
-		this.count.set('0:00.000');
-		if (this.t >= CHANT_TIME) {
-			// the screen was rebuilt for another device
-			this.count.set(clock(r.ms));
-			this.page.classList.add('in', 'counted', 'stamped');
-		}
-	}
-
-	/** What stands above the rows. */
-	heading(): string {
-		return `<b class="red">${two(this.level)}</b> <b>${LEVELS[this.level].name}</b>`;
-	}
-
-	get outcome(): Result {
-		return this.result!;
-	}
 }
 
-const two = (i: number) => String(i + 1).padStart(2, '0');
-const SNAP = { duration: 260, easing: 'cubic-bezier(.16, 1, .3, 1)' };
+/** Pixels kept free below the last row in view. */
+const EDGE = 8;
 const SHAKE = [0, 9, -7, 5, -3, 0].map(x => ({ transform: `translateX(${x}px)` }));
-
-const HEADS: Record<Screen, (m: Menu) => string> = {
-	menu: () => `
-		<h1><svg class="logo" role="img" aria-label="REDLINE"><use href="#logo"/></svg></h1>
-		<p class="creed">DON'T LOOK DOWN.</p>
-		<div class="chosen">
-			<b class="number red"></b>
-			<b class="name"></b>
-			<p class="tagline"></p>
-			<p class="times"></p>
-			${controls.device === 'touch' ? '<button class="slab play" tabindex="-1">RUN</button>' : ''}
-		</div>`,
-	pause: m => `
-		<h2>PAUSED</h2>
-		<p class="which">${m.heading()}</p>
-		<div class="keys">${caps(controls.label(controls.device === 'touch' ? '' : PAUSE_HELP))}</div>`,
-	settings: () => '<h2>SETTINGS</h2>',
-	result: m => `
-		<p class="replay">REPLAY</p>
-		<p class="which">${m.heading()}</p>
-		<div class="time ${m.outcome.newBest ? 'red' : ''}"></div>
-		${m.outcome.newBest ? '<b class="best">NEW BEST</b>' : ''}
-		<div class="stats"></div>
-		<b class="stamp">${m.outcome.medal?.[0] ?? ''}</b>`,
-};
-
-const PAUSE_HELP =
-	'{jump}JUMP, WALL KICK\n{slide}SLIDE, DROP, ROLL BEFORE LANDING\n{line}SHOW THE LINE\n{respawn}BACK TO CHECKPOINT\n{restart}RESTART';
+/** What a phone's keyboard is told about a name: no corrections, and a key that says it is done. */
+const PLAIN = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'characters', enterkeyhint: 'done' };

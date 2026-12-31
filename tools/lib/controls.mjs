@@ -179,15 +179,33 @@ async function keys(site) {
 	await page.close();
 }
 
+/** A server with a board, one runner of which has thought of something, and names it does not like. */
+const PRETEND_SERVER = `{
+	const { fetch } = window;
+	const rows = ['NOVA', '<img src=x onerror=hacked()>', 'SLOW'].map((name, i) => (
+		{ id: 'r' + i, name, ms: 11000 + i * 700, tape: i < 2, splits: [5000, 6000] }));
+	window.fetch = async (url, options) => {
+		const [, what] = String(url).match(/api\\/(\\w+)/) ?? [];
+		if (!what) return fetch(url, options);
+		(window.asked ??= []).push(what);
+		const { name } = options?.body ? JSON.parse(options.body) : {};
+		const says = { board: { total: 40, rows }, rank: { rank: 0 }, name: name === 'BAD' ? { error: 'name' } : { name }, forget: {} };
+		return Response.json(says[what] ?? { error: 'off' });
+	};
+	window.hacked = () => (window.wasHacked = true);
+}`;
+
 /** From menu to level, through the exit and back. */
 async function menus(site) {
-	const page = await openGame(site, { width: 960, height: 540 });
+	const page = await openGame(site, { width: 960, height: 540, before: PRETEND_SERVER });
 	const { run, tap, key, app, inMode, playing, became, started, selected, finish, runsAgain } = page;
+	const at = name => became(`document.querySelector('.menu').dataset.at === '${name}'`);
 	/** Go to a row of the menu and choose it. */
 	const choose = async name => {
 		for (let i = 0; i < 20 && (await selected()) !== name; i++) await tap('ArrowDown');
 		await tap('Enter');
 	};
+	const nameOf = id => run(`redline.app.menu.rows[redline.levels.indexOf('${id}')]?.name`);
 	await page.openLevels();
 	await run(`{
 		window.heard = [];
@@ -201,14 +219,21 @@ async function menus(site) {
 	await tap('Enter');
 	ok(await started('menu'), 'whoever has played before gets the menu');
 	await tap('Tab');
-	ok((await selected()) === 'UNDER', 'tab moves through the menu');
-	await tap('ArrowDown');
-	// long enough for its film to be on its way
-	await sleep(200);
+	ok((await selected()) === 'WALLS', 'tab moves through the menu');
+	await tap('ArrowUp');
 	ok((await run('heard.join()')) === 'ui_move,ui_move', 'each move clicks once');
 	await tap('Enter');
 	ok(await run(`heard.includes('ui_ok')`), 'and so does choosing');
-	await playing(3);
+	const first = await nameOf('run');
+	ok((await at('series')) && (await selected()) === first, 'which opens a series at its first level');
+	await tap('Escape');
+	ok((await at('title')) && (await selected()) === 'FOOTWORK', 'esc goes back to the series');
+	await tap('Enter');
+	await tap('ArrowDown');
+	// long enough for its film to be on its way
+	await sleep(200);
+	await tap('Enter');
+	await playing(2);
 	await key('KeyW', true);
 	ok(await became('player.pos.z < -2'), 'a level chosen while its film is loading can be played');
 	await finish();
@@ -233,12 +258,23 @@ async function menus(site) {
 	await tap('Enter');
 	const shown = await run(`document.querySelector('.menu').dataset.at === 'result'`);
 	ok(shown && (await app('mode')) === 'result', 'enter skips RED LINE, and chooses nothing');
-	// not a multiple of the three rows, or it would come round to the same one
+	// not a multiple of the four rows, or it would come round to the same one
 	for (let i = 0; i < 10; i++) await key('KeyW', true, true).then(() => sleep(33));
-	ok((await selected()) === 'NEXT LEVEL', 'nor does W, still held from the run');
+	ok(/^NEXT/.test(await selected()), 'nor does W, still held from the run');
 	await key('KeyW', false);
+	const rank = await run(`{
+		const { menu } = redline.app;
+		menu.result.r.standing = { state: 'judged', judged: { rank: 12, total: 340 } };
+		menu.standingChanged();
+		document.querySelector('.standing').textContent + document.querySelector('.row.on .name').textContent;
+	}`);
+	ok(/^#12OF 340.*NEXT \w+$/s.test(rank), 'the rank arrives while the result is up, and moves nothing');
+	await tap('Tab');
+	await at('board');
+	await tap('Escape');
+	ok((await at('result')) && (await app('mode')) === 'result', 'the board opens from the result, and leads back to it');
 	await tap('Enter');
-	ok(await playing(4), 'the next enter goes to the next level');
+	ok(await playing(3), 'the next enter goes to the next level');
 	await tap('Escape');
 	await inMode('pause');
 	await tap('KeyR');
@@ -251,26 +287,94 @@ async function menus(site) {
 	while ((await selected()) !== 'FIELD OF VIEW') await tap('ArrowDown');
 	await tap('ArrowRight');
 	ok((await run('redline.settings.fov')) > fov, 'right raises the field of view');
+	await names(page, choose, at);
 	await tap('Escape');
 	ok(await inMode('pause'), 'esc leaves settings');
+	await run(`redline.app.play(0)`);
+	await playing(1);
+	await tap('Escape');
+	await inMode('pause');
 	await choose('MENU');
-	ok(await inMode('menu'), 'and the pause menu leads back to the title');
-	await became('!!redline.app.film');
-	// this level is full of glass and cores
-	await run('heard.length = 0; for (let i = 0; i < 400; i++) redline.app.shoot(1 / 20)');
-	ok(!(await run('heard.length')), 'its film makes no sound');
+	ok(
+		(await inMode('menu')) && (await at('series')) && (await selected()) === first,
+		'and the pause menu leads back to the level that was played',
+	);
+	await boards(page, at);
 	// chosen before its film was asked for
 	await Promise.all([tap('ArrowDown'), tap('Enter')]);
-	await playing(5);
+	await playing(2);
 	await tap('Escape');
 	await inMode('pause');
 	await sleep(300);
 	ok(
-		await became('redline.app.levelIndex === 4 && !redline.app.film'),
+		await became('redline.app.levelIndex === 1 && !redline.app.film'),
 		'a level chosen in a hurry stays when you pause',
 	);
+	// this level is full of glass and cores
+	await run(`redline.app.play(redline.levels.indexOf('shatter'))`);
+	await inMode('play');
+	await run('redline.app.toMenu()');
+	await became('!!redline.app.film');
+	await run('heard.length = 0; for (let i = 0; i < 400; i++) redline.app.shoot(1 / 20)');
+	ok(!(await run('heard.length')), 'its film makes no sound');
 	page.noErrors('menus');
 	await page.close();
+}
+
+/** Typing a name in the settings, and being forgotten. */
+async function names({ run, tap, became, selected }, choose, at) {
+	const write = async keys => {
+		await tap('Enter');
+		for (const k of keys) await tap(k);
+	};
+	const note = text => became(`document.querySelector('.note').textContent.includes('${text}')`);
+	while ((await selected()) !== 'NAME') await tap('ArrowDown');
+	await write(['KeyW', 'KeyR', 'KeyP', 'Space', 'Digit7', 'Enter']);
+	const same = (await at('settings')) && (await selected()) === 'NAME';
+	ok(
+		same && (await run('redline.settings.name')) === 'WRP 7',
+		'a name is typed in place, and its keys do nothing else',
+	);
+	ok(await note('WRP 7 on every board'), 'the server is told');
+	await write(['KeyA', 'KeyB', 'Enter']);
+	ok(await note('3 to 16'), 'two letters are not enough');
+	await tap('Escape');
+	const kept = await run(`redline.settings.name + document.querySelector('.row input').value`);
+	ok(kept === 'WRP 7WRP 7' && (await at('settings')), 'esc forgets what was typed, and only that');
+	await write(['KeyB', 'KeyA', 'KeyD', 'Enter']);
+	ok((await note('not allowed')) && (await run('redline.settings.name')) === 'WRP 7', 'the server may refuse a name');
+	while ((await selected()) !== 'ONLINE') await tap('ArrowDown');
+	ok(await note('Others can race your ghost'), 'ONLINE says what it does');
+	// it was not there when the settings opened: nobody was known yet
+	await run('redline.app.menu.redraw(redline.app.menu.settings)');
+	await choose('FORGET ME');
+	const waits = !(await run(`asked.includes('forget')`)) && (await note('Once more'));
+	await tap('Enter');
+	ok(waits && (await note('off every board')) && !(await run('redline.settings.online')), 'FORGET ME asks once more');
+	await run('redline.settings.online = true');
+}
+
+/** The board of the selected level, in the corner and as a page. */
+async function boards({ run, tap, became, selected }, at) {
+	ok(
+		await became(`document.querySelectorAll('.corner:not(.away) .line .name')[1].textContent[0] === '<'`),
+		'the board comes by itself',
+	);
+	const level = await selected();
+	await tap('Tab');
+	await at('board');
+	ok(await became(`document.querySelectorAll('.page .row').length === 4`), 'tab opens all of it');
+	await run(`redline.app.race = (board, row) => (window.raced = board + row.id)`);
+	await tap('ArrowDown');
+	ok((await selected())[0] === '<' && !(await run('window.wasHacked')), 'a name is only ever text');
+	await tap('Enter');
+	ok((await run('raced')) === (await run('redline.levels[0]')) + 'r1', 'enter races that runner');
+	await run('raced = 0');
+	await tap('ArrowDown');
+	await tap('Enter');
+	ok((await run('raced')) === 0, 'but not one who left no ghost');
+	await tap('Escape');
+	ok((await at('series')) && (await selected()) === level, 'esc goes back to the level');
 }
 
 async function pad(site) {
@@ -337,7 +441,10 @@ async function touch(site) {
 	const page = await openGame(site, { width: 844, height: 340, scale: 2, touch: true });
 	const { run, app, player, inMode, became, started, fingers, middle, tapOn } = page;
 	const cut = [];
-	/** Is every row of this menu on the screen, on this phone and on a smaller one? */
+	/**
+	 * Can every row of this menu be reached, on this phone and on a smaller one? It is on the screen, or a finger that
+	 * pushes the list up brings it there.
+	 */
 	const measure = async () => {
 		for (const [width, height] of [
 			[667, 331],
@@ -345,8 +452,28 @@ async function touch(site) {
 		]) {
 			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
 			await run('redline.frames(2)');
-			const last = `[...document.querySelectorAll('.row')].at(-1).getBoundingClientRect().bottom`;
-			if (!((await run(last)) <= height)) cut.push(`${await app('mode')} at ${width}x${height}`);
+			await run(`document.querySelector('.rows').scrollTop = 0`);
+			/** Rows that are not all on the screen now, by number. */
+			const hidden = () =>
+				run(`[...document.querySelectorAll('.row')].flatMap((el, i) => {
+					const { top, bottom, left, right } = el.getBoundingClientRect();
+					const list = el.parentElement.getBoundingClientRect();
+					const seen = el.parentElement.scrollHeight > el.parentElement.clientHeight + 1 ? list : { top: 0, bottom: ${height} };
+					const inside = top >= seen.top - 1 && bottom <= Math.min(seen.bottom, ${height}) + 1;
+					return inside && left < ${width} && right > 0 ? [] : [i];
+				})`);
+			let missing = await hidden();
+			for (let i = 0; i < 4 && missing.length; i++) {
+				const chosen = await app('menu.sel');
+				await fingers('touchStart', [90, height - 40]);
+				for (let y = height - 50; y > 70; y -= 12) await fingers('touchMove', [90, y]).then(() => sleep(12));
+				await fingers('touchEnd');
+				await sleep(350);
+				const now = await hidden();
+				missing = missing.filter(row => now.includes(row));
+				if ((await app('menu.sel')) !== chosen) cut.push('scrolling chooses something');
+			}
+			if (missing.length) cut.push(`${await app('menu.screen.name')} at ${width}x${height}: rows ${missing}`);
 		}
 	};
 	// RUN is all there is to press on the loading page: also in half a laptop's screen, and on an upright tablet
@@ -364,8 +491,14 @@ async function touch(site) {
 	await tapOn('#run');
 	ok(await started('menu'), 'a tap leaves the loading page');
 	await middle('.row.on');
+	await tapOn('.row');
+	await became(`document.querySelector('.menu').dataset.at === 'series'`);
+	await middle('.row.on');
+	await tapOn('.row:not(.on)');
+	await sleep(200);
+	ok((await app('mode')) === 'menu' && (await app('menu.sel')) > 0, 'a tap on a level shows it');
 	await tapOn('.row.on');
-	ok(await inMode('play'), 'a tap on the chosen level starts it');
+	ok(await inMode('play'), 'and one more starts it');
 	await run('redline.app.play(0)');
 	await page.pushStick();
 	ok(await became('player.pos.z < -3'), 'the left thumb runs');
@@ -385,11 +518,13 @@ async function touch(site) {
 	await measure();
 	await app('toMenu()');
 	await measure();
+	await app('menu.key("back")');
+	await measure();
 	await run('redline.app.play(0)');
 	await page.finish();
 	await inMode('result');
 	await measure();
-	ok(!cut.length, `every row of the menus is on a small screen ${cut}`.trim());
+	ok(!cut.length, `every row of the menus can be reached on a small screen ${cut}`.trim());
 	page.noErrors('touch');
 	await page.close();
 }

@@ -61,6 +61,7 @@ const PAD_IN_MENUS: Record<number, MenuKey> = {
 	0: 'ok',
 	1: 'back',
 	2: 'respawn',
+	3: 'board',
 	8: 'restart',
 	9: 'ok',
 	12: 'up',
