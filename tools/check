@@ -6,15 +6,17 @@
 # Also formats the code. An autopilot plays each level twice: straight through, then with a fall at every checkpoint.
 # Each move is logged in build/check/<level>.log, named as in the level file; a level that fails prints the end of its log.
 # What each level costs the graphics card is in build/check/drawing.log, and each check of the controls in controls.log.
+# server.log lists what was tried on the server that keeps the boards.
 # moves.log says how far a slide jump and a wall kick carry a runner who does not aim.
 cd "$(dirname "$0")/.." || exit 1
 [ -d node_modules ] || pnpm install || exit 1
 LOG=build/check; rm -rf $LOG; mkdir -p $LOG
-npx prettier --write --log-level warn --list-different src tools/lib vite.config.ts 2>&1 | sed 's/^/reformatted /'
+npx prettier --write --log-level warn --list-different src server tools/lib vite.config.ts 2>&1 | sed 's/^/reformatted /'
 BAD=0
 npx tsc --noEmit > $LOG/types.log & TYPES=$!
 node tools/lib/moves.ts > $LOG/moves.log 2>&1 & MOVES=$!
 node tools/lib/levels.ts "$@" > $LOG/levels.log 2>&1 & LEVELS=$!
+node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
 node tools/lib/engines.mjs > $LOG/engines.log 2>&1 & ENGINES=$!
 node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
 wait $TYPES || { BAD=1; echo "TYPES"; cat $LOG/types.log; }
@@ -22,6 +24,8 @@ wait $MOVES || BAD=1
 grep -v "^  pass" $LOG/moves.log
 wait $LEVELS || BAD=1
 cat $LOG/levels.log
+wait $SERVER || BAD=1
+grep -v "^  pass" $LOG/server.log
 wait $ENGINES || BAD=1
 cat $LOG/engines.log
 tools/bake --check || BAD=1

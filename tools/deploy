@@ -1,4 +1,14 @@
 #!/bin/sh
-# tools/deploy     checks, builds and publishes to https://redline-parkour.vercel.app, where anyone can play it.
+# tools/deploy             checks, builds and publishes a preview: an address of its own, with boards of its own
+# tools/deploy --prod      the same to https://redline-parkour.vercel.app, where anyone can play it
+# tools/deploy --build     only builds what would be published, in build/deploy/.vercel/output, and tries the server in it
 cd "$(dirname "$0")/.." || exit 1
-tools/check && npx vite build && exec vercel deploy build/web --prod --scope mitch-9727 --project redline-parkour     # the owner's personal account
+[ -d node_modules ] || pnpm install || exit 1
+case "$1" in
+	--build) exec node tools/lib/output.mjs ;;
+	--prod) PROD=--prod ;;
+	'') PROD= ;;
+	*) sed -n 's/^# //p' "$0"; exit 1 ;;
+esac
+tools/check && node tools/lib/output.mjs && cd build/deploy || exit 1
+exec vercel deploy --prebuilt $PROD --scope mitch-9727 --project redline-parkour     # the owner's personal account
