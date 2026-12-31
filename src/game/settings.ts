@@ -51,6 +51,9 @@ export function loadSettings() {
 				mine[k] = kept[k];
 		}
 		settings.finished = known([...settings.finished, ...fromBefore(kept)]);
+		// the first version only had the echo, and a switch for it
+		if (kept.echo === false && !('ghost' in kept)) settings.ghost = 'off';
+		if (!GHOSTS.includes(settings.ghost)) settings.ghost = 'auto';
 	} catch {
 		// a private window or a damaged save: start fresh
 	}

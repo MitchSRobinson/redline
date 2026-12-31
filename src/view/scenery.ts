@@ -11,9 +11,12 @@ import { loadLight } from './light.ts';
 import { Props } from './props.ts';
 import { Things } from './things.ts';
 
-/** The light of the levels used last, newest at the end. Each takes up to 8 MB, so only a few are kept. */
+/**
+ * The light of the levels used last, newest at the end. Each takes up to 8 MB, so only a few are kept: what a series run
+ * needs at once is its first level, this one, and the next two.
+ */
 const lights = new Map<number, Promise<Texture>>();
-const KEPT = 3;
+const KEPT = 4;
 /** Each level has a city of its own, whatever its number. */
 const seedOf = (index: number) => [...levelId(index)].reduce((n, c) => Math.imul(n, 31) + c.charCodeAt(0), 7) >>> 0;
 /** The level in the scene. Its light stays. */

@@ -10,7 +10,8 @@ import { save, settings } from './settings.ts';
 /** What came of sending a run. waiting: no connection, so it is sent next time. off: the player wants none of this. */
 export type Standing =
 	| { state: 'sending' }
-	| { state: 'judged'; judged: RunJudged }
+	/** first: this runner has not been told yet what they are called on the boards. */
+	| { state: 'judged'; judged: RunJudged; first?: boolean }
 	| { state: 'refused'; error: Refusal['error'] }
 	| { state: 'waiting' }
 	| { state: 'off' }
@@ -26,6 +27,8 @@ const boards = new Map<string, { at: number; board: Promise<Board | null> }>();
 interface Runner {
 	token: string;
 	id: string;
+	/** The player has seen the name that goes with it. */
+	met?: boolean;
 }
 let runner: Runner | null = null;
 
@@ -47,8 +50,11 @@ const refused = (a: unknown): a is Refusal => typeof a === 'object' && a !== nul
 const about = (board: string, more: Record<string, string | number> = {}) =>
 	new URLSearchParams({ b: board, rev: revOfBoard(board), ...more } as Record<string, string>).toString();
 
-/** Who this browser is to the server. Made up the first time it is needed. */
-async function me(): Promise<Runner> {
+/** Who this browser is to the server. Made up the first time it is needed, and only once if two runs are sent at once. */
+let making: Promise<Runner> | null = null;
+const me = () => (making ??= makeRunner());
+
+async function makeRunner(): Promise<Runner> {
 	if (runner) return runner;
 	try {
 		const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Runner | null;
@@ -61,14 +67,24 @@ async function me(): Promise<Runner> {
 	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
 	// the server makes the same id from the token: see server/
 	runner = { token, id: hex(new Uint8Array(hash)).slice(0, 16) };
-	if (save.enabled) {
-		try {
-			localStorage.setItem(KEY, JSON.stringify(runner));
-		} catch {
-			// a runner for this visit only
-		}
-	}
+	keepRunner();
 	return runner;
+}
+
+function keepRunner() {
+	if (!save.enabled) return;
+	try {
+		localStorage.setItem(KEY, JSON.stringify(runner));
+	} catch {
+		// a runner for this visit only
+	}
+}
+
+/** A result has told the player their name on the boards, so the next one need not. */
+export function introduced() {
+	if (!runner || runner.met) return;
+	runner.met = true;
+	keepRunner();
 }
 
 /** The public id, or '' before the first run has been sent. */
@@ -125,7 +141,7 @@ export async function send(board: string): Promise<Standing> {
 	}
 	markSent(board, best.ms);
 	boards.delete(board);
-	return { state: 'judged', judged: a };
+	return { state: 'judged', judged: a, first: !runner?.met && !settings.name };
 }
 
 /** Send every best run that is still waiting. Call when the game opens, and when the player turns ONLINE on. */
@@ -151,7 +167,7 @@ export async function forgetMe(): Promise<boolean> {
 	const { token } = await me();
 	const a = await ask<object>('forget', { token } satisfies ForgetSent);
 	if (!a || refused(a)) return false;
-	runner = null;
+	runner = making = null;
 	boards.clear();
 	try {
 		localStorage.removeItem(KEY);

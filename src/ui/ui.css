@@ -128,18 +128,54 @@
 .gap {
 	position: absolute;
 	left: 100%;
-	bottom: 0.1em;
+	top: 0.18em;
 	margin-left: 0.4em;
 	font-size: 0.8em;
 	transform-origin: 0 60%;
 	visibility: hidden;
 	will-change: transform, opacity;
 }
-.middle .target {
+.gap {
+	line-height: 1;
+}
+/* whom it is against, level with the line below the clock */
+.gap .than {
+	margin-top: 0.2em;
+	font-size: 0.58em;
+	font-weight: 700;
+	white-space: nowrap;
+}
+.middle .target,
+.middle .part {
 	font-size: calc(var(--u) * 2.7);
 	line-height: 1;
 	min-height: 1em;
 	margin-top: 0.1em;
+}
+.middle .part {
+	font-size: round(calc(var(--u) * 3.6), 1px);
+}
+/* a series run: its levels, what each took, and against your best series run */
+.legs {
+	display: grid;
+	grid-template-columns: repeat(3, max-content);
+	gap: 0.32em 0.7em;
+	margin-top: 0.7em;
+	font-size: max(12px, calc(var(--u) * 2.5));
+	-webkit-text-stroke-width: 0.2em;
+}
+.legs .leg {
+	display: contents;
+}
+.legs .leg > * {
+	font-size: inherit;
+	min-height: 1em;
+}
+.legs .now span {
+	color: var(--red);
+}
+.legs .later span {
+	opacity: 0.55;
 }
 .cores {
 	display: flex;
@@ -342,6 +378,18 @@
 }
 .flash .lower {
 	clip-path: polygon(-30% 63%, 130% 45%, 130% 140%, -30% 140%);
+}
+
+/* through the exit: only the times */
+.won > * {
+	display: none;
+}
+.won .middle {
+	display: flex;
+}
+.won .where,
+.won .hint {
+	display: block;
 }
 
 /* paused: only the clock and the cores, clear of the panel */
@@ -939,6 +987,7 @@
 }
 .touch .pause,
 .touch .line,
+.touch .restart,
 .touch .respawn {
 	--w: 44px;
 	bottom: auto;
@@ -951,17 +1000,29 @@
 }
 .touch .pause b,
 .touch .line b,
+.touch .restart b,
 .touch .respawn b {
 	transform: none;
 }
 .touch .pause {
 	--x: 26px;
 }
-.touch .line {
+.touch .restart {
 	--x: 88px;
 }
-.touch .respawn {
+.touch .line {
 	--x: 150px;
+}
+.touch .respawn {
+	--x: 212px;
+}
+.touch .restart svg {
+	display: block;
+	width: 22px;
+	height: 22px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 4;
 }
 .touch .pause b {
 	width: 16px;
@@ -1168,6 +1229,10 @@
 	}
 	.help .key {
 		margin-left: 0.4em;
+	}
+	/* room for the difference between the clock and the buttons */
+	[data-device='touch'] .hud:not(.paused) .middle {
+		left: calc(50% - 62px);
 	}
 }
 
@@ -1382,6 +1447,18 @@
 	}
 	.middle {
 		top: calc(max(env(safe-area-inset-top), 12px) + 62px);
+	}
+	/* beside the buttons there is only room for a name, so the rest goes under the clock */
+	.where {
+		font-size: calc(var(--u) * 4.4);
+	}
+	[data-device='touch'] .where .tagline {
+		display: none;
+	}
+	.legs {
+		position: absolute;
+		top: calc(62px + var(--u) * 21);
+		margin: 0;
 	}
 }
 

@@ -373,6 +373,11 @@ export class ReplayDirector {
 		return Math.min(this.at, this.track.run.length);
 	}
 
+	/** The runner has fallen, and is not back on their feet yet. */
+	get down(): boolean {
+		return this.at < this.track.run.length && this.track.run.downAt(this.time);
+	}
+
 	start(run: Run, level: Level) {
 		if (!this.object.visible) {
 			this.lensBefore = this.camera.fov;
@@ -447,7 +452,8 @@ export class ReplayDirector {
 		}
 		if (this.at < end) {
 			this.ended = false;
-			this.actor.visible = true;
+			// as in play, whoever falls is gone until they stand again
+			this.actor.visible = !this.down;
 		} else if (!this.ended) this.finish();
 		run.posAt(this.time, this.position);
 		run.posAt(this.time - 1 / SAMPLE_HZ, before);
