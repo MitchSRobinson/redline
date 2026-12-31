@@ -7,9 +7,9 @@ Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts t
 - **30 levels in 6 series of 5.** A series shares one idea and one light: FOOTWORK, WALLS, AIR, PARITY, CLOCK, REDLINE. The ten existing levels stay; twenty are new.
 - **Every level is a time trial.** Official time in milliseconds. `R` restarts at once. Time never stops: a fall costs the time it takes to stand up again (0.42 s), on top of the lost ground.
 - **Four medals:** BRONZE, SILVER, GOLD, REDLINE (what Trackmania calls the author medal).
-- **Series run:** the five levels of a series back to back, one clock, one total, its own medals and its own board. Flow carries over from one level to the next, which also ties the five tapes together: runs made one at a time start without flow, so they cannot be stitched into a series run. Loading does not count. `R` twice starts the series over; `F` goes back to the checkpoint.
+- **Series run:** the five levels of a series back to back, one clock, one total, its own medals and its own board. Flow carries over from one level to the next, which also ties the five tapes together: runs made one at a time start without flow, so they only pass for a series run where the level before ended without any. A slow run with a fall before each exit could be put together like that, a fast one could not. What the server proves is that the five fit, not that they were run in one go. Loading does not count. `R` twice starts the series over; `F` goes back to the checkpoint.
 - **Leaderboards** for each level and each series: top 100, your rank, how many runners.
-- **Ghosts.** The red runner keeps to the race clock, also when you fall. Settings > GHOST: AUTO (the nearest faster one), MY BEST, ECHO, REDLINE, RECORD, OFF. Any runner on a board can be raced. `Q` always shows the echo's clean line.
+- **Ghosts.** The red runner keeps to the race clock, also when you fall. Settings > GHOST: AUTO (the nearest faster one, anyone on the board included), MY BEST, ECHO, REDLINE, RECORD, OFF. Any runner on a board can be raced. `Q` always shows the echo's clean line.
 - **A fall takes back the cores** picked up since the last checkpoint, so falling is never a way home.
 - **No sign-up.** You get a name like RUNNER 7F3A and may change it. Your best runs are submitted by themselves; Settings > ONLINE turns that off.
 - **A series opens** when three levels of the one before are finished. Within an open series all levels are open. Settings > ALL LEVELS still opens everything.
@@ -47,7 +47,7 @@ Each level has a `rev`: a hash of its geometry plus `SIM_VERSION`. Boards are ke
 - One Lua script judges a submission atomically: refuse a copied tape, compare with the runner's best, update the board, keep the tape if it is in the top 50, drop the one that fell out, answer rank and total.
 - Score = ms × 10^9 + a sequence number, so that ties go to whoever was first.
 - Boards are read through the edge cache (a minute, stale for five more), so readers cost almost nothing. A runner's own rank comes with their submission.
-- Identity: the browser makes a random token; the public id is a hash of it. Nothing else is stored. `POST /api/forget` takes a runner off everything. ONLINE off sends nothing, not even what was waiting.
+- Identity: the browser makes a random token; the public id is a hash of it. Nothing else is stored. `POST /api/forget` takes a runner off everything, boards of older versions too, and other tabs notice. ONLINE off sends nothing, not even what was waiting, and asks for no boards.
 - Limits: bytes and ticks per tape, boards and versions that exist, submissions per address per minute. Tapes are kept for the top 50. Boards of old versions expire after 90 days without a run, preview boards after 7.
 - When the free tier is used up or there is no database, the game plays on and says that the boards are away.
 - What replay does not prove is who, or what, played: a bot can send real inputs, and a tape can be changed a little and sent again. Fine while validating; the tapes of the top 50 are there to be looked at, and `tools/board` can remove a runner.

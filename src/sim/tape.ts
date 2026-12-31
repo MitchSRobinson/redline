@@ -47,6 +47,21 @@ const put = (p: Player, h: Held) => {
 /** The steps of a turn, always the short way round. */
 const wrapped = (steps: number) => mod(steps + TURN / 2, TURN) - TURN / 2;
 
+/**
+ * Round what the player does to what a tape can hold. Whatever looks at the input has to look at this: a stick that has
+ * barely moved is a stick at rest. (Adding 0 turns -0 into 0, which is what comes back from a tape.)
+ */
+export function round(p: Player): Held {
+	const held = {
+		yaw: wrapped(Math.round((p.yaw / TAU) * TURN)),
+		x: Math.round(clamp(p.inMove.x, -1, 1) * MOVE) + 0,
+		y: Math.round(clamp(p.inMove.y, -1, 1) * MOVE) + 0,
+		flags: (p.inJumpHeld ? HELD : 0) | (p.inCrouch ? CROUCH : 0) | (p.inJump ? JUMP : 0),
+	};
+	put(p, held);
+	return held;
+}
+
 /** Writes a tape while a run is played. */
 export class Tape {
 	private readonly out: number[] = [VERSION];
@@ -57,14 +72,11 @@ export class Tape {
 	/** Call before each tick that is played. Rounds what the player does to what the tape can hold, then notes it. */
 	note(p: Player) {
 		const { was } = this;
-		const yaw = wrapped(Math.round((p.yaw / TAU) * TURN));
-		const x = Math.round(clamp(p.inMove.x, -1, 1) * MOVE);
-		const y = Math.round(clamp(p.inMove.y, -1, 1) * MOVE);
-		const held = (p.inJumpHeld ? HELD : 0) | (p.inCrouch ? CROUCH : 0);
-		const once = (p.inJump ? JUMP : 0) | (this.gaveUp ? GAVE_UP : 0);
+		const { yaw, x, y, flags } = round(p);
+		const held = flags & (HELD | CROUCH);
+		const once = (flags & JUMP) | (this.gaveUp ? GAVE_UP : 0);
 		const turned = yaw !== was.yaw;
 		const moved = x !== was.x || y !== was.y;
-		put(p, { yaw, x, y, flags: held | once });
 		if (!once && !turned && !moved && held === was.flags) {
 			this.idle++;
 			return;

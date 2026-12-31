@@ -75,8 +75,15 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	const theirs = kept[board];
 	if (theirs && theirs.rev === mine.rev && theirs.ms <= ms) return true;
 	try {
-		localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: mine }));
+		// the tape first, since a time without its proof is worth nothing: without room for both, the old ones stay
+		const before = localStorage.getItem(tapeKey(board));
 		localStorage.setItem(tapeKey(board), JSON.stringify(proof));
+		try {
+			localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: mine }));
+		} catch {
+			if (before === null) localStorage.removeItem(tapeKey(board));
+			else localStorage.setItem(tapeKey(board), before);
+		}
 	} catch {
 		// no room: the time counts until the page is closed
 	}
@@ -127,6 +134,7 @@ export const isOpen = (series: number): boolean =>
 	settings.allOpen ||
 	series === 0 ||
 	finishedIn(series) > 0 ||
+	SERIES[series].levels.some(l => settings.opened.includes(l.id)) ||
 	(isOpen(series - 1) && finishedIn(series - 1) >= TO_OPEN);
 
 export function toText(bytes: Uint8Array): string {

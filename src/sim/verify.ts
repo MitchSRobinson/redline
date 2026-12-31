@@ -32,7 +32,7 @@ export function playTape(info: LevelInfo, tape: Uint8Array, { flow = 0, maxTicks
 		const { level } = session;
 		const reader = new TapeReader(tape);
 		while (!level.over) {
-			if (level.ticks > maxTicks) return null;
+			if (level.ticks >= maxTicks) return null;
 			if (level.down === 0) {
 				if (reader.givesUp()) session.giveUp();
 				else if (!reader.play(level.player)) return null;
@@ -84,6 +84,7 @@ export function revOf(info: LevelInfo): string {
 	const text: string[] = [`v${SIM_VERSION}`, b.hasHunter ? 'hunter' : '', b.minY.toFixed(3)];
 	const say = (v: unknown) => {
 		if (typeof v === 'number') text.push(v.toFixed(3));
+		else if (typeof v === 'string') text.push(v);
 		else if (typeof v === 'boolean') text.push(v ? 'y' : 'n');
 		else if (v instanceof Vector3) text.push(...v.toArray().map(x => x.toFixed(3)));
 		else if (v instanceof Body) for (const x of [v.pos, v.half, v.ax, v.ay, v.enabled, v.nowall, v.glass]) say(x);

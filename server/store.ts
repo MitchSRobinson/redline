@@ -14,8 +14,8 @@ export interface Store {
 	tapes(on: string, id: string, ms: number): Promise<{ name: string; tapes: string[] } | null>;
 	/** Does nothing for a runner who is on no board: their name comes along with their first run. */
 	rename(id: string, name: string): Promise<void>;
-	/** Take a runner off these boards, and forget the name. */
-	forget(id: string, boards: readonly string[]): Promise<void>;
+	/** Take a runner off every board there is, those of older versions too, and forget the name. */
+	forget(id: string): Promise<void>;
 }
 
 export interface Judging {
@@ -58,18 +58,19 @@ export class Away extends Error {}
  *   on:<board>:<rev>:runs    hash: seq (that number), sent:<run> -> runner, mine:<runner> -> their runs, 16 letters each,
  *                            splits:<runner> -> what each level of a series took
  *   on:<board>:<rev>:tapes   hash, runner -> tapes in base64 with a comma between them. Only the first 50
+ *   boards                   set of every <board>:<rev> that has been run on, to find those of older versions again
  *   names                    hash, runner -> name, or '' for the default one. Whoever is on a board is in here
  *   limit:<what>:<minute>:<address, hashed>
  *
- * The free plan counts commands, those inside a script too: 500 000 a month. Judging a run takes about 15, a board that
+ * The free plan counts commands, those inside a script too: 500 000 a month. Judging a run takes about 16, a board that
  * is not in the edge cache 8, and forgetting a runner one for each board and a few more.
  */
 
 /** Largest time: five levels of ten minutes, so a score stays below 2^53 and is exact. */
 const JUDGE = `
-local times, runs, tapes, names = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+local times, runs, tapes, names, boards = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
 local id, ms, run, tape, splits, name = ARGV[1], tonumber(ARGV[2]), ARGV[3], ARGV[4], ARGV[5], ARGV[6]
-local most, keep = tonumber(ARGV[7]), ARGV[8]
+local most, keep, on = tonumber(ARGV[7]), ARGV[8], ARGV[9]
 local had = redis.call('HMGET', runs, 'seq', 'sent:' .. run, 'mine:' .. id)
 if had[2] and had[2] ~= id then return 'copied' end
 local score = redis.call('ZSCORE', times, id)
@@ -91,7 +92,8 @@ if better and rank < most then
 	if out then redis.call('HDEL', tapes, out) end
 end
 if redis.call('HGET', names, id) ~= name then redis.call('HSET', names, id, name) end
-for i = 1, 4 do redis.call('EXPIRE', KEYS[i], keep) end
+if better then redis.call('SADD', boards, on) end
+for i = 1, 5 do redis.call('EXPIRE', KEYS[i], keep) end
 return { rank + 1, best, total }`;
 
 const BOARD = `
@@ -133,6 +135,11 @@ for k = 2, #KEYS, 3 do
 	end
 end
 return 1`;
+
+// in one go, or a run judged in between would give the old rank with the new time
+const RANK = `
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+return { score and redis.call('ZRANK', KEYS[1], ARGV[1]) + 1 or 0, score or '0', redis.call('ZCARD', KEYS[1]) }`;
 
 type Command = readonly (string | number)[];
 
@@ -188,6 +195,9 @@ export class RedisStore implements Store {
 	private key(on: string, what: 'times' | 'runs' | 'tapes') {
 		return `${this.prefix}on:${on}:${what}`;
 	}
+	private get boards() {
+		return `${this.prefix}boards`;
+	}
 	private get names() {
 		return `${this.prefix}names`;
 	}
@@ -209,8 +219,8 @@ export class RedisStore implements Store {
 	}
 
 	async judge({ on, id, ms, run, tapes, splits, name }: Judging): Promise<Judged | 'copied'> {
-		const keys = [this.key(on, 'times'), this.key(on, 'runs'), this.key(on, 'tapes'), this.names];
-		const args = [id, ms, run, tapes.join(','), splits.join(','), name, TAPES, this.keep];
+		const keys = [this.key(on, 'times'), this.key(on, 'runs'), this.key(on, 'tapes'), this.names, this.boards];
+		const args = [id, ms, run, tapes.join(','), splits.join(','), name, TAPES, this.keep, on];
 		const said = await this.script(JUDGE, keys, ...args);
 		if (said === 'copied') return said;
 		const [rank, best, total] = (said as unknown[]).map(Number);
@@ -233,10 +243,8 @@ export class RedisStore implements Store {
 	}
 
 	async rank(on: string, id: string): Promise<Place> {
-		const key = this.key(on, 'times');
-		const [rank, score, total] = await this.pipeline(['ZRANK', key, id], ['ZSCORE', key, id], ['ZCARD', key]);
-		const there = rank !== null && score !== null;
-		return { rank: there ? Number(rank) + 1 : 0, best: there ? msOf(score) : 0, total: Number(total) };
+		const said = (await this.script(RANK, [this.key(on, 'times')], id)) as unknown[];
+		return { rank: Number(said[0]), best: msOf(said[1]), total: Number(said[2]) };
 	}
 
 	async tapes(on: string, id: string, ms: number) {
@@ -250,7 +258,8 @@ export class RedisStore implements Store {
 		await this.script(RENAME, [this.names], id, name);
 	}
 
-	async forget(id: string, boards: readonly string[]) {
+	async forget(id: string) {
+		const [boards] = (await this.pipeline(['SMEMBERS', this.boards])) as [string[]];
 		const keys = boards.flatMap(on => [this.key(on, 'times'), this.key(on, 'runs'), this.key(on, 'tapes')]);
 		await this.script(FORGET, [this.names, ...keys], id);
 	}

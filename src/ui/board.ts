@@ -171,7 +171,11 @@ export class BoardScreen implements Screen {
 
 	head(): string {
 		const { course, state } = this;
-		const says = { asking: 'LOADING', here: 'NO ONE YET. BE FIRST.', away: 'THE BOARDS ARE AWAY. TRY AGAIN LATER.' };
+		const says = {
+			asking: 'LOADING',
+			here: 'NO ONE YET. BE FIRST.',
+			away: settings.online ? 'THE BOARDS ARE AWAY. TRY AGAIN LATER.' : 'ONLINE IS OFF, SO THERE ARE NO BOARDS.',
+		};
 		const empty = !this.board?.rows.length;
 		return `
 			<h2>${course.name}</h2>

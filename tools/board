@@ -47,7 +47,7 @@ try {
 		if (!/^[0-9a-f]{16}$/.test(id ?? '')) leave('Which runner? 16 letters and digits, as a board shows them.');
 		const there = await show(id);
 		if (what === 'remove') {
-			await store.forget(id, boardNames().map(boardKey));
+			await store.forget(id);
 			if (there) console.log('REMOVED');
 		}
 	} else if (what) {

@@ -1,7 +1,7 @@
 import type { Actions } from '../game/actions.ts';
 import { LEVELS, SERIES, placeOf } from '../levels/index.ts';
 import { caps, controls } from './controls.ts';
-import { type Row, type Screen, two } from './screen.ts';
+import { type Around, type Row, type Screen, two } from './screen.ts';
 
 export class PauseScreen implements Screen {
 	readonly name = 'pause';
@@ -10,9 +10,11 @@ export class PauseScreen implements Screen {
 	leg = 0;
 	/** The row to come back to from the settings. */
 	readonly settingsRow = 3;
+	private readonly menu: Around;
 	private readonly actions: Actions;
 
-	constructor(actions: Actions) {
+	constructor(menu: Around, actions: Actions) {
+		this.menu = menu;
 		this.actions = actions;
 	}
 
@@ -41,7 +43,10 @@ export class PauseScreen implements Screen {
 	}
 
 	restart() {
-		this.actions.restart();
+		// a series run is too much to lose to one key: go to the row, and let the player choose it
+		const at = this.rows().findIndex(r => r.name === 'RESTART SERIES');
+		if (at < 0) this.actions.restart();
+		else this.menu.redraw(this, at);
 	}
 
 	respawn() {

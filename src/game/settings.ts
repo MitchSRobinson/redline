@@ -28,6 +28,8 @@ export const settings = {
 	detail: 'auto' as 'auto' | 'high' | 'low',
 	/** Every level is open, whatever has been finished. */
 	allOpen: false,
+	/** Ids of levels that were open in the first version, which opened them one by one. Their series stay open. */
+	opened: [] as string[],
 	/** Ids of the levels that have been finished. */
 	finished: [] as string[],
 };
@@ -38,6 +40,8 @@ const KEY = 'redline';
 export const save = { enabled: true };
 
 export function loadSettings() {
+	// another tab has written
+	addEventListener('storage', catchUp);
 	// who asks the system for less motion gets a calmer camera, unless they choose otherwise here
 	if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
 		settings.bob = 0;
@@ -51,6 +55,10 @@ export function loadSettings() {
 				mine[k] = kept[k];
 		}
 		settings.finished = known([...settings.finished, ...fromBefore(kept)]);
+		const unlocked = Number(kept.unlocked) || 0;
+		if (unlocked >= FIRST_TEN.length) settings.allOpen = true;
+		settings.opened = known([...settings.opened, ...FIRST_TEN.slice(0, unlocked)]);
+		agreed = { online: settings.online, name: settings.name };
 		// the first version only had the echo, and a switch for it
 		if (kept.echo === false && !('ghost' in kept)) settings.ghost = 'off';
 		if (!GHOSTS.includes(settings.ghost)) settings.ghost = 'auto';
@@ -72,11 +80,18 @@ function fromBefore(kept: Record<string, unknown>): string[] {
 	return typeof best === 'object' && best ? FIRST_TEN.filter((_, i) => i in best) : [];
 }
 
-/** Another tab may have come further since this one read the save. */
-function catchUp() {
+/** What the save said when this tab last read or wrote it. Where the settings still say the same, another tab decides. */
+let agreed = { online: settings.online, name: settings.name };
+
+/** Another tab may have come further since this one read the save, or have turned the boards off. */
+export function catchUp() {
+	if (!save.enabled) return;
 	try {
 		const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<typeof settings>;
 		settings.finished = known([...settings.finished, ...(Array.isArray(kept.finished) ? kept.finished : [])]);
+		const { online, name } = kept;
+		if (typeof online === 'boolean' && settings.online === agreed.online) agreed.online = settings.online = online;
+		if (typeof name === 'string' && settings.name === agreed.name) agreed.name = settings.name = name;
 	} catch {
 		// nothing there, or damaged
 	}
@@ -87,6 +102,7 @@ export function storeSettings() {
 	catchUp();
 	try {
 		localStorage.setItem(KEY, JSON.stringify(settings));
+		agreed = { online: settings.online, name: settings.name };
 	} catch {
 		// nowhere to keep it; the game still plays
 	}

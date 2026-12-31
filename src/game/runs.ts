@@ -50,9 +50,9 @@ function fetched(name: (id: string) => string) {
 export const ghost = fetched(id => `${id}.run`);
 const fetchRed = fetched(id => `${id}.red.run`);
 
-/** The fastest runs we know of, and the records, of the levels where somebody asked for them. */
+/** The fastest runs we know of, and somebody from the board, of the levels where somebody asked for them. */
 const reds = new Map<number, Run>();
-const tops = new Map<number, { ms: number; tapes: Uint8Array[] }>();
+const tops = new Map<number, { name: string; ms: number; tapes: Uint8Array[] }>();
 
 export function echoOf(level: number, run: Run): Rival {
 	const { ms, checks } = TIMES[levelId(level)]?.echo ?? { ms: 0, checks: [] };
@@ -105,9 +105,12 @@ export async function behind(board: string, row: Row): Promise<Rival[] | null> {
 function topOf(level: number): Rival | null {
 	const top = tops.get(level);
 	return top
-		? (play(`${levelId(level)} top ${top.ms}`, 'RECORD', [LEVELS[level]], () => top.tapes)?.[0] ?? null)
+		? (play(`${levelId(level)} ${top.name} ${top.ms}`, top.name, [LEVELS[level]], () => top.tapes)?.[0] ?? null)
 		: null;
 }
+
+/** The first on a board, whoever that is. */
+const RECORD = 'RECORD';
 
 /** Those who are faster than `ms`, the slowest first. */
 const faster = <T extends { ms: number }>(ms: number, all: readonly (T | null | undefined)[]) =>
@@ -121,7 +124,7 @@ export function rivalOn(level: number, run: Run): Rival {
 	if (ghost === 'red') return redOf(level) ?? echo;
 	if (ghost === 'best') return best(level) ?? echo;
 	const top = topOf(level);
-	if (ghost === 'record' && top) return top;
+	if (ghost === 'record' && top?.name === RECORD) return top;
 	// the nearest one ahead of you: there is always someone within reach
 	const mine = record(levelId(level));
 	if (!mine) return echo;
@@ -146,15 +149,25 @@ export async function invite(level: number): Promise<void> {
 	}
 }
 
+/** The first on the board, or for AUTO the nearest one there who is faster than the player. */
 async function inviteTop(level: number) {
 	const id = levelId(level);
-	const first = (await boardOf(id))?.rows[0];
-	if (!first?.tape || tops.get(level)?.ms === first.ms) return;
+	const rows = (await boardOf(id))?.rows ?? [];
+	let row: Row | undefined = rows[0];
 	if (settings.ghost === 'auto') {
-		// no need for a tape that nobody would race
+		const mine = record(id)?.ms ?? 0;
 		const { echo, red } = TIMES[id] ?? {};
-		if (faster<{ ms: number }>(record(id)?.ms ?? 0, [echo, red, first])[0] !== first) return;
+		row = faster(
+			mine,
+			rows.filter(r => r.tape),
+		)[0];
+		// no need for a tape that nobody would race
+		if (row && faster<{ ms: number }>(mine, [echo, red, row])[0] !== row) return;
 	}
-	const tapes = await tapesBehind(id, first);
-	if (tapes) tops.set(level, { ms: first.ms, tapes });
+	if (!row?.tape) return;
+	const name = row === rows[0] ? RECORD : row.name;
+	const had = tops.get(level);
+	if (had?.ms === row.ms && had.name === name) return;
+	const tapes = await tapesBehind(id, row);
+	if (tapes) tops.set(level, { name, ms: row.ms, tapes });
 }

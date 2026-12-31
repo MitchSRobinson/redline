@@ -1,6 +1,6 @@
 import type { Board, ForgetSent, NameKept, NameSent, Rank, Refusal, Row, RunJudged, RunSent, TapeSent } from './api.ts';
 import { fromText, markSent, record, revOfBoard, tapesOf, toText, unsent } from './records.ts';
-import { save, settings } from './settings.ts';
+import { catchUp, save, settings } from './settings.ts';
 
 /**
  * The boards. The game plays the same without them: whatever goes wrong here is an answer, never an error, and a best
@@ -31,8 +31,14 @@ interface Runner {
 	met?: boolean;
 }
 let runner: Runner | null = null;
+/** It is in the browser's storage. If it is no longer there, another tab has had it forgotten. */
+let stored = false;
+/** Runs on their way. */
+const sending = new Set<Promise<Standing>>();
 
 async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
+	// OFF means that nothing is sent, not even a question. Except this one
+	if (!settings.online && path !== 'forget') return null;
 	try {
 		const answer = await fetch(`api/${path}`, {
 			signal: AbortSignal.timeout(PATIENCE),
@@ -52,16 +58,29 @@ const about = (board: string, more: Record<string, string | number> = {}) =>
 
 /** Who this browser is to the server. Made up the first time it is needed, and only once if two runs are sent at once. */
 let making: Promise<Runner> | null = null;
-const me = () => (making ??= makeRunner());
+async function me(): Promise<Runner> {
+	const kept = keptRunner();
+	if (kept) {
+		stored = true;
+		return (runner = kept);
+	}
+	if (forgotten()) runner = making = null;
+	return (making ??= makeRunner());
+}
 
-async function makeRunner(): Promise<Runner> {
-	if (runner) return runner;
+function keptRunner(): Runner | null {
 	try {
 		const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Runner | null;
-		if (kept?.token && kept.id) return (runner = kept);
+		return kept?.token && kept.id ? kept : null;
 	} catch {
-		// make a new one
+		return null;
 	}
+}
+
+const forgotten = () => stored && !keptRunner();
+
+async function makeRunner(): Promise<Runner> {
+	stored = false;
 	const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 	const token = hex(crypto.getRandomValues(new Uint8Array(32)));
 	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -75,6 +94,7 @@ function keepRunner() {
 	if (!save.enabled) return;
 	try {
 		localStorage.setItem(KEY, JSON.stringify(runner));
+		stored = true;
 	} catch {
 		// a runner for this visit only
 	}
@@ -82,26 +102,22 @@ function keepRunner() {
 
 /** A result has told the player their name on the boards, so the next one need not. */
 export function introduced() {
-	if (!runner || runner.met) return;
+	if (!runner || runner.met || forgotten()) return;
 	runner.met = true;
 	keepRunner();
 }
 
 /** The public id, or '' before the first run has been sent. */
 export function myId(): string {
-	if (runner) return runner.id;
-	try {
-		return (JSON.parse(localStorage.getItem(KEY) ?? 'null') as Runner | null)?.id ?? '';
-	} catch {
-		return '';
-	}
+	return (runner ?? keptRunner())?.id ?? '';
 }
 
 /** The name on the boards. */
 export const myName = () => settings.name || (myId() ? `RUNNER ${myId().slice(0, 4).toUpperCase()}` : 'RUNNER');
 
 /** The first 100 of a board, or null if it cannot be had. */
-export function boardOf(board: string, fresh = false): Promise<Board | null> {
+export async function boardOf(board: string, fresh = false): Promise<Board | null> {
+	if (!settings.online) return null;
 	const known = boards.get(board);
 	if (known && !fresh && performance.now() - known.at < KEEP * 1000) return known.board;
 	const got = ask<Board>(`board?${about(board)}`).then(a => (a && !refused(a) ? a : null));
@@ -125,7 +141,14 @@ export async function tapesBehind(board: string, row: Row): Promise<Uint8Array[]
 }
 
 /** Send the best run on a board, if it has not been sent. */
-export async function send(board: string): Promise<Standing> {
+export function send(board: string): Promise<Standing> {
+	const run = deliver(board);
+	sending.add(run);
+	return run.finally(() => sending.delete(run));
+}
+
+async function deliver(board: string): Promise<Standing> {
+	catchUp();
 	if (!settings.online || !save.enabled) return { state: 'off' };
 	const best = record(board);
 	const tapes = tapesOf(board);
@@ -133,6 +156,11 @@ export async function send(board: string): Promise<Standing> {
 	const { token } = await me();
 	const run: RunSent = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText) };
 	const a = await ask<RunJudged>('run', run);
+	if (forgotten()) {
+		// in another tab, while this was on its way
+		await ask('forget', { token } satisfies ForgetSent);
+		return { state: 'off' };
+	}
 	if (!a) return { state: 'waiting' };
 	if (refused(a)) {
 		// these will not change by asking again
@@ -141,7 +169,7 @@ export async function send(board: string): Promise<Standing> {
 	}
 	markSent(board, best.ms);
 	boards.delete(board);
-	return { state: 'judged', judged: a, first: !runner?.met && !settings.name };
+	return { state: 'judged', judged: a, first: !runner?.met };
 }
 
 /** Send every best run that is still waiting. Call when the game opens, and when the player turns ONLINE on. */
@@ -164,10 +192,13 @@ export async function rename(name: string): Promise<NameKept | Refusal | null> {
 
 /** Take this runner off every board. True if the server did. The records in the browser stay. */
 export async function forgetMe(): Promise<boolean> {
+	// or a run that is on its way would bring them back
+	await Promise.allSettled(sending);
 	const { token } = await me();
 	const a = await ask<object>('forget', { token } satisfies ForgetSent);
 	if (!a || refused(a)) return false;
 	runner = making = null;
+	stored = false;
 	boards.clear();
 	try {
 		localStorage.removeItem(KEY);

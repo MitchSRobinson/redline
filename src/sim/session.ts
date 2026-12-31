@@ -4,7 +4,7 @@ import type { Host } from './host.ts';
 import { type Death, Level } from './level.ts';
 import { State, TICK } from './player.ts';
 import { Run, SAMPLE_HZ, sample } from './run.ts';
-import { Tape } from './tape.ts';
+import { Tape, round } from './tape.ts';
 
 /**
  * One attempt at a level, stepped in fixed ticks: the level, the run being recorded, and the hunter.
@@ -55,7 +55,7 @@ export class Session {
 
 	/**
 	 * What the next level of a series run starts with. It ties the five together: runs made one at a time start without
-	 * any, so they cannot be passed off as a series run.
+	 * any, so they only pass for a series run if each of them ends without any, which no fast run does.
 	 */
 	get flowLeft(): number {
 		return Math.floor(this.level.player.flow * 100) / 100;
@@ -79,7 +79,10 @@ export class Session {
 			player.tick(dt);
 			return;
 		}
-		if (level.ticks === 0 && !player.inJump && !player.inMove.x && !player.inMove.y) return;
+		if (level.ticks === 0) {
+			round(player);
+			if (!player.inJump && !player.inMove.x && !player.inMove.y) return;
+		}
 		// the world is wide awake from the first step on
 		if (level.ticks === 0) clock.speed = 1;
 		this.tape.note(player);

@@ -157,7 +157,8 @@ export class ResultScreen implements Screen {
 			const { rank, total } = standing.judged;
 			big = `#${rank}`;
 			small = `OF ${total}`;
-			if (standing.first) small += `\nON THE BOARD AS ${myName()}.\nCHANGE IT IN SETTINGS.`;
+			if (standing.first)
+				small += `\nON THE BOARD AS ${myName()}.\nANYONE CAN RACE THIS RUN.\nCHANGE BOTH IN SETTINGS.`;
 		}
 		box.className = `standing ${state}`;
 		box.style.setProperty('--letters', String(big.length));

@@ -3,6 +3,9 @@
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
 import { openSite } from './site.mjs';
+import { LEVELS } from '../../src/levels/index.ts';
+
+const HUNTED = LEVELS.findIndex(l => l.id === 'hunted');
 
 let passed = 0;
 let failed = 0;
@@ -299,7 +302,7 @@ async function menus(site) {
 		(await inMode('menu')) && (await at('series')) && (await selected()) === first,
 		'and the pause menu leads back to the level that was played',
 	);
-	await boards(page, at);
+	await boardPage(page, at);
 	// chosen before its film was asked for
 	await Promise.all([tap('ArrowDown'), tap('Enter')]);
 	await playing(2);
@@ -355,7 +358,7 @@ async function names({ run, tap, became, selected }, choose, at) {
 }
 
 /** The board of the selected level, in the corner and as a page. */
-async function boards({ run, tap, became, selected }, at) {
+async function boardPage({ run, tap, became, selected }, at) {
 	ok(
 		await became(`document.querySelectorAll('.corner:not(.away) .line .name')[1].textContent[0] === '<'`),
 		'the board comes by itself',
@@ -419,9 +422,9 @@ async function pad(site) {
 	ok(await page.runsAgain(), 'back runs again in the slow motion after the exit');
 	await run('pad.axes[1] = 0; plug(false)');
 
-	// stop on level 9 and it catches you
-	await run('redline.app.play(8)');
-	await playing(9);
+	// stop on HUNTED and it catches you
+	await run(`redline.app.play(${HUNTED})`);
+	await playing(HUNTED + 1);
 	await key('KeyW', true);
 	await became('level.time > 1');
 	await key('KeyW', false);
@@ -562,12 +565,13 @@ async function races(site) {
 	);
 
 	// a level by its tape: the same time again, and then it is the one to race
+	await run(`redline.settings.ghost = 'best'`);
 	const one = await run(`redline.replay('run')`);
 	ok((await app('result.ms')) === one, `a tape takes as long in the game as for the server (${one} ms)`);
 	await run('redline.app.restart()');
 	await inMode('play');
 	const rival = await run('[redline.app.rival.name, redline.app.rival.ms].join()');
-	ok(rival === `BEST,${one}`, `nobody is faster, so you race your best (${rival})`);
+	ok(rival === `BEST,${one}`, `and then your best is there to race (${rival})`);
 
 	const board = 'series:air';
 	const all = await run(`redline.replay('${board}')`);
@@ -644,6 +648,34 @@ async function boards(site) {
 		const name = await app('rival.name');
 		ok(name === row.name && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
 	}
+	// no room for the tape: then the save does not get a time that nothing proves
+	await run(`Storage.prototype.setItem = new Proxy(Storage.prototype.setItem, {
+		apply(set, store, [key, text]) {
+			if (key.startsWith('redline.tape.')) throw new Error('full');
+			return Reflect.apply(set, store, [key, text]);
+		},
+	})`);
+	await run(`redline.replay('walls')`);
+	await became(`redline.app.result.standing.state === 'judged'`, 10000);
+	const half = await run(`'walls' in JSON.parse(localStorage['redline.records'])`);
+	ok(!half && (await app('result.standing.state')) === 'judged', 'a full browser keeps no time without its tape');
+
+	// what FORGET ME does in another tab
+	await run(`localStorage.removeItem('redline.runner');
+		localStorage['redline'] = JSON.stringify({ ...JSON.parse(localStorage['redline'] ?? '{}'), online: false });
+		dispatchEvent(new StorageEvent('storage'));
+		window.asked = [];
+		window.fetch = new Proxy(fetch, { apply: (f, w, a) => (asked.push(String(a[0])), Reflect.apply(f, w, a)) })`);
+	await run(`redline.settings.ghost = 'record'`);
+	await run(`redline.replay('wire')`);
+	await became(`redline.app.result.standing.state !== 'sending'`, 10000);
+	const off = await app('result.standing.state');
+	const { length } = JSON.parse(await run(`JSON.stringify(asked.filter(a => a.startsWith('api/')))`));
+	const back = await run(`localStorage['redline.runner'] ?? ''`);
+	ok(
+		off === 'off' && !length && !back,
+		`who is forgotten in one tab stays forgotten in the others (${off}, ${length})`,
+	);
 	page.noErrors('the boards');
 	await page.close();
 }

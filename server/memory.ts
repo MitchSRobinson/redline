@@ -87,11 +87,11 @@ export class MemoryStore implements Store {
 		if (this.names.has(id)) this.names.set(id, name);
 	}
 
-	async forget(id: string, boards: readonly string[]) {
+	async forget(id: string) {
 		this.names.delete(id);
-		for (const board of boards.map(on => this.boards.get(on))) {
-			for (const run of board?.runners.get(id)?.runs ?? []) board?.sent.delete(run);
-			board?.runners.delete(id);
+		for (const { runners, sent } of this.boards.values()) {
+			for (const run of runners.get(id)?.runs ?? []) sent.delete(run);
+			runners.delete(id);
 		}
 	}
 }

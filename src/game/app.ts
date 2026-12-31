@@ -919,13 +919,17 @@ export class App implements Actions, Host {
 	private moveGhost(dt: number) {
 		const { level, timeBefore } = this.session;
 		const { run } = this.rival;
+		// in a series run it is as far ahead or behind as the levels so far have made it
+		const { tour } = this;
+		const lead = tour ? (tour.ms - tour.theirs(tour.at)) / 1000 : 0;
 		// recording begins one tick after the clock
-		const at = lerp(timeBefore, level.time, this.frame.alpha) - TICK;
+		const at = lerp(timeBefore, level.time, this.frame.alpha) - TICK + lead;
 		const shown =
 			(settings.ghost !== 'off' || this.guest !== null) &&
 			run.count > 1 &&
 			level.time > 0 &&
 			!level.over &&
+			at >= 0 &&
 			at < run.length &&
 			!run.downAt(at);
 		this.echo.visible = shown;

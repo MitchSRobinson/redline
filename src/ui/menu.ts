@@ -64,7 +64,7 @@ export class Menu implements Around {
 		this.title = new TitleScreen(this.here, this.actions, this, () => this.go(this.series, this.series.at));
 		this.series = new SeriesScreen(this.here, this.actions, this, this.boards, this.title);
 		this.settings = new SettingsScreen(this, this.actions);
-		this.pause = new PauseScreen(this.actions);
+		this.pause = new PauseScreen(this, actions);
 		this.result = new ResultScreen(this.el, this, this.actions, this.boards);
 		this.page.addEventListener('pointermove', this.hover);
 		// on all of the screen: a click anywhere cuts the chant short, when the page is not to be seen yet

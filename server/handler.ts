@@ -135,7 +135,7 @@ function tapesFor(tapes: unknown, count: number): Uint8Array[] {
  */
 function runName(runs: readonly Played[]): string {
 	const hash = createHash('sha256');
-	for (const { ms, recording } of runs) hash.update(Float64Array.of(ms, ...recording));
+	for (const { ms, recording } of runs) hash.update(Float64Array.of(ms)).update(Float64Array.from(recording));
 	return hash.digest('hex').slice(0, 16);
 }
 
@@ -218,7 +218,7 @@ async function rename(store: Store, request: Request): Promise<Response> {
 async function forget(store: Store, request: Request): Promise<Response> {
 	const id = runnerOf((await bodyOf(request, LARGEST_CHANGE)).token);
 	await count(store, request, 'change');
-	await store.forget(id, boardNames().map(boardKey));
+	await store.forget(id);
 	return json({});
 }
 

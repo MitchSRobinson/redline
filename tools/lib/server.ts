@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { boardKey, boardNames, server } from '../../server/handler.ts';
+import { boardKey, server } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { tidyName } from '../../server/names.ts';
 import { listener } from '../../server/node.ts';
@@ -136,6 +136,24 @@ async function tryRuns(store: Store) {
 	const gone = await ask(handle, query('tape', { ...on, p: ann.id, ms: slow.ms }), undefined, from);
 	same([gone.status, gone.cache], [404, 'no-store'], 'but not that of an older best');
 
+	// a run as a person may start it: the stick a little off the middle, then a long look around
+	const session = new Session(level!, silent);
+	const { player } = session.level;
+	for (let n = 0; n < 60; n++) {
+		player.inMove.x = 0.003;
+		session.step();
+	}
+	same(session.level.ticks, 0, 'a stick that has barely moved does not start the clock');
+	player.inMove.y = 0.02;
+	for (let n = 0; n < 8 * 60 * 120; n++) {
+		session.step();
+		player.inMove.x = player.inMove.y = 0;
+	}
+	const late = autoplay(level!, false, session);
+	const { said: judged } = await ask(handle, 'run', sent(bob, late.tape), from);
+	same([late.won, judged.ms], [true, late.ms], 'a run of more than eight minutes is judged too');
+	await ask(handle, 'forget', { token: bob.token }, from);
+
 	// names
 	const me = elsewhere();
 	const named = await ask(handle, 'name', { token: ann.token, name: 'Dr. No' }, me);
@@ -242,14 +260,14 @@ async function tryRanks(store: Store) {
 	const won = (await Promise.all(race)).filter(j => j !== 'copied').length;
 	same(won, 1, 'of ten who send the same run at once, one is judged');
 
-	// forgetting is for current boards
-	const [one, two] = boardNames().slice(0, 2).map(boardKey);
+	// a board of an older version is forgotten too
+	const [one, two] = [boardKey('run'), 'run:0ld'];
 	const gone = who(200);
 	await put(one, gone, 800, { name: 'GONE', run: 'e'.repeat(16) });
 	await put(one, gone, 700, { name: 'GONE' });
 	await put(two, gone, 700, { name: 'GONE' });
 	await put(one, who(201), 900);
-	await store.forget(gone, boardNames().map(boardKey));
+	await store.forget(gone);
 	const where = [await store.rank(one, gone), await store.rank(two, gone)].map(r => r.rank);
 	same(where, [0, 0], 'a runner is forgotten on every board');
 	same(
