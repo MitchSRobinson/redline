@@ -1,0 +1,1571 @@
+/*
+ * The menus: sheets of paper whose edges are the red line, and rows that reach to it. Each screen is a .page with the
+ * class of its name; .menu[data-at] says where the sheets stand while it is up. --at is where the line of the left
+ * sheet meets the top of the screen, --at2 that of the right one, --down where it meets the left side when upright.
+ */
+.menu {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	z-index: 4;
+	--at: -12vw;
+	--at2: 116vw;
+	--down: 115dvh;
+	--dim: 0;
+	visibility: visible;
+}
+.menu[data-at='title'],
+.menu[data-at='series'] {
+	--at: 47vw;
+	--down: 42dvh;
+}
+.menu[data-at='pause'] {
+	--at: 47vw;
+	--down: -10dvh;
+	--dim: 0.42;
+}
+.menu[data-at='settings'] {
+	--at: 68vw;
+	--down: -10dvh;
+	--dim: 0.42;
+}
+.menu[data-at='board'] {
+	--at: 66vw;
+	--down: 26dvh;
+	--dim: 0.42;
+}
+.menu[data-at='result'] {
+	--at2: 54vw;
+	--down: 36dvh;
+}
+.menu[data-at='none'] {
+	pointer-events: none;
+	visibility: hidden;
+	transition: visibility 0s 0.3s;
+}
+.menu .panel {
+	transition: transform 0.42s var(--snap);
+}
+.menu .panel.right {
+	left: 0;
+	border-right: 0;
+	border-left: max(4px, calc(var(--u) * 0.75)) solid var(--red);
+	transform: translateX(var(--at2)) skewX(var(--lean));
+	transform-origin: 0 0;
+}
+.scrim {
+	position: absolute;
+	inset: 0;
+	background: var(--paper);
+	opacity: var(--dim);
+	transition: opacity 0.25s;
+}
+.page {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+}
+.menu[data-at='none'] .page,
+.menu[data-at='chant'] .page {
+	opacity: 0;
+}
+.page h2 {
+	position: absolute;
+	left: var(--left);
+	font-weight: 900;
+	line-height: 0.8;
+	letter-spacing: -0.005em;
+	white-space: nowrap;
+}
+.page .creed {
+	margin: 0;
+	white-space: nowrap;
+}
+.page h2,
+.page.pause .which,
+.page .keys {
+	animation: arrive 0.34s var(--snap) backwards;
+}
+/* for those who listen */
+.unseen {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+/* text over the world is cut out of paper, so that red reads on red and ink on black */
+.chosen,
+.news,
+.replay {
+	-webkit-text-stroke: 0.15em var(--paper);
+	paint-order: stroke fill;
+}
+
+/* --- medals ------------------------------------------------------------------ */
+.medal {
+	--metal: rgb(23 24 28 / 0.26);
+	flex: none;
+	height: 1.15em;
+	overflow: visible;
+	fill: var(--metal);
+}
+.medal.bronze,
+.stamp.bronze {
+	--metal: #a5623a;
+}
+.medal.silver,
+.stamp.silver {
+	--metal: #838c96;
+}
+.medal.gold,
+.stamp.gold {
+	--metal: #c8930c;
+}
+.medal.redline,
+.stamp.redline {
+	--metal: var(--red);
+}
+.medal .edge {
+	fill: none;
+	stroke: var(--metal);
+	stroke-width: 2.6;
+}
+.medal .shade {
+	fill: #000;
+	opacity: 0.17;
+}
+.row.on .medal {
+	--metal: #fff;
+}
+.row.on .medal.none {
+	--metal: rgb(255 255 255 / 0.5);
+}
+.row.on .medal .shade {
+	opacity: 0.1;
+}
+
+/* --- rows -------------------------------------------------------------------- */
+/* they reach from the left of the screen to the red line, wherever it is at their height */
+.rows {
+	position: absolute;
+	left: var(--left);
+	top: var(--top);
+}
+.rows:empty {
+	display: none;
+}
+.row {
+	--right: calc(var(--at) - var(--left) - var(--tan) * (var(--top) + (var(--i) + 0.5) * var(--step)));
+	position: relative;
+	display: flex;
+	align-items: center;
+	width: var(--right);
+	height: var(--step);
+	font-size: var(--size);
+	line-height: 1;
+	cursor: pointer;
+	animation: arrive 0.34s var(--snap) backwards;
+	animation-delay: calc(min(var(--i), 14) * 14ms + 30ms);
+}
+.row::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	inset: 0 0 0 calc(var(--left) * -1 - 12vw);
+	background: var(--red);
+	transform: skewX(var(--lean)) scaleX(0);
+	transform-origin: 0 50%;
+	transition: transform 0.2s var(--snap);
+}
+.row:focus {
+	outline: none;
+}
+.row.on::before {
+	transform: skewX(var(--lean));
+}
+/* the chosen level is not here yet */
+.loading .row.on::before,
+.loading .play::before {
+	animation: wait 0.5s ease-in-out infinite alternate;
+}
+.loading .row.on::after {
+	content: 'LOADING';
+	margin-left: auto;
+	padding-right: 1.3em;
+	font-size: 0.7em;
+}
+.loading .row.on .value {
+	display: none;
+}
+@keyframes wait {
+	to {
+		opacity: 0.65;
+	}
+}
+.row.on {
+	color: #fff;
+}
+.row .name {
+	white-space: nowrap;
+	transition: transform 0.2s var(--snap);
+}
+.row.on .name {
+	transform: translateX(0.18em);
+}
+.row > i {
+	flex: none;
+	font-style: normal;
+	font-size: 0.66em;
+	width: 2.1em;
+	opacity: 0.62;
+	padding-top: 0.16em;
+}
+.row .value {
+	margin-left: auto;
+	font-size: 0.76em;
+	display: flex;
+	align-items: center;
+	padding-right: 1.1em;
+}
+.row.locked > * {
+	opacity: 0.3;
+}
+.row.on.locked::before {
+	background: var(--ink);
+}
+.row.on.locked > * {
+	opacity: 0.75;
+}
+.apart {
+	margin-top: calc(var(--u) * 1.6);
+}
+@keyframes arrive {
+	from {
+		transform: translateX(-7vw);
+		opacity: 0;
+	}
+}
+
+/* rows that scroll go under the red line, which cuts them off */
+.page.board .rows:not(.foot),
+.page.settings .rows:not(.foot) {
+	left: 0;
+	bottom: var(--end);
+	width: var(--at);
+	padding-left: var(--left);
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+	touch-action: pan-y;
+	clip-path: polygon(
+		0 0,
+		calc(100% - var(--tan) * var(--top)) 0,
+		calc(100% - var(--tan) * (100dvh - var(--end))) 100%,
+		0 100%
+	);
+}
+
+/* --- the title and the page of a series --------------------------------------- */
+.page.title,
+.page.series {
+	--top: calc(var(--u) * 33);
+	--step: calc(var(--u) * 7);
+	--size: calc(var(--u) * 5.3);
+}
+.page.title h1 {
+	position: absolute;
+	left: var(--left);
+	top: calc(var(--u) * 8);
+}
+.page.title .creed,
+.page.series .creed {
+	position: absolute;
+	left: var(--left);
+	top: calc(var(--u) * 25.9);
+}
+.page.series h2 {
+	top: calc(var(--u) * 9);
+	font-size: calc(var(--u) * 14.5);
+}
+.page.title .value {
+	gap: 0.26em;
+	font-size: 0.6em;
+}
+.page.title .whole {
+	display: flex;
+	margin-left: 0.5em;
+	font-size: 1.3em;
+}
+.page.series .value {
+	gap: 0.55em;
+}
+.page.series .medal {
+	height: 1.3em;
+}
+
+.chosen {
+	position: absolute;
+	right: max(calc(var(--u) * 5), calc(env(safe-area-inset-right) + 12px));
+	bottom: calc(var(--u) * 5);
+	text-align: right;
+}
+.chosen .number {
+	display: block;
+	font-size: calc(var(--u) * 7);
+	line-height: 0.9;
+}
+.chosen .name {
+	-webkit-text-stroke-width: 0.03em;
+	display: block;
+	font-size: calc(var(--u) * min(23, 142 / var(--letters)));
+	line-height: 0.8;
+	margin: 0.02em 0 0.1em;
+	white-space: nowrap;
+}
+.chosen .tagline {
+	font-size: calc(var(--u) * 4.2);
+}
+.chosen .best {
+	font-size: calc(var(--u) * 2.8);
+}
+.chosen.locked .name {
+	opacity: 0.45;
+}
+.chosen .play {
+	-webkit-text-stroke: 0;
+}
+.chosen .medal {
+	filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+}
+/* what each medal takes: the bar under it turns red once it is won */
+.goals {
+	display: flex;
+	justify-content: flex-end;
+	gap: calc(var(--u) * 1.2);
+	margin-top: calc(var(--u) * 1.8);
+	font-size: calc(var(--u) * 3.3);
+	line-height: 1;
+}
+.goal {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35em;
+	width: 5.9em;
+	padding-bottom: 0.62em;
+}
+.goal::after {
+	content: '';
+	position: absolute;
+	inset: auto 0 0;
+	height: calc(var(--u) * 0.9);
+	background: rgb(23 24 28 / 0.28);
+	box-shadow: 0 0 0 1.5px rgb(244 245 246 / 0.8);
+	transform: skewX(var(--lean));
+}
+.goal.won::after {
+	background: var(--red);
+}
+
+/* the first of the board, on a sheet of its own */
+.corner {
+	--line: calc(var(--u) * 4.5);
+	position: absolute;
+	right: 0;
+	top: calc(var(--u) * 6);
+	width: calc(var(--u) * 58);
+	padding: calc(var(--u) * 2) max(calc(var(--u) * 5), calc(env(safe-area-inset-right) + 12px)) calc(var(--u) * 1.6)
+		calc(var(--u) * 9.5);
+	font-size: calc(var(--u) * 3.3);
+	line-height: 1;
+	cursor: pointer;
+	isolation: isolate;
+	transition: transform 0.34s var(--snap);
+}
+.corner::before {
+	content: '';
+	position: absolute;
+	inset: 0 -20vw 0 calc(var(--u) * 3);
+	z-index: -1;
+	background: rgb(244 245 246 / 0.93);
+	border-left: calc(var(--u) * 0.75) solid var(--red);
+	transform: skewX(var(--lean));
+}
+.corner.away,
+.corner.put {
+	transform: translateX(115%);
+	visibility: hidden;
+}
+.corner .head {
+	display: flex;
+	align-items: baseline;
+	height: calc(var(--line) * 1.1);
+	font-size: 1.12em;
+}
+.corner .total {
+	margin-left: 0.6em;
+	font-size: 0.72em;
+}
+.corner .cap {
+	margin-left: auto;
+	font-size: 0.66em;
+}
+.corner .line {
+	display: flex;
+	align-items: center;
+	height: var(--line);
+	transition: opacity 0.15s;
+}
+.corner.old .line {
+	opacity: 0;
+}
+.corner i {
+	flex: none;
+	width: 2.5em;
+	font-style: normal;
+	opacity: 0.62;
+}
+.corner .name {
+	flex: 1;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.corner .mine {
+	color: var(--red);
+}
+.corner .mine i {
+	opacity: 1;
+}
+.corner .none {
+	position: absolute;
+	top: calc(var(--line) * 2.6);
+}
+.corner.old .none {
+	opacity: 0;
+}
+
+/* --- a whole board ----------------------------------------------------------- */
+.page.board {
+	--top: calc(var(--u) * 27);
+	--step: calc(var(--u) * 5.1);
+	--size: calc(var(--u) * 4.1);
+	--end: calc(var(--u) * 14);
+}
+.page.board h2 {
+	top: calc(var(--u) * 7);
+	font-size: calc(var(--u) * 13);
+}
+.page.board .creed {
+	position: absolute;
+	left: var(--left);
+	top: calc(var(--u) * 21);
+}
+.page.board .rows:not(.foot) .row {
+	--right: calc(var(--at) - var(--left) - var(--tan) * (100dvh - var(--end)) - var(--u) * 4);
+}
+.page.board .rows:not(.foot) .row::before {
+	right: -40vw;
+}
+.page.board .row > i {
+	width: 2.6em;
+}
+.page.board .row .medal {
+	margin-right: 0.6em;
+}
+.page.board .row > .name {
+	overflow: hidden;
+}
+.page.board .value {
+	flex: none;
+	padding: 0 0 0 0.6em;
+	font-size: 0.9em;
+}
+.page.board .value small {
+	width: 5em;
+	font-size: 0.86em;
+	opacity: 0.62;
+}
+.page.board .value b {
+	width: 4.3em;
+	text-align: right;
+}
+.page.board .mine {
+	color: var(--red);
+}
+.page.board .mine.on {
+	color: #fff;
+}
+.page.board .mine .name::after {
+	content: 'YOU';
+	margin-left: 0.6em;
+	padding: 0.06em 0.35em 0.1em;
+	font-size: 0.66em;
+	vertical-align: 0.12em;
+	color: #fff;
+	background: var(--ink);
+}
+/* without a ghost there is nothing to race: its time still counts */
+.page.board .row.locked > * {
+	opacity: inherit;
+}
+.page.board .row.locked > i {
+	opacity: 0.62;
+}
+.page.board .foot,
+.page.settings .foot {
+	--top: calc(100dvh - var(--u) * 4 - var(--step));
+}
+.page.board .none {
+	position: absolute;
+	left: var(--left);
+	top: calc(var(--u) * 33);
+	font-size: calc(var(--u) * 4.4);
+	line-height: 1.2;
+}
+/* what is left beside the sheet */
+.runner {
+	max-width: calc(100vw - var(--at) + var(--u) * 6);
+}
+.runner .name {
+	width: max-content;
+	margin-left: auto;
+	font-size: calc(var(--u) * 9);
+	line-height: 0.9;
+	-webkit-text-stroke-width: 0.06em;
+}
+.runner .number {
+	-webkit-text-stroke-width: 0.06em;
+}
+.runner .time {
+	font-weight: 900;
+	font-size: calc(var(--u) * 6.4);
+	line-height: 1;
+}
+.runner .splits {
+	font-size: calc(var(--u) * 3.3);
+	line-height: 1.3;
+	margin-top: 0.3em;
+}
+.runner .splits b {
+	display: inline-block;
+	width: 4.4em;
+}
+.runner .how {
+	margin-top: calc(var(--u) * 1.8);
+	font-size: calc(var(--u) * 2.9);
+}
+.runner .key {
+	-webkit-text-stroke: 0;
+	margin-right: 0.3em;
+}
+
+/* --- pause and settings ------------------------------------------------------- */
+.page.pause {
+	--top: calc(var(--u) * 37);
+	--step: calc(var(--u) * 7.4);
+	--size: calc(var(--u) * 5.6);
+}
+.page.pause h2 {
+	top: calc(var(--u) * 10);
+	font-size: calc(var(--u) * 18);
+}
+.which {
+	font-size: calc(var(--u) * 5.2);
+	line-height: 1;
+	white-space: nowrap;
+}
+.page.pause .which {
+	position: absolute;
+	left: calc(var(--left) + var(--u) * 0.4);
+	top: calc(var(--u) * 27);
+}
+.page.pause .keys {
+	position: absolute;
+	left: var(--left);
+	bottom: calc(var(--u) * 4.4);
+	white-space: pre-line;
+	font-size: calc(var(--u) * 2.2);
+	line-height: 1.62;
+}
+.page.pause .key {
+	min-width: 3.4em;
+	text-align: center;
+	margin-right: 0.7em;
+}
+.page.settings {
+	--top: calc(var(--u) * 18.5);
+	--step: calc(var(--u) * 5.1);
+	--size: calc(var(--u) * 4.1);
+	--end: calc(var(--u) * 9.2);
+}
+.page.settings h2 {
+	top: calc(var(--u) * 6);
+	font-size: calc(var(--u) * 11);
+}
+.note {
+	position: absolute;
+	left: calc(var(--left) + var(--u) * 51);
+	top: calc(var(--u) * 6);
+	width: calc(var(--at) - var(--left) - var(--u) * 58);
+	height: calc(var(--u) * 9);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	font-size: calc(var(--u) * 2.7);
+	line-height: 1.15;
+	text-wrap: balance;
+}
+.page.settings .value {
+	width: 5.2em;
+	margin: 0;
+	padding: 0;
+	justify-content: center;
+}
+.track {
+	margin-left: auto;
+	margin-right: 0.9em;
+	width: calc(var(--u) * 24);
+	height: 100%;
+	display: flex;
+	align-items: center;
+	touch-action: none;
+}
+.track::before,
+.track span {
+	content: '';
+	height: calc(var(--u) * 1.3);
+	background: currentColor;
+	transform: skewX(var(--lean));
+}
+.track {
+	position: relative;
+}
+.track::before {
+	position: absolute;
+	inset: calc(50% - var(--u) * 0.65) 0 auto;
+	opacity: 0.2;
+}
+.track span {
+	position: relative;
+	width: 100%;
+	background: var(--red);
+	transform-origin: 0 50%;
+	transition: transform 0.12s var(--snap);
+}
+.on .track span {
+	background: #fff;
+}
+.on .track::before {
+	opacity: 0.4;
+}
+.name + .less {
+	margin-left: auto;
+}
+.step {
+	align-self: stretch;
+	width: calc(var(--u) * 5);
+	display: grid;
+	place-content: center;
+	opacity: 0;
+}
+.step::before {
+	content: '';
+	width: 0.42em;
+	height: 0.62em;
+	background: currentColor;
+	clip-path: polygon(100% 0, 0 50%, 100% 100%);
+}
+.step.more {
+	margin-right: calc(var(--u) * 2.4);
+}
+.step.more::before {
+	transform: scaleX(-1);
+}
+.on .step,
+[data-device='touch'] .step {
+	opacity: 1;
+}
+/* what comes after a name that has no arrows stands where the values of the others do */
+.page.settings .name + .value {
+	margin-left: auto;
+	margin-right: calc(var(--u) * 7.4);
+}
+.row input {
+	margin-left: auto;
+	margin-right: calc(var(--u) * 3);
+	width: 9.8em;
+	padding: 0 0.3em;
+	height: 80%;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	font-size: 0.76em;
+	text-align: center;
+	text-transform: uppercase;
+	cursor: pointer;
+	-webkit-user-select: text;
+	user-select: text;
+}
+.row input:focus {
+	outline: none;
+	background: #fff;
+	color: var(--ink);
+	caret-color: var(--red);
+	cursor: text;
+}
+.row input::selection {
+	background: var(--ink);
+	color: #fff;
+}
+
+/* --- the result: everything hangs from the red line on the left of it ---------- */
+.page.result {
+	--from: calc(var(--at2) + var(--u) * 5);
+	--top: calc(var(--u) * 67.5);
+	--step: calc(var(--u) * 7);
+	--size: calc(var(--u) * 5.4);
+	visibility: hidden;
+}
+.page.result.in {
+	visibility: inherit;
+	animation: in 0.42s var(--snap);
+}
+@keyframes in {
+	from {
+		transform: translateX(50vw);
+	}
+}
+.page.result .which {
+	position: absolute;
+	left: calc(var(--from) - var(--tan) * var(--u) * 7);
+	top: calc(var(--u) * 6);
+	font-size: calc(var(--u) * 6);
+}
+.page.result .time {
+	position: absolute;
+	left: calc(var(--from) - var(--tan) * var(--u) * 24);
+	top: calc(var(--u) * 12.6);
+	font-weight: 900;
+	font-size: calc(var(--u) * 20);
+	font-size: round(calc(var(--u) * 20), 1px);
+}
+.tag {
+	position: absolute;
+	padding: 0.2em 0.55em 0.24em;
+	color: #fff;
+	font-size: calc(var(--u) * 4.4);
+	line-height: 1;
+	isolation: isolate;
+}
+.tag::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: var(--red);
+	transform: skewX(var(--lean));
+}
+.page.result .best {
+	right: calc(var(--u) * 5);
+	top: calc(var(--u) * 5.6);
+	visibility: hidden;
+}
+.page.counted .best {
+	visibility: inherit;
+	animation: stamp 0.22s cubic-bezier(0.5, 0, 0.9, 0.6);
+}
+.stats {
+	--line: 5.3;
+	--from-top: 36.5;
+	position: absolute;
+	left: 0;
+	top: calc(var(--u) * var(--from-top));
+	font-size: calc(var(--u) * 4.1);
+	line-height: 1;
+}
+.stats div {
+	display: flex;
+	align-items: center;
+	height: calc(var(--u) * var(--line));
+	padding-left: calc(var(--from) - var(--tan) * var(--u) * (var(--from-top) + (var(--i) + 0.5) * var(--line)));
+	opacity: 0;
+}
+.stats span:first-child {
+	display: flex;
+	align-items: center;
+	gap: 0.3em;
+	width: calc(var(--u) * 17);
+	font-size: 0.82em;
+	letter-spacing: 0.02em;
+}
+.stats b {
+	width: calc(var(--u) * 17.4);
+}
+.stats small {
+	font-size: 0.82em;
+}
+.counted .stats div {
+	opacity: 1;
+	animation: arrive 0.3s var(--snap) backwards;
+	animation-delay: calc(var(--i) * 45ms);
+}
+/* a series run: the five levels as well */
+.long .stats {
+	--line: 3.8;
+	--from-top: 34.5;
+	font-size: calc(var(--u) * 3.5);
+}
+.long .parts {
+	--from-top: 47;
+}
+.page.result.long .which {
+	font-size: calc(var(--u) * 5);
+	top: calc(var(--u) * 6.6);
+}
+.page.result .rows {
+	left: 0;
+}
+.page.result .row {
+	--edge: calc(var(--at2) - var(--tan) * (var(--top) + (var(--i) + 0.5) * var(--step)));
+	width: calc(var(--edge) + var(--u) * 46);
+	padding-left: calc(var(--edge) + var(--u) * 5);
+	animation: none;
+}
+.page.result .row::before {
+	inset: 0 0 0 var(--edge);
+}
+/* where the run puts you */
+.standing {
+	position: absolute;
+	right: calc(var(--u) * 5);
+	top: calc(var(--u) * 36);
+	text-align: right;
+	font-size: calc(var(--u) * 2.9);
+	line-height: 1.2;
+	white-space: pre-line;
+	visibility: hidden;
+}
+.counted .standing {
+	visibility: inherit;
+}
+.standing b {
+	display: block;
+	font-size: calc(var(--u) * min(11, 34 / var(--letters)));
+	line-height: 0.85;
+	color: var(--red);
+}
+.standing.sending p {
+	animation: blink 0.9s steps(2, jump-none) infinite;
+}
+.stamp {
+	position: absolute;
+	right: calc(var(--u) * 6);
+	bottom: calc(var(--u) * 6);
+	color: var(--metal);
+	text-align: center;
+	transform: rotate(-10deg);
+	visibility: hidden;
+}
+.stamp .medal {
+	display: block;
+	margin: 0 auto;
+	height: calc(var(--u) * 29);
+}
+.stamp b {
+	font-size: calc(var(--u) * 9);
+	line-height: 0.9;
+}
+.stamped .stamp {
+	visibility: inherit;
+	animation: stamp 0.2s cubic-bezier(0.6, 0, 1, 0.7);
+}
+.stamped {
+	animation: thud 0.26s 0.2s linear;
+}
+.page.still,
+.page.still * {
+	animation: none;
+}
+@keyframes stamp {
+	from {
+		transform: rotate(4deg) scale(3);
+		opacity: 0;
+	}
+}
+@keyframes thud {
+	0% {
+		transform: translate(7px, 6px);
+	}
+	25% {
+		transform: translate(-6px, -4px);
+	}
+	50% {
+		transform: translate(4px, 3px);
+	}
+	75% {
+		transform: translate(-2px, -1px);
+	}
+}
+.replay {
+	position: absolute;
+	left: max(calc(var(--u) * 5), env(safe-area-inset-left));
+	bottom: calc(var(--u) * 5);
+	font-weight: 900;
+	font-size: calc(var(--u) * 5);
+	line-height: 1;
+	color: var(--red);
+	animation: blink 1.3s steps(2, jump-none) infinite;
+}
+@keyframes blink {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0.35;
+	}
+}
+/* the run has opened a series */
+.news {
+	position: absolute;
+	left: max(calc(var(--u) * 5), env(safe-area-inset-left));
+	bottom: calc(var(--u) * 13);
+	visibility: hidden;
+}
+.news b {
+	display: block;
+	font-size: calc(var(--u) * 5);
+	line-height: 1;
+}
+.news .name {
+	font-size: calc(var(--u) * 16);
+	line-height: 0.85;
+	-webkit-text-stroke-width: 0.04em;
+}
+.counted .news {
+	visibility: inherit;
+	animation: arrive 0.34s 0.5s var(--snap) backwards;
+}
+
+/* --- a phone on its side: rows a thumb can hit --------------------------------- */
+@media (max-height: 520px) and (orientation: landscape) {
+	.menu[data-at='title'],
+	.menu[data-at='series'] {
+		--at: 54vw;
+	}
+	.menu[data-at='pause'] {
+		--at: 56vw;
+	}
+	.menu[data-at='settings'] {
+		--at: 112vw;
+	}
+	.menu[data-at='board'] {
+		--at: 64vw;
+	}
+	.menu[data-at='result'] {
+		--at2: 40vw;
+	}
+	/* the rows end at the bottom of what the browser's own bars leave of the screen */
+	.page {
+		--foot: max(10px, env(safe-area-inset-bottom));
+	}
+	.page.title,
+	.page.series {
+		--top: 66px;
+		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 7);
+		--size: 23px;
+	}
+	.page.title h1 {
+		top: 14px;
+	}
+	.page.title .logo {
+		height: 42px;
+	}
+	.page.title .creed {
+		display: none;
+	}
+	.page.series h2 {
+		top: 14px;
+		font-size: 38px;
+	}
+	.page.series .creed {
+		top: 47px;
+		font-size: 13px;
+	}
+	.apart {
+		margin: 0;
+	}
+	.chosen .name {
+		font-size: 62px;
+	}
+	.chosen .number {
+		font-size: 24px;
+	}
+	.chosen .tagline {
+		font-size: 16px;
+	}
+	.chosen .best {
+		font-size: 14px;
+	}
+	.chosen .play {
+		font-size: 34px;
+		margin-top: 10px;
+	}
+	.goals {
+		font-size: 14px;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	.goal::after {
+		height: 4px;
+	}
+	.corner {
+		--line: 17px;
+		top: 12px;
+		width: 280px;
+		padding: 8px max(20px, env(safe-area-inset-right)) 6px 40px;
+		font-size: 14px;
+	}
+	.corner::before {
+		left: 12px;
+		border-width: 4px;
+	}
+	.page.pause {
+		--top: 104px;
+		--step: min(48px, (100dvh - var(--top) - var(--foot)) / 5);
+		--size: 28px;
+	}
+	.page.pause h2 {
+		top: 18px;
+		font-size: 62px;
+	}
+	.page.pause .which {
+		top: 74px;
+		font-size: 20px;
+	}
+	/* a pad on a phone: the rows need all of the height, so its buttons are named on the other side */
+	.page.pause .keys {
+		left: auto;
+		right: max(24px, env(safe-area-inset-right));
+		bottom: 24px;
+		font-size: 15px;
+	}
+	/* two columns that scroll, with the way back always in the corner */
+	.page.settings {
+		--top: 62px;
+		--step: 46px;
+		--size: 21px;
+		--end: 0px;
+	}
+	.page.settings h2 {
+		top: 16px;
+		font-size: 42px;
+	}
+	.page.settings .rows:not(.foot) {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		grid-auto-rows: var(--step);
+		column-gap: 26px;
+		width: 100%;
+		padding: 0 var(--left) var(--foot);
+		clip-path: none;
+	}
+	.page.settings .rows:not(.foot) .row {
+		width: auto;
+	}
+	.page.settings .rows:not(.foot) .row::before {
+		left: -12px;
+	}
+	.page.settings .foot,
+	.page.board .foot {
+		--top: 12px;
+		--step: 42px;
+		left: auto;
+		right: max(20px, env(safe-area-inset-right));
+	}
+	.page.settings .foot .row,
+	.page.board .foot .row {
+		width: auto;
+		padding: 0 16px;
+		font-size: 24px;
+	}
+	.page.settings .foot .row::before,
+	.page.board .foot .row::before {
+		left: 0;
+	}
+	.note {
+		left: calc(var(--left) + 170px);
+		top: 10px;
+		width: calc(100vw - var(--left) - 300px);
+		height: 46px;
+		font-size: 14px;
+	}
+	.track {
+		width: 70px;
+		margin-right: 0;
+	}
+	.step {
+		width: 44px;
+	}
+	.step.more {
+		margin-right: 0;
+	}
+	.page.settings .value {
+		width: 3.6em;
+	}
+	.page.settings .name + .value {
+		margin-right: 44px;
+	}
+	.row input {
+		margin-right: 0;
+		width: 9.4em;
+	}
+	.page.board {
+		--top: 62px;
+		--step: 40px;
+		--size: 18px;
+		--end: 0px;
+	}
+	.page.board h2 {
+		top: 14px;
+		font-size: 34px;
+	}
+	.page.board .creed {
+		top: 44px;
+		font-size: 13px;
+	}
+	.page.board .none {
+		top: 90px;
+		font-size: 20px;
+	}
+	.page.board .value small {
+		width: 4em;
+	}
+	/* it stands on the film */
+	.page.board .foot .row:not(.on) {
+		-webkit-text-stroke: 0.15em var(--paper);
+		paint-order: stroke fill;
+	}
+	.runner {
+		max-width: calc(100vw - var(--at) + 20px);
+	}
+	.runner .name {
+		font-size: 34px;
+	}
+	.runner .time {
+		font-size: 26px;
+	}
+	.runner .splits,
+	.runner .how {
+		font-size: 14px;
+	}
+	.page.result {
+		--top: 178px;
+		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 4);
+		--size: 25px;
+		--from: calc(var(--at2) + 26px);
+	}
+	.page.result .which,
+	.page.result.long .which {
+		left: calc(var(--from) - 6px);
+		top: 16px;
+		font-size: 22px;
+	}
+	.page.result .time {
+		left: calc(var(--from) - 15px);
+		top: 38px;
+		font-size: 56px;
+	}
+	.tag {
+		font-size: 18px;
+	}
+	.page.result .best {
+		right: max(24px, env(safe-area-inset-right));
+		top: 14px;
+	}
+	.stats,
+	.long .stats {
+		--line: 18px;
+		top: 98px;
+		font-size: 15px;
+	}
+	.stats div {
+		height: var(--line);
+		padding-left: calc(var(--from) - 20px - var(--i) * 3.2px);
+	}
+	.stats span:first-child {
+		width: 78px;
+	}
+	.stats b {
+		width: 66px;
+	}
+	/* beside the rows */
+	.long .parts {
+		--line: 23px;
+		top: 184px;
+		left: calc(var(--at2) + 178px);
+	}
+	.long .parts div {
+		padding: 0;
+	}
+	.page.result .row {
+		width: calc(var(--edge) + 210px);
+		padding-left: calc(var(--edge) + 28px);
+	}
+	.standing {
+		right: max(24px, env(safe-area-inset-right));
+		top: 98px;
+		font-size: 14px;
+	}
+	.standing b {
+		font-size: 40px;
+	}
+	.stamp {
+		right: max(30px, env(safe-area-inset-right));
+		bottom: 20px;
+	}
+	.stamp .medal {
+		height: 90px;
+	}
+	.stamp b {
+		font-size: 30px;
+	}
+	.news .name {
+		font-size: 44px;
+	}
+}
+
+/* with the browser's bars around it: the board leaves the name its place */
+@media (max-height: 370px) and (orientation: landscape) {
+	.corner .line:nth-child(5),
+	.corner .line:nth-child(6) {
+		display: none;
+	}
+	.page.series .chosen .name {
+		font-size: calc(1px * min(54, 380 / var(--letters)));
+	}
+	.chosen .play {
+		font-size: 30px;
+		margin-top: 8px;
+	}
+}
+
+/* the smallest phones */
+@media (max-height: 520px) and (max-width: 740px) and (orientation: landscape) {
+	.page.settings .row {
+		font-size: 19px;
+	}
+	.page.settings .value {
+		width: 3em;
+	}
+	.page.settings .name + .value {
+		margin-right: 14px;
+	}
+	.track {
+		width: 38px;
+	}
+	.step {
+		width: 36px;
+	}
+	/* YOU says more than the gap, and there is no room for both */
+	.page.board .mine small {
+		display: none;
+	}
+	/* the medal stands beside the time, because the levels need its place */
+	.long .stamp {
+		right: 118px;
+		bottom: auto;
+		top: 40px;
+	}
+	.long .stamp .medal {
+		height: 52px;
+	}
+	.goals {
+		font-size: 13px;
+		gap: 5px;
+	}
+	.goal {
+		width: 5.2em;
+		gap: 0.2em;
+	}
+	.long .stamp b {
+		display: none;
+	}
+}
+
+/* --- a window taller than wide: the film above, the paper below ----------------- */
+@media (orientation: portrait) {
+	.menu[data-at='board'] {
+		--down: 35dvh;
+	}
+	.menu .panel.right {
+		display: none;
+	}
+	.page.title,
+	.page.series {
+		--top: calc(45dvh + calc(27 * var(--w)));
+		--step: min(max(44px, 6dvh), (100dvh - var(--top) - 14px) / 7);
+		--size: calc(5.8 * var(--w));
+	}
+	.page.title h1,
+	.page.series h2 {
+		top: 45dvh;
+	}
+	.page.series h2 {
+		font-size: calc(19 * var(--w));
+	}
+	.page.title .creed,
+	.page.series .creed {
+		top: calc(45dvh + calc(20.6 * var(--w)));
+	}
+	.page.title .row,
+	.page.series .row,
+	.page.pause .row,
+	.page.settings .row {
+		width: calc(100vw - var(--left) * 2);
+	}
+	.page.title .value,
+	.page.series .value {
+		padding-right: 0;
+	}
+	.apart {
+		margin: 0;
+	}
+	.chosen {
+		top: max(calc(5 * var(--w)), env(safe-area-inset-top));
+		bottom: auto;
+	}
+	.chosen .number {
+		font-size: calc(6 * var(--w));
+	}
+	.chosen .name {
+		font-size: calc(20 * var(--w));
+	}
+	.chosen .tagline {
+		font-size: calc(4.6 * var(--w));
+	}
+	.chosen .best {
+		font-size: calc(4 * var(--w));
+	}
+	.chosen .play {
+		font-size: calc(9 * var(--w));
+		margin-top: calc(3 * var(--w));
+	}
+	.goals {
+		font-size: calc(3.6 * var(--w));
+		gap: calc(1.2 * var(--w));
+	}
+	/* on the other side of the film, with its red line on the right */
+	.corner {
+		--line: calc(4.1 * var(--w));
+		top: max(calc(5 * var(--w)), env(safe-area-inset-top));
+		left: 0;
+		right: auto;
+		width: calc(47 * var(--w));
+		padding: calc(1.6 * var(--w)) calc(5.5 * var(--w)) calc(1.4 * var(--w)) calc(3 * var(--w));
+		font-size: calc(3 * var(--w));
+	}
+	.corner::before {
+		inset: 0 calc(2 * var(--w)) 0 -20vw;
+		border-width: 0 4px 0 0;
+		border-right: 4px solid var(--red);
+	}
+	.corner i {
+		width: 2.1em;
+	}
+	.corner.away,
+	.corner.put {
+		transform: translateX(-115%);
+	}
+	.page.pause {
+		--step: 7.2dvh;
+		--size: calc(8 * var(--w));
+		--top: 34%;
+	}
+	.page.pause h2 {
+		top: 12%;
+		font-size: calc(25 * var(--w));
+	}
+	.page.pause .which {
+		top: 26%;
+		font-size: calc(7 * var(--w));
+	}
+	.page.settings {
+		--top: 21dvh;
+		--step: max(38px, min(5.4dvh, (100dvh - var(--top) - var(--end)) / 14));
+		--size: calc(5.2 * var(--w));
+		--end: 7dvh;
+	}
+	.page.settings h2 {
+		font-size: calc(17 * var(--w));
+		top: 6%;
+	}
+	.page.settings .rows:not(.foot),
+	.page.board .rows:not(.foot) {
+		width: 100%;
+		clip-path: none;
+	}
+	.note {
+		left: var(--left);
+		top: 14dvh;
+		width: auto;
+		right: var(--left);
+		height: 6dvh;
+		font-size: calc(3.8 * var(--w));
+	}
+	.track {
+		width: calc(15 * var(--w));
+		margin-right: 0;
+	}
+	.step {
+		width: 44px;
+	}
+	.step.more {
+		margin-right: 0;
+	}
+	.page.settings .value {
+		width: 3.8em;
+	}
+	.page.settings .name + .value {
+		margin-right: 44px;
+	}
+	.row input {
+		margin-right: 0;
+	}
+	.page.board {
+		--top: calc(37dvh + 21 * var(--w));
+		--step: max(38px, 4.6dvh);
+		--size: calc(4.6 * var(--w));
+		--end: 7dvh;
+	}
+	.page.board h2 {
+		top: 37dvh;
+		font-size: calc(17 * var(--w));
+	}
+	.page.board .creed {
+		top: calc(37dvh + 15.6 * var(--w));
+	}
+	.page.board .none {
+		top: calc(var(--top) + 4 * var(--w));
+		font-size: calc(5 * var(--w));
+	}
+	.page.board .rows:not(.foot) .row {
+		width: calc(100vw - var(--left) * 2);
+	}
+	.page.board .foot,
+	.page.settings .foot {
+		--top: calc(100dvh - 6.4dvh);
+		--step: 5.6dvh;
+	}
+	.runner {
+		max-width: 60vw;
+	}
+	.runner .name {
+		font-size: calc(9 * var(--w));
+	}
+	.runner .time {
+		font-size: calc(7 * var(--w));
+	}
+	.runner .splits,
+	.runner .how {
+		font-size: calc(3.2 * var(--w));
+	}
+	.runner .splits {
+		display: grid;
+		grid-template-columns: auto auto;
+		column-gap: 1.2em;
+	}
+	.page.result {
+		--from: var(--left);
+		--top: 74dvh;
+		--step: min(6dvh, (100dvh - var(--top) - 10px) / 4);
+		--size: calc(6.4 * var(--w));
+	}
+	.page.result .which,
+	.page.result.long .which {
+		left: var(--from);
+		top: 38dvh;
+		font-size: calc(6.4 * var(--w));
+	}
+	.page.result .time {
+		left: var(--from);
+		top: 42dvh;
+		font-size: min(calc(24 * var(--w)), 13dvh);
+	}
+	.page.result .best {
+		right: var(--left);
+		top: 37.4dvh;
+		font-size: calc(5 * var(--w));
+	}
+	.stats,
+	.long .stats {
+		--line: min(calc(5.4 * var(--w)), 2.9dvh);
+		top: 54.5dvh;
+		font-size: calc(4.1 * var(--w));
+	}
+	.long .stats {
+		--line: 2.4dvh;
+		font-size: min(calc(3.8 * var(--w)), 2.1dvh);
+	}
+	.long .parts {
+		top: 61.8dvh;
+	}
+	.stats div {
+		height: var(--line);
+		padding-left: var(--from);
+	}
+	.stats span:first-child {
+		width: calc(21 * var(--w));
+	}
+	.stats b {
+		width: calc(18 * var(--w));
+	}
+	.page.result .row {
+		--edge: 0vw;
+		width: calc(55 * var(--w));
+		padding-left: var(--from);
+	}
+	.standing {
+		right: var(--left);
+		top: 54.5dvh;
+		font-size: calc(3.6 * var(--w));
+	}
+	.standing b {
+		font-size: calc(12 * var(--w));
+	}
+	.stamp {
+		right: calc(8 * var(--w));
+		bottom: 3dvh;
+	}
+	.stamp .medal {
+		height: calc(26 * var(--w));
+	}
+	.stamp b {
+		font-size: calc(9 * var(--w));
+	}
+	.replay,
+	.news {
+		bottom: auto;
+		top: max(calc(5 * var(--w)), env(safe-area-inset-top));
+	}
+	.replay {
+		font-size: calc(6 * var(--w));
+	}
+	.news {
+		left: auto;
+		right: var(--left);
+		text-align: right;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.menu *,
+	.menu *::before {
+		animation: none !important;
+		transition: none !important;
+	}
+}

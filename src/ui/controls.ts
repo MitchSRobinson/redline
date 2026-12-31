@@ -1,7 +1,8 @@
 /** What the player holds, and what its buttons are called. Input keeps `device` up to date; the text on screen follows. */
 
 export type Device = 'keys' | 'pad' | 'touch';
-export type Control = 'run' | 'move' | 'look' | 'jump' | 'slide' | 'line' | 'respawn' | 'restart' | 'pause' | 'ok';
+export type Control =
+	'run' | 'move' | 'look' | 'jump' | 'slide' | 'line' | 'respawn' | 'restart' | 'pause' | 'ok' | 'board';
 
 const NAMES: Record<Device, Record<Control, string>> = {
 	keys: {
@@ -15,6 +16,7 @@ const NAMES: Record<Device, Record<Control, string>> = {
 		restart: 'R',
 		pause: 'ESC',
 		ok: 'ENTER',
+		board: 'TAB',
 	},
 	pad: {
 		run: 'LEFT STICK',
@@ -27,6 +29,7 @@ const NAMES: Record<Device, Record<Control, string>> = {
 		restart: 'VIEW',
 		pause: 'MENU',
 		ok: 'A',
+		board: 'Y',
 	},
 	touch: {
 		run: 'LEFT THUMB',
@@ -39,6 +42,7 @@ const NAMES: Record<Device, Record<Control, string>> = {
 		restart: 'RESTART',
 		pause: 'PAUSE',
 		ok: 'RUN',
+		board: '',
 	},
 };
 const XBOX = { ...NAMES.pad };
@@ -52,6 +56,7 @@ const PLAYSTATION: typeof XBOX = {
 	restart: 'CREATE',
 	pause: 'OPTIONS',
 	ok: 'CROSS',
+	board: 'TRIANGLE',
 };
 
 const page = document.documentElement.dataset;
