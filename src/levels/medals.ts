@@ -9,10 +9,10 @@ export type Medal = (typeof MEDALS)[number];
 const LEVEL = { BRONZE: 1.5, SILVER: 1.12 };
 /**
  * REDLINE goes by the fastest run we know of, and leaves a person this much more. That run slides, jumps and cuts corners
- * where the echo just runs, so GOLD lies between the two: it takes some of that, not all.
+ * where the echo just runs, so GOLD lies between the two, this far up: it takes some of that, not all.
  */
-const HUMAN = 1.04;
-const GOLD = 0.5;
+const HUMAN = 1.08;
+const GOLD = 0.65;
 /** However close those two are, GOLD is this much easier than REDLINE. */
 const APART = 1.03;
 /** Five in a row is harder than each by itself: this much more than the sum. */

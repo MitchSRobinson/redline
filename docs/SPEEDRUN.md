@@ -18,8 +18,8 @@ Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts t
 
 `tools/check --record` writes `src/levels/times.ts`: for each level `echo` (the autopilot's clean run) and `red` (the fastest run we can prove, see below), in ms.
 
-- REDLINE = `red` + a human margin (4 %), never slower than echo
-- GOLD = halfway between `red` and echo, SILVER = echo × 1.12, BRONZE = echo × 1.5. GOLD was echo × 1.06 at first, but `tools/pace` found lines up to a third faster than the echo, which left a gulf between GOLD and REDLINE.
+- REDLINE = `red` + a human margin (8 %), never slower than echo
+- GOLD = 65 % of the way from `red` to echo, SILVER = echo × 1.12, BRONZE = echo × 1.5. GOLD was echo × 1.06 at first, but `tools/pace` found lines up to a third faster than the echo, which left a gulf between GOLD and REDLINE.
 - Series: the sums of its levels, REDLINE × 1.03, GOLD × 1.04, SILVER × 1.05, BRONZE × 1.05, because five in a row is harder
 - These have to be tried by people. They are all in `src/levels/medals.ts`.
 
