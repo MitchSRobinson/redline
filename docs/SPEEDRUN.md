@@ -1,6 +1,6 @@
 # REDLINE as a speed game: the plan
 
-Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts to chase, and a time nobody can fake.
+Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts to chase, and times that the server works out itself.
 
 ## What the player gets
 
@@ -18,9 +18,10 @@ Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts t
 
 `tools/check --record` writes `src/levels/times.ts`: for each level `echo` (the autopilot's clean run) and `red` (the fastest run we can prove, see below), in ms.
 
-- REDLINE = `red` + a human margin (3 %), never slower than echo
-- GOLD = echo × 1.06, SILVER = echo × 1.25, BRONZE = echo × 1.6 (today's S is echo × 1.12)
+- REDLINE = `red` + a human margin (4 %), never slower than echo
+- GOLD = halfway between `red` and echo, SILVER = echo × 1.12, BRONZE = echo × 1.5. GOLD was echo × 1.06 at first, but `tools/pace` found lines up to a third faster than the echo, which left a gulf between GOLD and REDLINE.
 - Series: the sums of its levels, REDLINE × 1.03, GOLD × 1.04, SILVER × 1.05, BRONZE × 1.05, because five in a row is harder
+- These have to be tried by people. They are all in `src/levels/medals.ts`.
 
 `red` comes from (a) a second route each new level declares, using its shortcut, and (b) `tools/pace`, a hill climb over the autopilot's route and timing (a level simulates in ~5 ms, so tens of thousands of tries a minute). So each REDLINE time is known to be possible, and each level is known to have something to find.
 
@@ -45,7 +46,7 @@ Each level has a `rev`: a hash of its geometry plus `SIM_VERSION`. Boards are ke
 - **Redis (Upstash, free plan) from the Vercel Marketplace**, over REST with `fetch`. 500k commands and 10 GB a month, 250 MB; calls inside a Lua script count too.
 - One Lua script judges a submission atomically: refuse a copied tape, compare with the runner's best, update the board, keep the tape if it is in the top 50, drop the one that fell out, answer rank and total.
 - Score = ms × 10^9 + a sequence number, so that ties go to whoever was first.
-- Boards are read through the edge cache (30 s, stale for a while), so readers cost almost nothing. A runner's own rank comes with their submission.
+- Boards are read through the edge cache (a minute, stale for five more), so readers cost almost nothing. A runner's own rank comes with their submission.
 - Identity: the browser makes a random token; the public id is a hash of it. Nothing else is stored. `POST /api/forget` takes a runner off everything. ONLINE off sends nothing, not even what was waiting.
 - Limits: bytes and ticks per tape, boards and versions that exist, submissions per address per minute. Tapes are kept for the top 50. Boards of old versions expire after 90 days without a run, preview boards after 7.
 - When the free tier is used up or there is no database, the game plays on and says that the boards are away.

@@ -125,7 +125,7 @@ async function tryRuns(store: Store) {
 	const board = await ask(handle, query('board', on), undefined, from);
 	const row = { id: ann.id, name: 'ANN', ms: fastest, tape: true };
 	same(board.said, { total: 1, rows: [row] }, 'the board shows the best run, once');
-	ok(/^public, max-age=5, s-maxage=30, stale-while-revalidate=120$/.test(board.cache), 'and may be kept at the edge');
+	ok(/^public, max-age=5, s-maxage=60, stale-while-revalidate=300$/.test(board.cache), 'and may be kept at the edge');
 	const place = await ask(handle, query('rank', { ...on, p: ann.id }), undefined, from);
 	same([place.said, place.cache], [{ rank: 1, ms: fastest, total: 1 }, 'no-store'], 'a runner has a rank');
 	const nobody = await ask(handle, query('rank', { ...on, p: bob.id }), undefined, from);

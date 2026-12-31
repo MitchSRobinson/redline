@@ -5,10 +5,16 @@ import { TIMES } from './times.ts';
 export const MEDALS = ['BRONZE', 'SILVER', 'GOLD', 'REDLINE'] as const;
 export type Medal = (typeof MEDALS)[number];
 
-/** The most each medal of a level may take, against its echo: the autopilot's clean run. */
-const LEVEL = { BRONZE: 1.6, SILVER: 1.25, GOLD: 1.06 };
-/** REDLINE goes by the fastest run we know of, and leaves a person this much more. It is never slower than the echo. */
-const HUMAN = 1.03;
+/** BRONZE and SILVER go by the echo, the autopilot's clean run: this much of it at most. */
+const LEVEL = { BRONZE: 1.5, SILVER: 1.12 };
+/**
+ * REDLINE goes by the fastest run we know of, and leaves a person this much more. That run slides, jumps and cuts corners
+ * where the echo just runs, so GOLD lies between the two: it takes some of that, not all.
+ */
+const HUMAN = 1.04;
+const GOLD = 0.5;
+/** However close those two are, GOLD is this much easier than REDLINE. */
+const APART = 1.03;
 /** Five in a row is harder than each by itself: this much more than the sum. */
 const SERIES = { BRONZE: 1.05, SILVER: 1.05, GOLD: 1.04, REDLINE: 1.03 };
 
@@ -19,11 +25,13 @@ export type Goals = Readonly<Record<Medal, number>>;
 export function goalsOf(level: LevelInfo): Goals | null {
 	const t = TIMES[level.id];
 	if (!t) return null;
+	const { echo, red } = t;
+	const REDLINE = Math.min(tidy(red.ms * HUMAN), echo.ms);
 	return {
-		BRONZE: tidy(t.echo.ms * LEVEL.BRONZE),
-		SILVER: tidy(t.echo.ms * LEVEL.SILVER),
-		GOLD: tidy(t.echo.ms * LEVEL.GOLD),
-		REDLINE: Math.min(tidy(t.red.ms * HUMAN), t.echo.ms),
+		BRONZE: tidy(echo.ms * LEVEL.BRONZE),
+		SILVER: tidy(echo.ms * LEVEL.SILVER),
+		GOLD: tidy(Math.max(red.ms + (echo.ms - red.ms) * GOLD, REDLINE * APART)),
+		REDLINE,
 	};
 }
 

@@ -7,7 +7,7 @@
 //
 // It talks to the database that KV_REST_API_URL and KV_REST_API_TOKEN in the environment name. To get them:
 //   vercel env pull build/boards.env && node --env-file=build/boards.env tools/board --prod
-// The boards at the edge follow within three minutes, and a tape that was removed within an hour.
+// The boards at the edge follow within six minutes, and a tape that was removed within an hour.
 import { boardKey, boardNames } from '../server/handler.ts';
 import { defaultName } from '../server/names.ts';
 import { storeFrom } from '../server/store.ts';

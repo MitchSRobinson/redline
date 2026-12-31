@@ -1,19 +1,21 @@
 # REDLINE: guide for agents
 
-A first-person parkour puzzle game for the browser, in TypeScript on three.js, a hobby prototype. The tagline is **Don't look down.** The world is white, red marks the route, black kills, and time moves only while you do. The feel of running matters more than anything else. `README.md` has the controls and the idea behind each level.
+A first-person parkour speed game for the browser: 30 levels in 6 series, medals, ghosts and leaderboards. It is in TypeScript on three.js, a hobby prototype. The tagline is **Don't look down.** The world is white, red marks the route, black kills, and time moves only while you do. The feel of running matters more than anything else. `README.md` has the controls and the idea behind each series, `docs/SPEEDRUN.md` the thinking behind runs, medals and boards.
 
 There is no engine and no UI framework: `index.html` is the loading page, and `src/main.ts` starts the game behind it. The tools are named after what you want to do:
 
 | | |
 |---|---|
-| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. 25 s. |
+| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, and that V8 and JavaScriptCore play every run alike. SECS. |
 | `tools/check 3` | The same for level 3 only, without the controls. 6 s. |
-| `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings and the menu, in `build/look/`. 10 s. |
+| `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, in `build/look/`. `--half` for a half-screen window. |
 | `tools/look 3 2,5.5` | Pictures of level 3 at 2 and 5.5 seconds. `--webgl` for the fallback renderer, `--phone` for a phone, played with fingers. |
 | `tools/look --all` | Every level at 4 seconds, as one sheet for each renderer. |
-| `tools/play` | Play it: serves the latest code at http://localhost:8060. |
+| `tools/play` | Play it: serves the latest code at http://localhost:8060, with boards that last until you stop it. |
 | `tools/bake` | Light the levels again, after changing their blocks or props, a sun or the depth of the clouds. |
-| `tools/deploy` | Publish it to https://redline-parkour.vercel.app, for everyone. |
+| `tools/pace 3` | How fast can level 3 be run? Searches for a minute (`--long`: ten) and keeps the fastest line that somebody unsteady can still run in `tools/red/`. |
+| `tools/board` | The leaderboards: list one, show or remove a runner. |
+| `tools/deploy` | Publish a preview, with boards of its own. `--prod` publishes to https://redline-parkour.vercel.app, for everyone. |
 
 A change is finished when `tools/check` says ALL GOOD and, if it is visible, you have looked at it. When a check fails it says what to do. Mouse look, sound and how the game feels need a person: tell the owner what to try in `tools/play`.
 
@@ -25,9 +27,12 @@ src/dev.ts        window.redline on pages opened with ?dev: fly to a moment, tak
 src/sim/          the game itself, without pictures or sound: player.ts (movement, tuning constants on top),
                   physics.ts, clock.ts (world time), things.ts (cores, glass, movers, hazards, wires, ...),
                   builder.ts (the language levels are written in), level.ts (rules of play), session.ts (one attempt),
-                  bot.ts and autoplay.ts (autopilot), run.ts (recorded runs)
-src/levels/       index.ts (the list), one file per level, moods.ts (light and air of each level)
-src/game/         app.ts (modes, level lifecycle, echo, hunter), input.ts (keys, mouse, pad, touch), rumble.ts (what
+                  bot.ts and autoplay.ts (autopilot), run.ts (recorded runs), tape.ts (a run as its inputs),
+                  verify.ts (plays tapes and says how long they took), math.ts (sin and friends, alike everywhere)
+src/levels/       index.ts (the list), a folder per series with one file per level and its moods in index.ts, moods.ts (what
+                  moods are made of), times.ts (made by tools/check --record), medals.ts (what each medal takes)
+src/game/         app.ts (modes, level lifecycle, ghosts, hunter), tour.ts (a series run), records.ts (the player's bests),
+                  api.ts (what client and server say to each other), online.ts (the boards, from the client), input.ts (keys, mouse, pad, touch), rumble.ts (what
                   the hands feel), film.ts, runs.ts (ghosts and best runs), quality.ts (adaptive resolution),
                   settings.ts, get.ts (downloads: use it instead of fetch, because it tries three times)
 src/view/         what you see. shading.ts is the look every surface shares; world.ts is what all shaders know;
@@ -35,7 +40,10 @@ src/view/         what you see. shading.ts is the look every surface shares; wor
                   blocks, things, props, glass, city and air; runner_view.ts (camera, arms, legs), figure.ts (runners
                   seen from outside), replay.ts (films), guide_line.ts (Q), shards.ts, streaks.ts
 src/audio/        audio.ts plays what happens, mixer.ts the music
-src/ui/           hud.ts, menu.ts, touch.ts: DOM and CSS over the canvas. cover.ts is the loading page
+src/ui/           DOM and CSS over the canvas. hud.ts and touch.ts in play. menu.ts moves through the screens, which are
+                  levels.ts, board.ts, result.ts, pause.ts and settings_page.ts. cover.ts is the loading page
+server/           handler.ts (the six questions a client may ask), store.ts (Redis), memory.ts (the same for development),
+                  names.ts, vercel.ts (the function that is deployed)
 public/           what is downloaded as it is: ghosts, light, models, audio, fonts
 tools/            also make_models.py (Blender) and make_audio.py, which generate public/models and public/audio.
                   lib/ has the parts of tools/check (moves.ts, levels.ts, drawing.mjs, controls.mjs) and of tools/bake
@@ -46,7 +54,10 @@ build/            output, ignored by git
 
 - **Two halves:** `src/sim/` runs in fixed steps of 1/120 s and knows nothing of the screen, so Node can play a level in milliseconds. `src/view/` only reads it, once a frame. The simulation reports what happens through `Host` (sounds, debris, words) and `Player.did` (every step, jump and trick); `App`, `RunnerView` and `Audio` react.
 - **Time:** the world runs on `level.clock` (`world.wtime` in shaders), which advances only while the runner moves. Whatever moves in the world must be a function of it.
-- **Ghosts:** each level's recorded run in `public/ghosts/`. Runs repeat exactly, so the check notices any change to a level or to movement; `tools/check 3 --record` accepts it. It also checks that the film of each run never shows the runner on something that is not there.
+- **Ghosts:** each level's recorded run in `public/ghosts/`, and its fastest in `<id>.red.run`. Runs repeat exactly, so the check notices any change to a level or to movement; `tools/check 3 --record` accepts it. It also checks that the film of each run never shows the runner on something that is not there.
+- **Tapes:** a run is its inputs, tick by tick (`tape.ts`). The server plays them with the same `src/sim/` and works out the time, so the simulation must give the same bits in every engine: in `src/sim/` and `src/levels/` use `sim/math.ts`, never `Math.sin`, `**` or three's rotations; `tools/check` looks for them. Everything that counts happens inside the ticks.
+- **Versions:** each board belongs to a `rev`, a hash of the level and `SIM_VERSION`. Changing a level starts its board, and its series' board, afresh. After changing movement or rules, raise `SIM_VERSION` in `verify.ts`: that empties every board.
+- **Medals** come from `times.ts`: `echo`, the autopilot's clean run, and `red`, the fastest we know of. The factors are in `medals.ts`.
 - **Light:** the sun's shadow near the runner is live. The rest (sky, bounced light, red glow, far shadows) is baked into `public/light/` by `tools/bake`; the check notices when a level has changed since.
 - **Shaders** are written in TSL and run on WebGPU, and on WebGL 2 where that is missing (`?webgl` shows it). Everything opaque goes through `shade()`. Do not name an attribute after a GLSL word (`half`, `sample`, ...), and give an `InstancedBufferGeometry` its `instanceCount` when you make it.
 - **No hitches:** a level is built and its shaders are compiled out of sight, then swapped in. Whatever appears later must be in the scene from the start, hidden, so it is compiled too: `tools/check` fails if a shader is made during play. It also limits what a frame may send to the graphics card (`build/check/drawing.log`), and fails if a level leaves anything in memory: give what you make for one level a `dispose()`, and share materials between levels (`once()` in `kit.ts`).
@@ -55,10 +66,10 @@ build/            output, ignored by git
 
 ## Common jobs
 
-- **Change a level:** edit its file in `src/levels/`; `builder.ts` documents the language. A level also holds the route the autopilot follows (`go`, `jump`, `slide`, ...), so the two change together. Where the way turns, paint it on the floor in good time: `b.text('>>>', ..., true)`. Keep props out of the route; they have no collision, so the runner's eyes would pass through them. Then `tools/check 3 --record` and `tools/bake 3`.
-- **Add a level:** a file, a row at the end of `LEVELS` and one of `MOODS`. Then record and bake it.
+- **Change a level:** edit its file in `src/levels/`; `builder.ts` documents the language. A level also holds the route the autopilot follows (`go`, `jump`, `slide`, ...), so the two change together. Where the way turns, paint it on the floor in good time: `b.text('>>>', ..., true)`. Keep props out of the route; they have no collision, so the runner's eyes would pass through them. Then `tools/check 3 --record`, `tools/pace 3`, `tools/check 3 --record` once more and `tools/bake 3`. A shortcut goes in `if (b.red) { ... } else { ... }`: only the route may differ, never the pieces.
+- **Add a level:** a file in its series' folder and a row in the `index.ts` there. Then record, pace and bake it. A series run is every level of its series.
 - **Add a piece:** a class in `sim/things.ts`, a function in `builder.ts` that places it, and its looks in `view/things.ts`. If play changes it, give it `reset()`, so a fall restores it.
 - **Add a move:** in `player.ts` a state, its tick in `runState()`, a test that starts it, and `emit()`. Then the reactions: `RunnerView.react()`, `Figure`, `Audio.onPlayer()`, `TRICKS` in `app.ts`, `FEELS` in `rumble.ts`.
-- **Add a setting:** a variable in `settings.ts` and a row in `Menu`.
+- **Add a setting:** a variable in `settings.ts` and a row in `settings_page.ts`.
 - **Add a sound:** a `save("name", ...)` line in `tools/make_audio.py`, run it with `uv run`, and call `audio.play('name')`.
-- **Change a mood:** `moods.ts`. `lights` is the share of city windows that are lit, `rain` turns the dust into rain. Only the direction of the sun and `cloudDepth` need `tools/bake`.
+- **Change a mood:** the series' `index.ts`. `lights` is the share of city windows that are lit, `rain` turns the dust into rain. Only the direction of the sun and `cloudDepth` need `tools/bake`.

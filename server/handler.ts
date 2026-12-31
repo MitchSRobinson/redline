@@ -19,8 +19,8 @@ const MOST = { run: 12, read: 60, change: 5 };
 const LARGEST_RUN = Math.ceil(LARGEST / 3) * 4 * 5 + 1000;
 const LARGEST_CHANGE = 1000;
 
-/** At the edge a board is as good as new for 30 s, and shown for two minutes more while a new one is fetched. */
-const FOR_A_MOMENT = 'public, max-age=5, s-maxage=30, stale-while-revalidate=120';
+/** At the edge a board is as good as new for a minute, and shown for five more while a new one is fetched. */
+const FOR_A_MOMENT = 'public, max-age=5, s-maxage=60, stale-while-revalidate=300';
 /** A tape never changes, since its time is in the address, but its runner may want to be forgotten. */
 const FOR_AN_HOUR = 'public, max-age=60, s-maxage=3600';
 
