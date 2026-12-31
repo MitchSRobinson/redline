@@ -54,8 +54,8 @@ export class Session {
 	}
 
 	/**
-	 * What the next level of a series run starts with. It ties the five together: runs made one at a time start without
-	 * any, so they only pass for a series run if each of them ends without any, which no fast run does.
+	 * What the next level of a series run starts with. The server checks that five tapes fit together by it, which does not
+	 * prove that they were run in one go: see docs/SPEEDRUN.md.
 	 */
 	get flowLeft(): number {
 		return Math.floor(this.level.player.flow * 100) / 100;

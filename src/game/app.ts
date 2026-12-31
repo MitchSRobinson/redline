@@ -127,6 +127,8 @@ export class App implements Actions, Host {
 	private now!: Built;
 	/** The next level of a series run, being built while this one is run. */
 	private ahead: { index: number; built: Built | null } | null = null;
+	/** Whom to race when a series run is started over, if that has changed since it began. */
+	private next: { series: number; rivals: Rival[] | null } | null = null;
 	/** The first level of a series run, kept for starting over. */
 	private home: Built | null = null;
 	/** What every level shares is compiled. */
@@ -354,6 +356,7 @@ export class App implements Actions, Host {
 	async playSeries(series: number): Promise<void> {
 		this.guest = null;
 		if (this.autopilot) return this.go(firstOf(series), new Tour(series, null));
+		this.next = null;
 		// the browser hands over the mouse only right after a click
 		this.menu.busy = true;
 		this.input.grab();
@@ -374,6 +377,16 @@ export class App implements Actions, Host {
 				null,
 			);
 		if (!rivals) this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
+	}
+
+	/** Whom to race when this series run is started over. */
+	private async findNext(series: number) {
+		// one's own best is here at once
+		const best = { series, rivals: settings.ghost === 'echo' ? null : bestOfSeries(series) };
+		this.next = best;
+		const rivals = await seriesRivals(series);
+		// unless this has been asked again meanwhile
+		if (this.next === best) this.next = { series, rivals };
 	}
 
 	/** Go to a level and run it: by itself, or as the first of a series run. `rival` is still on the way. */
@@ -502,11 +515,11 @@ export class App implements Actions, Host {
 		if (!tour) return void this.go(this.levelIndex, null);
 		if (!this.sure(tour)) return;
 		this.sureUntil = -1;
-		// whoever had to be fetched is here already
-		const { ghost } = settings;
-		const same = ghost === 'red' || ghost === 'record' ? tour.rivals : null;
-		const rivals = this.guest ?? same ?? (ghost === 'echo' ? null : bestOfSeries(tour.series));
-		void this.go(firstOf(tour.series), new Tour(tour.series, rivals));
+		// there is no waiting here: whoever had to be fetched is the one from before, until the next one has come
+		if (tour.done && !this.next) void this.findNext(tour.series);
+		const { next } = this;
+		const rivals = next?.series === tour.series ? next.rivals : tour.rivals;
+		void this.go(firstOf(tour.series), new Tour(tour.series, this.guest ?? rivals));
 	}
 
 	pause() {
@@ -576,6 +589,7 @@ export class App implements Actions, Host {
 		};
 		choose();
 		void invite(levelIndex).then(choose);
+		if (this.tour) void this.findNext(this.tour.series);
 		void sendAll();
 	}
 
@@ -789,7 +803,8 @@ export class App implements Actions, Host {
 		if (settings.online && save.enabled) result.standing = { state: waiting ? 'sending' : 'slower' };
 		result.standing = await send(result.board);
 		// the next attempt may have someone else to race by now
-		if (!result.series) void invite(result.level);
+		if (result.series) void this.findNext(result.series.index);
+		else void invite(result.level);
 		if (this.result !== result || (this.mode !== 'win' && this.mode !== 'result')) return;
 		(this.menu as Menu & { standingChanged?(): void }).standingChanged?.();
 	}
@@ -868,7 +883,7 @@ export class App implements Actions, Host {
 		if (next < LEVELS.length) whenIdle(() => void Scenery.light(next));
 		// and so does playing back a new best run, which the next attempt will want to race
 		const { tour, levelIndex, echoRun } = this;
-		whenIdle(() => void (tour ? bestOfSeries(tour.series) : rivalOn(levelIndex, echoRun)));
+		whenIdle(() => void (tour ? this.findNext(tour.series) : rivalOn(levelIndex, echoRun)));
 	}
 
 	private simulate(dt: number) {

@@ -25,7 +25,7 @@ const PATIENCE = 12_000;
 const TAPES = 50;
 const KEY = 'redline.runner';
 
-const boards = new Map<string, { at: number; board: Promise<Board | null> }>();
+const boards = new Map<string, { at: number; board: Promise<Standings | null> }>();
 interface Runner {
 	token: string;
 	id: string;
@@ -37,12 +37,14 @@ let runner: Runner | null = null;
 const mine = new Map<string, { judged: RunJudged; splits?: number[] }>();
 /** It is in the browser's storage. If it is no longer there, another tab has had it forgotten. */
 let stored = false;
+/** FORGET ME is on its way: nothing else may leave until it has been answered. */
+let leaving = false;
 /** Runs on their way. */
 const sending = new Set<Promise<Standing>>();
 
 async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
 	// OFF means that nothing is sent, not even a question. Except this one
-	if (!settings.online && path !== 'forget') return null;
+	if ((!settings.online || leaving) && path !== 'forget') return null;
 	try {
 		const answer = await fetch(`api/${path}`, {
 			signal: AbortSignal.timeout(PATIENCE),
@@ -69,7 +71,8 @@ async function me(): Promise<Runner> {
 		return (runner = kept);
 	}
 	if (forgotten()) runner = making = null;
-	return (making ??= makeRunner());
+	// one tab at a time, or two would become two runners, and the browser would only remember one
+	return (making ??= navigator.locks ? navigator.locks.request(KEY, makeRunner) : makeRunner());
 }
 
 function keptRunner(): Runner | null {
@@ -84,7 +87,9 @@ function keptRunner(): Runner | null {
 const forgotten = () => stored && !keptRunner();
 
 async function makeRunner(): Promise<Runner> {
-	stored = false;
+	const theirs = keptRunner();
+	stored = theirs !== null;
+	if (theirs) return (runner = theirs);
 	const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 	const token = hex(crypto.getRandomValues(new Uint8Array(32)));
 	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -120,7 +125,7 @@ export function myId(): string {
 export const myName = () => settings.name || (myId() ? `RUNNER ${myId().slice(0, 4).toUpperCase()}` : 'RUNNER');
 
 /** The first 100 of a board, or null if it cannot be had. */
-export async function boardOf(board: string, fresh = false): Promise<Board | null> {
+export async function boardOf(board: string, fresh = false): Promise<Standings | null> {
 	if (!settings.online) return null;
 	const known = boards.get(board);
 	if (known && !fresh && performance.now() - known.at < KEEP * 1000) return known.board;
@@ -130,16 +135,24 @@ export async function boardOf(board: string, fresh = false): Promise<Board | nul
 	return got;
 }
 
+/** A board as it is shown. `rank` is set where that is not simply the place in the list. */
+export interface Standings extends Board {
+	rows: (Row & { rank?: number })[];
+}
+
 /** A board with the player on it where they belong, if it is from before their last run. */
-function withMe(board: string, { total, rows: all }: Board): Board {
+function withMe(board: string, { total, rows: all }: Board): Standings {
 	const a = { total, rows: all.map(r => (r.id === myId() ? { ...r, name: myName() } : r)) };
 	const { judged, splits } = mine.get(board) ?? {};
 	if (!judged || a.rows.some(r => r.id === judged.id && r.ms <= judged.best)) return a;
-	const rows = a.rows.filter(r => r.id !== judged.id);
+	const rows: Standings['rows'] = a.rows.filter(r => r.id !== judged.id);
 	// after those with the same time
 	const at = rows.filter(r => r.ms <= judged.best).length;
 	const { id, best: ms, rank } = judged;
 	rows.splice(at, 0, { id, name: myName(), ms, ...(splits && { splits }), tape: rank <= TAPES });
+	// others may be missing from it too: the server has said how many are ahead
+	const missing = Math.max(rank - 1 - at, 0);
+	for (let i = at; missing && i < rows.length; i++) rows[i] = { ...rows[i], rank: i + 1 + missing };
 	return { total: Math.max(a.total, judged.total), rows: rows.slice(0, 100) };
 }
 
@@ -171,6 +184,8 @@ async function deliver(board: string): Promise<Standing> {
 	const tapes = tapesOf(board);
 	if (!best || !tapes || best.sent) return { state: 'slower' };
 	const { token } = await me();
+	// whoever this browser cannot remember could never be taken off the boards again
+	if (!stored) return { state: 'off' };
 	const run: RunSent = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText) };
 	const a = await ask<RunJudged>('run', run);
 	if (forgotten()) {
@@ -210,11 +225,18 @@ export async function rename(name: string): Promise<NameKept | Refusal | null> {
 
 /** Take this runner off every board. True if the server did. The records in the browser stay. */
 export async function forgetMe(): Promise<boolean> {
-	// or a run that is on its way would bring them back
-	await Promise.allSettled(sending);
-	const { token } = await me();
-	const a = await ask<object>('forget', { token } satisfies ForgetSent);
-	if (!a || refused(a)) return false;
+	leaving = true;
+	try {
+		// or a run that is on its way would bring them back
+		await Promise.allSettled(sending);
+		const { token } = await me();
+		const a = await ask<object>('forget', { token } satisfies ForgetSent);
+		if (!a || refused(a)) return false;
+	} finally {
+		leaving = false;
+	}
+	// before anything else can leave
+	settings.online = false;
 	runner = making = null;
 	stored = false;
 	mine.clear();

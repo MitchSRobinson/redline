@@ -1,6 +1,6 @@
 import type { Actions } from '../game/actions.ts';
 import type { Board, Row as Runner } from '../game/api.ts';
-import { boardOf, myId, myName, rankOn } from '../game/online.ts';
+import { type Standings, boardOf, myId, myName, rankOn } from '../game/online.ts';
 import { record } from '../game/records.ts';
 import { clock, gap, settings } from '../game/settings.ts';
 import { medalFor } from '../levels/medals.ts';
@@ -82,9 +82,9 @@ export class BoardCorner {
 		setText(this.total, board.total ? count(board.total) : '');
 		setHidden(this.none, board.rows.length > 0);
 		this.lines.forEach((_, i) => this.write(i, null));
-		board.rows.slice(0, FIRST).forEach((r, i) => this.write(i, r, i + 1));
+		board.rows.slice(0, FIRST).forEach((r, i) => this.write(i, r, r.rank ?? i + 1));
 		const at = board.rows.findIndex(isMe);
-		if (at >= FIRST) this.write(FIRST, board.rows[at], at + 1);
+		if (at >= FIRST) this.write(FIRST, board.rows[at], board.rows[at].rank ?? at + 1);
 		const below = await rankBelow(course, board);
 		if (below && course.board === this.course?.board)
 			this.write(FIRST, { id: myId(), name: myName(), ms: below.ms, tape: false }, below.rank);
@@ -106,7 +106,7 @@ export class BoardScreen implements Screen {
 	private readonly menu: Around;
 	private readonly actions: Actions;
 	private course!: Course;
-	private board: Board | null = null;
+	private board: Standings | null = null;
 	private state: 'asking' | 'here' | 'away' = 'asking';
 	private from!: { screen: Screen; sel: number };
 	private page!: HTMLElement;
@@ -155,7 +155,7 @@ export class BoardScreen implements Screen {
 			...(board?.rows ?? []).map((r, i): Row => {
 				return {
 					name: r.name,
-					number: String(i + 1),
+					number: String(r.rank ?? i + 1),
 					mark: medalMark(medalFor(r.ms, course.goals)),
 					value: () => `<small>${i ? gap(r.ms - first) : ''}</small><b>${clock(r.ms)}</b>`,
 					asSeries: !!course.parts,
@@ -211,7 +211,7 @@ export class BoardScreen implements Screen {
 		if (!r) return;
 		const { course } = this;
 		const races = r.tape && course.open;
-		setText(box.querySelector('.number')!, `#${i + 1}`);
+		setText(box.querySelector('.number')!, `#${r.rank ?? i + 1}`);
 		const name = box.querySelector<HTMLElement>('.name')!;
 		setText(name, r.name);
 		fit(name, box);

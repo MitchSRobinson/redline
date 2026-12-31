@@ -120,10 +120,12 @@ const RENAME = `
 if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]) end
 return 1`;
 
+// a board that has come since the boards were counted would be missed: then nothing is done, and they are counted again
 const FORGET = `
 local id = ARGV[1]
-if redis.call('HDEL', KEYS[1], id) == 0 then return 0 end
-for k = 2, #KEYS, 3 do
+if redis.call('SCARD', KEYS[2]) ~= (#KEYS - 2) / 3 then return 'again' end
+redis.call('HDEL', KEYS[1], id)
+for k = 3, #KEYS, 3 do
 	local times, runs, tapes = KEYS[k], KEYS[k + 1], KEYS[k + 2]
 	if redis.call('ZREM', times, id) == 1 then
 		redis.call('HDEL', tapes, id)
@@ -259,9 +261,14 @@ export class RedisStore implements Store {
 	}
 
 	async forget(id: string) {
+		for (let n = 0; n < 5; n++) if (await this.forgetOn(id)) return;
+		throw new Away('new boards all the time');
+	}
+
+	private async forgetOn(id: string): Promise<boolean> {
 		const [boards] = (await this.pipeline(['SMEMBERS', this.boards])) as [string[]];
 		const keys = boards.flatMap(on => [this.key(on, 'times'), this.key(on, 'runs'), this.key(on, 'tapes')]);
-		await this.script(FORGET, [this.names, ...keys], id);
+		return (await this.script(FORGET, [this.names, this.boards, ...keys], id)) !== 'again';
 	}
 }
 

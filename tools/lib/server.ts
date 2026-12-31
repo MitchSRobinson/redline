@@ -275,11 +275,83 @@ async function tryRanks(store: Store) {
 		[],
 		'by name too',
 	);
+	// while they leave, a run of theirs comes in on a board that is new
+	await Promise.all([store.forget(gone), ...[1, 2, 3].map(n => put(`new:${n}`, gone, 700))]);
+	await store.forget(gone);
+	const late = await Promise.all([1, 2, 3].map(n => store.rank(`new:${n}`, gone)));
+	same(
+		late.map(r => r.rank),
+		[0, 0, 0],
+		'on boards that came meanwhile too, and also when the name is gone already',
+	);
 	const reused = await put(one, who(202), 800, { run: 'e'.repeat(16) });
 	ok(reused !== 'copied', 'and nothing is left of any run they have sent');
 	await store.rename(gone, 'BACK');
 	await put(two, gone, 700);
 	same((await store.board(two, 100)).rows[0].name, '', 'a name is not kept for someone who is on no board');
+}
+
+/** The game's own side of it, src/game/online.ts, with a browser that is only pretended. */
+async function tryClient() {
+	const handle = server(new MemoryStore({ patient: true }));
+	const kept = new Map<string, string>();
+	const page = globalThis as any;
+	page.localStorage = {
+		getItem: (k: string) => kept.get(k) ?? null,
+		setItem: (k: string, v: string) => void kept.set(k, v),
+		removeItem: (k: string) => void kept.delete(k),
+	};
+	const { fetch } = globalThis;
+	/** Holds back what the server says to one kind of request. */
+	let slowly = '';
+	let letGo = () => {};
+	page.fetch = async (what: string, init: RequestInit) => {
+		const answer = await handle(new Request(`http://x/${what}`, { ...init, signal: null }));
+		if (slowly && what.startsWith(slowly)) await new Promise<void>(done => (letGo = done));
+		return answer;
+	};
+	const { keep, record } = await import('../../src/game/records.ts');
+	const { settings } = await import('../../src/game/settings.ts');
+	const online = await import('../../src/game/online.ts');
+	const again = '../../src/game/online.ts?tab';
+	const other = (await import(again)) as typeof online;
+
+	const [a, b, c] = LEVELS.map(l => ({ l, run: autoplay(l) })).filter(({ run }) => run.won);
+	for (const { l, run } of [a, b]) keep(l.id, run.ms, [run.tape]);
+	const said = await Promise.all([online.send(a.l.id), other.send(b.l.id)]);
+	const ids = said.map(s => s.state === 'judged' && s.judged.id);
+	ok(!!ids[0] && ids[0] === ids[1], `two tabs that send their first run at once are one runner (${ids})`);
+
+	// one more best run turns up while the server is asked to forget
+	keep(c.l.id, c.run.ms, [c.run.tape]);
+	slowly = 'api/forget';
+	const leaving = online.forgetMe();
+	await new Promise(done => setTimeout(done, 50));
+	await online.sendAll();
+	letGo();
+	const left = await leaving;
+	await online.sendAll();
+	const total = async (id: string, version: string) =>
+		(await ask(handle, query('board', { b: id, rev: version }))).said.total;
+	const on = await Promise.all([a, b, c].map(({ l }) => total(l.id, revOf(l))));
+	same(
+		[left, on, settings.online],
+		[true, [0, 0, 0], false],
+		'nothing is sent while a runner is being forgotten, or after',
+	);
+	slowly = '';
+	settings.online = true;
+	await online.sendAll();
+	const back = await Promise.all([a, b, c].map(({ l }) => total(l.id, revOf(l))));
+	same([back, record(a.l.id)?.sent], [[1, 1, 1], true], 'until they come back, with all they have');
+
+	// a page from before the last deployment is still open
+	const newer = { ms: 5, rev: 'newer' };
+	const all = JSON.parse(kept.get('redline.records')!);
+	kept.set('redline.records', JSON.stringify({ ...all, [c.l.id]: newer }));
+	keep(c.l.id, c.run.ms - 1, [c.run.tape]);
+	same(JSON.parse(kept.get('redline.records')!)[c.l.id], newer, 'an old page leaves the records of a newer one alone');
+	page.fetch = fetch;
 }
 
 async function tryNonsense(store: Store) {
@@ -482,6 +554,7 @@ try {
 	const away = tryAway();
 	await tryListener();
 	await tryStore(new MemoryStore());
+	await tryClient();
 	if (redis) {
 		console.log('  on Redis:');
 		await tryStore(new RedisStore(redis.url, 'secret', 'preview'));

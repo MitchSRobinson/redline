@@ -76,23 +76,43 @@ const WAIT = 1.5;
 export async function seriesRivals(series: number): Promise<Rival[] | null> {
 	const { ghost } = settings;
 	if (ghost === 'echo') return null;
-	if (ghost === 'red') {
-		const levels = SERIES[series].levels.map((_, i) => firstOf(series) + i);
-		await Promise.all(levels.map(needRed));
-		const all = levels.map(redOf);
-		return all.every(r => r !== null) ? all : null;
+	if (ghost === 'red') return redsOf(series);
+	const board = seriesBoard(series);
+	const late = new Promise<null>(done => setTimeout(done, WAIT * 1000, null));
+	if (ghost === 'record') {
+		const top = save.enabled && (await Promise.race([someoneOn(board, rows => rows[0]), late]));
+		return top || bestOfSeries(series);
 	}
-	if (ghost === 'record' && save.enabled) {
-		const late = new Promise<null>(done => setTimeout(done, WAIT * 1000, null));
-		const top = await Promise.race([firstOfBoard(seriesBoard(series)), late]);
-		if (top) return top;
-	}
-	return bestOfSeries(series);
+	const mine = record(board)?.ms;
+	if (ghost !== 'auto' || !mine) return bestOfSeries(series);
+	// the nearest one ahead, as on a level
+	const total = (who: 'echo' | 'red') =>
+		SERIES[series].levels.reduce((n, l) => n + (TIMES[l.id]?.[who].ms ?? Infinity), 0);
+	const known = faster(mine, [
+		{ ms: total('echo'), get: () => null },
+		{ ms: total('red'), get: () => redsOf(series) },
+	])[0];
+	const nearer = (rows: readonly Row[]) =>
+		faster(
+			mine,
+			rows.filter(r => r.tape && r.ms >= (known?.ms ?? 0)),
+		)[0];
+	const someone = save.enabled && (await Promise.race([someoneOn(board, nearer), late]));
+	return someone || (known ? known.get() : bestOfSeries(series));
 }
 
-async function firstOfBoard(board: string): Promise<Rival[] | null> {
-	const row = (await boardOf(board))?.rows[0];
-	return row?.tape ? behind(board, { ...row, name: RECORD }) : null;
+/** The fastest runs we know of, of all the levels of a series. */
+async function redsOf(series: number): Promise<Rival[] | null> {
+	const levels = SERIES[series].levels.map((_, i) => firstOf(series) + i);
+	await Promise.all(levels.map(needRed));
+	const all = levels.map(redOf);
+	return all.every(r => r !== null) ? all : null;
+}
+
+async function someoneOn(board: string, choose: (rows: readonly Row[]) => Row | undefined): Promise<Rival[] | null> {
+	const rows = (await boardOf(board))?.rows ?? [];
+	const row = choose(rows);
+	return row?.tape ? behind(board, row === rows[0] ? { ...row, name: RECORD } : row) : null;
 }
 
 /** Fetch the fastest run we know of, if it is not here yet. */

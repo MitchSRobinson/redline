@@ -2,12 +2,13 @@
 // tools/pace             How fast can each level be run? Looks for the fastest line for a minute, over all levels.
 // tools/pace 3           only level 3 (or "3 8", or "wire"), which finds more in the same minute
 // tools/pace 3 --long    looks for ten minutes
+// tools/pace --gently    on three cores, at the lowest priority, for when the machine has other things to do
 //
 // The autopilot runs the level's routes with thousands of small changes: another line, a jump earlier or shorter, a slide
 // before it. A route counts for what somebody unsteady can do with it, not for its best run: see judge() in
 // lib/pace-try.ts. The best is kept as a tape in tools/red/, and tools/check --record makes REDLINE medals from those.
 // How each new tape goes is in build/pace/<level>.log.
-import { availableParallelism } from 'node:os';
+import { availableParallelism, constants, setPriority } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { LEVELS, chosen } from '../src/levels/index.ts';
 import { report } from './lib/pace-result.ts';
@@ -19,7 +20,9 @@ const SECONDS = args.includes('--long') ? 600 : 55;
 const began = performance.now();
 /** 0..1, how much of the time is over. */
 const spent = () => (performance.now() - began) / 1000 / SECONDS;
-const threads = Math.max(1, availableParallelism() - 3);
+const gently = args.includes('--gently');
+if (gently) setPriority(constants.priority.PRIORITY_LOW);
+const threads = Math.max(1, Math.min(availableParallelism() - 3, gently ? 3 : Infinity));
 
 /** Seconds of work there are for each level, and how many routes are improved side by side with that. */
 const each = (threads * SECONDS) / levels.length;

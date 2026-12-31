@@ -24,6 +24,8 @@ export const TO_OPEN = 3;
 const KEY = 'redline.records';
 const tapeKey = (board: string) => `redline.tape.${board}`;
 let records: Record<string, RecordOf> = {};
+/** The version of each record in the browser when this page last read or wrote it. */
+const seen = new Map<string, string>();
 /** The tapes of best runs from this visit: a private window has nowhere to keep them, and they can be sent all the same. */
 const fresh = new Map<string, Tapes>();
 interface Tapes {
@@ -52,6 +54,7 @@ function read(): Record<string, RecordOf> {
 
 export function loadRecords() {
 	records = Object.fromEntries(Object.entries(read()).filter(([b, r]) => revs.has(b) && r?.ms > 0));
+	for (const [board, { rev }] of Object.entries(records)) seen.set(board, rev);
 	settings.finished = [...new Set([...settings.finished, ...Object.keys(records)])];
 }
 
@@ -74,12 +77,15 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	const kept = read();
 	const theirs = kept[board];
 	if (theirs && theirs.rev === mine.rev && theirs.ms <= ms) return true;
+	// a newer version of this page has been here: what this one makes only counts until it is closed
+	if (theirs && theirs.rev !== mine.rev && theirs.rev !== seen.get(board)) return true;
 	try {
 		// the tape first, since a time without its proof is worth nothing: without room for both, the old ones stay
 		const before = localStorage.getItem(tapeKey(board));
 		localStorage.setItem(tapeKey(board), JSON.stringify(proof));
 		try {
 			localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: mine }));
+			seen.set(board, mine.rev);
 		} catch {
 			if (before === null) localStorage.removeItem(tapeKey(board));
 			else localStorage.setItem(tapeKey(board), before);
@@ -98,7 +104,8 @@ export function markSent(board: string, ms: number) {
 	if (!save.enabled) return;
 	try {
 		const kept = read();
-		if (kept[board]?.ms === ms) localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: best }));
+		if (kept[board]?.ms === ms && kept[board].rev === best.rev)
+			localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: best }));
 	} catch {
 		// it is sent once more, which does no harm
 	}

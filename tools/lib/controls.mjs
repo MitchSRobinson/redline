@@ -1,5 +1,5 @@
-// Drives the real game with real key, mouse and touch events and a pretend gamepad: four players at once, each in a
-// browser of their own. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
+// Drives the real game with real key, mouse and touch events and a pretend gamepad: six players, each in a browser
+// of their own, two at a time. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
 import { openSite } from './site.mjs';
@@ -699,10 +699,13 @@ const site = await openSite();
 const limit = setTimeout(() => {
 	console.log('CONTROLS  FAIL: time limit');
 	process.exit(1);
-}, 55000);
-await Promise.all(
-	[keys, menus, pad, touch, races, boards].map(part => part(site).catch(e => ok(false, `${part.name}: ${e.message}`))),
-);
+}, 150000);
+// two browsers at a time: more of them only hold each other up, and everything else on the machine
+const parts = [menus, keys, races, boards, pad, touch];
+const player = async () => {
+	for (let part; (part = parts.shift());) await part(site).catch(e => ok(false, `${part.name}: ${e.message}`));
+};
+await Promise.all([player(), player()]);
 clearTimeout(limit);
 console.log(`CONTROLS          ${failed ? `${failed} FAILED,` : 'ok'}  ${passed + failed} checks`);
 site.close();
