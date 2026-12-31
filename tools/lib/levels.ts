@@ -15,6 +15,8 @@ import { type Played, playTape, revOf } from '../../src/sim/verify.ts';
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const record = process.argv.includes('--record');
 const levels = chosen(process.argv.slice(2));
+/** How much faster than the clean run the fastest one should be, as a share, for a level to have something to find. */
+const WORTH = 0.03;
 let failed = false;
 
 function fail(...lines: string[]) {
@@ -169,10 +171,15 @@ for (const i of levels) {
 		if (TIMES[id].rev !== rev || !sameRun(run.recording, kept) || !same(TIMES[id].echo, inside(run))) {
 			fail(`CHANGED: no longer the run its ghost has. If you meant that:  tools/check ${id} --record`);
 		} else checkFilm(info, kept, 'its ghost');
-		if (!fast || !same(TIMES[id].red, inside(fast)))
-			fail(`its fastest run no longer works. If you meant that:  tools/pace ${id}`);
+		if (!fast) fail(`its fastest run no longer works. If you meant that:  tools/pace ${id}`);
+		else if (!same(TIMES[id].red, inside(fast)))
+			fail(`tools/red has another run than its ghost, as after tools/pace:  tools/check ${id} --record`);
 		else checkFilm(info, floats(red), 'its fastest run');
 	}
+	const { [id]: t } = times;
+	// no failure: a level may be fine without. But then the REDLINE medal is only a clean run
+	if (t && t.red.ms > t.echo.ms * (1 - WORTH))
+		console.log(`    -> nothing to find here: the fastest run saves less than ${WORTH * 100} %. Try  tools/pace ${id}`);
 
 	checkSpawns(info);
 	session.restart();

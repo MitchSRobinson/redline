@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// tools/pace             How fast can each level be run? Looks for the fastest line for a minute, over all levels.
+// tools/pace 3           only level 3 (or "3 8", or "wire"), which finds more in the same minute
+// tools/pace 3 --long    looks for ten minutes
+//
+// The autopilot runs the level's routes with thousands of small changes: another line, a jump earlier or shorter, a slide
+// before it. A route counts for what somebody unsteady can do with it, not for its best run: see judge() in
+// lib/pace-try.ts. The best is kept as a tape in tools/red/, and tools/check --record makes REDLINE medals from those.
+// How each new tape goes is in build/pace/<level>.log.
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
+import { LEVELS, chosen } from '../src/levels/index.ts';
+import { report } from './lib/pace-result.ts';
+import { openLevel, routeOf } from './lib/pace-run.ts';
+
+const args = process.argv.slice(2);
+const levels = chosen(args);
+const SECONDS = args.includes('--long') ? 600 : 55;
+const began = performance.now();
+/** 0..1, how much of the time is over. */
+const spent = () => (performance.now() - began) / 1000 / SECONDS;
+const threads = Math.max(1, availableParallelism() - 3);
+
+/** Seconds of work there are for each level, and how many routes are improved side by side with that. */
+const each = (threads * SECONDS) / levels.length;
+const LANES = Math.min(Math.max(Math.round(each / 12), 3), 10);
+/** Milliseconds a thread works on a route before it is compared with the others. */
+const TURN = Math.min(Math.max((each * 1000) / LANES / 6, 1000), 4000);
+
+const searches = levels.map(level => {
+	const starts = [false, true].map(red => routeOf(openLevel(LEVELS[level], red)));
+	const lanes = Array.from({ length: LANES }, (_, i) => ({ route: starts[i % 2], cost: Infinity, busy: false }));
+	return { level, lanes, turns: 0, tries: 0 };
+});
+
+/** Every other lane begins with a route built up from the start, for this long. */
+const GROW = ((each * 1000) / LANES) * 0.35;
+
+const byCost = (a, b) => a.cost - b.cost;
+let seed = 0;
+
+/** Keep a thread busy until the time is up. */
+async function work(thread) {
+	while (spent() < 1) {
+		// the level that has had least, and there a lane that nobody is on
+		const free = searches.filter(s => s.lanes.some(l => !l.busy));
+		const search = free.sort((a, b) => a.turns - b.turns)[0];
+		if (!search) return;
+		const { lanes, level } = search;
+		const lane = lanes.filter(l => !l.busy).sort((a, b) => (a.turns ?? 0) - (b.turns ?? 0))[0];
+		lane.busy = true;
+		lane.turns = (lane.turns ?? 0) + 1;
+		const grow = lane.turns === 1 && lanes.indexOf(lane) % 4 < 2;
+		const time = grow ? GROW : TURN;
+		search.turns += time;
+		// towards the end, the lanes that have fallen behind go on from the best ones
+		const ranked = [...lanes].sort(byCost);
+		if (spent() > 0.6 && ranked.indexOf(lane) >= lanes.length / 2) {
+			const { route, cost } = ranked[Math.floor((seed % lanes.length) / 2)];
+			Object.assign(lane, { route, cost });
+		}
+		const others = lanes.filter(l => l !== lane && l.cost < Infinity).map(l => l.route);
+		const found = await ask(thread, { level, route: lane.route, others, grow, time, seed: ++seed });
+		search.tries += found.tries;
+		if (found.worth && found.worth.cost < lane.cost)
+			Object.assign(lane, { route: found.route, cost: found.worth.cost });
+		lane.busy = false;
+	}
+}
+
+/** Hand a thread a job and wait for what comes back. */
+const ask = (thread, job) =>
+	new Promise(done => {
+		thread.once('message', done);
+		thread.postMessage(job);
+	});
+
+console.log(`${levels.length} level${levels.length > 1 ? 's' : ''}, ${threads} threads, ${SECONDS} s`);
+const pool = Array.from({ length: threads }, () => {
+	const thread = new Worker(new URL('./lib/pace-worker.ts', import.meta.url));
+	thread.on('error', e => {
+		throw e;
+	});
+	return thread;
+});
+await Promise.all(pool.map(work));
+const waiting = searches.map((search, i) => ({ ...search, i }));
+const results = [];
+await Promise.all(
+	pool.map(async thread => {
+		for (let next; (next = waiting.shift());) {
+			const routes = next.lanes
+				.sort(byCost)
+				.slice(0, 3)
+				.map(l => l.route);
+			results[next.i] = await ask(thread, { level: next.level, routes });
+		}
+		await thread.terminate();
+	}),
+);
+report(results);
+console.log(
+	`${searches.reduce((n, s) => n + s.tries, 0)} routes tried in ${Math.round((performance.now() - began) / 1000)} s`,
+);
