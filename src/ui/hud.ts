@@ -1,8 +1,9 @@
-import type { Mode } from '../game/actions.ts';
-import { record } from '../game/records.ts';
-import { clock } from '../game/settings.ts';
-import { LEVELS } from '../levels/index.ts';
-import { TIMES } from '../levels/times.ts';
+import type { Mode, Split } from '../game/actions.ts';
+import { record, seriesBoard } from '../game/records.ts';
+import { clock, gap } from '../game/settings.ts';
+import type { Tour } from '../game/tour.ts';
+import { LEVELS, SERIES } from '../levels/index.ts';
+import { type Goals, goalsOf, goalsOfSeries, nextMedal } from '../levels/medals.ts';
 import type { Level } from '../sim/level.ts';
 import { Vector3, clamp, ease, lerp } from '../sim/math.ts';
 import type { Run } from '../sim/run.ts';
@@ -17,7 +18,7 @@ const TRICK_TIME = 1.1;
 const HINT_TIME = 3.8;
 const HINT_LEAST = 1.6;
 const HINT_FADE = 0.25;
-const SPLIT_TIME = 1.8;
+const SPLIT_TIME = 2.2;
 /** The big words stay in the sky, see-through: what they are about is right below them. */
 const WORD_SIZE = 0.38;
 const WORD_REST = 0.5;
@@ -35,7 +36,12 @@ export class Hud {
 	private readonly tagline: HTMLElement;
 	private readonly time: Figures;
 	private readonly gap: HTMLElement;
+	private readonly gapTime: HTMLElement;
+	private readonly gapName: HTMLElement;
 	private readonly target: HTMLElement;
+	private readonly part: HTMLElement;
+	private readonly partTime: Figures;
+	private readonly legs: HTMLElement;
 	private readonly cores: HTMLElement;
 	private readonly hunter: HTMLElement;
 	private readonly hunterAway: HTMLElement;
@@ -58,6 +64,8 @@ export class Hud {
 	/** How far the names of moves are lifted to stay clear of it. */
 	private lift = 0;
 	private gapAge = SPLIT_TIME;
+	/** What this run is trying to beat. Null until it has been looked up. */
+	private aim: string | null = null;
 	/** The cores of a level in the order in which a run takes them. */
 	private coreOrder: Core[] = [];
 	private orderIn: Level | null = null;
@@ -79,10 +87,15 @@ export class Hud {
 		this.number = add(where, 'red', '', 'b');
 		this.title = add(where, 'title', '', 'b');
 		this.tagline = add(where, 'tagline');
+		this.legs = add(where, 'legs');
 		const middle = add(el, 'middle');
 		const time = add(middle, 'time');
 		this.time = new Figures(time, '00:00.000');
 		this.gap = add(time, 'gap');
+		this.gapTime = add(this.gap, 'by');
+		this.gapName = add(this.gap, 'than');
+		this.part = add(middle, 'part');
+		this.partTime = new Figures(add(this.part, 'one'), '00:00.000');
 		this.target = add(middle, 'target');
 		this.cores = add(middle, 'cores');
 		this.hunter = add(middle, 'hunter', `${DIAMOND}<b></b>`);
@@ -136,12 +149,11 @@ export class Hud {
 		this.hintEnd = HINT_TIME;
 	}
 
-	/** At a checkpoint: how many seconds behind the echo you are, or ahead of it when less than 0. */
-	split(delta: number) {
-		const text = Math.abs(delta).toFixed(3);
-		const even = Number(text) === 0;
-		setText(this.gap, `${even ? '' : delta < 0 ? '-' : '+'}${text}`);
-		setClass(this.gap, 'red', delta < 0 && !even);
+	/** At a checkpoint or the exit: how many milliseconds behind someone you are, or ahead of them when less than 0. */
+	split(ms: number, than: string) {
+		setText(this.gapTime, gap(ms));
+		setText(this.gapName, than);
+		setClass(this.gap, 'red', ms < 0);
 		this.gapAge = 0;
 	}
 
@@ -170,11 +182,13 @@ export class Hud {
 		});
 	}
 
-	clear() {
+	/** For a new attempt. `gap`: also put away the difference at the last checkpoint. */
+	clear(gap = true) {
 		this.words.length = 0;
 		this.word.hide();
 		this.hintAge = HINT_TIME;
-		this.gapAge = SPLIT_TIME;
+		if (gap) this.gapAge = SPLIT_TIME;
+		this.aim = null;
 		for (const t of this.tricks) t.age = TRICK_TIME;
 	}
 
@@ -183,16 +197,19 @@ export class Hud {
 		this.fadeLeft = k;
 	}
 
-	/** `run` is the one the echo follows. */
-	update(f: Frame, view: { mode: Mode; levelIndex: number; run: Run }) {
+	/** `run` is the echo's, which knows the order of the cores. `tour` is there in a series run. */
+	update(f: Frame, view: { mode: Mode; levelIndex: number; run: Run; tour: Tour | null }) {
 		const { dt } = f;
 		this.fadeLeft = Math.max(0, this.fadeLeft - dt * 2.6);
 		setOpacity(this.veil, this.fadeLeft * this.fadeLeft);
 		const paused = view.mode === 'pause';
-		const on = view.mode === 'play' || paused;
+		const won = view.mode === 'win';
+		const on = view.mode === 'play' || paused || won;
 		setHidden(this.el, !on);
 		if (!on) return;
 		setClass(this.el, 'paused', paused);
+		// in the slow motion after the exit only the time stays
+		setClass(this.el, 'won', won);
 		if (!paused) {
 			if (this.word.update(dt)) this.nextWord();
 			// once it is in place, a hint waits for a runner who stands still to read it
@@ -200,23 +217,53 @@ export class Hud {
 			this.gapAge += dt;
 			for (const t of this.tricks) t.age += dt;
 		}
-		this.drawTop(f, view.levelIndex);
+		this.drawWhere(f, view.levelIndex, view.tour);
+		this.drawTop(f, view.levelIndex, view.tour);
 		this.drawLow(f);
 		this.drawMarkers(f, view.run);
 	}
 
-	private drawTop(f: Frame, index: number) {
+	/** Which level this is, and how a series run has gone so far. */
+	private drawWhere(f: Frame, index: number, tour: Tour | null) {
+		const { name, tagline } = LEVELS[index];
+		const number = tour ? `${tour.at + 1} / ${tour.levels.length}` : String(index + 1).padStart(2, '0');
+		setText(this.number, number);
+		setText(this.title, name);
+		setText(this.tagline, tagline);
+		setOpacity(this.tagline, tour ? 0 : clamp(5 - f.session.level.time, 0, 1));
+		setHidden(this.tagline, tour !== null);
+		setHidden(this.legs, !tour);
+		if (!tour) return;
+		const { levels, splits } = tour;
+		if (this.legs.childElementCount !== levels.length)
+			this.legs.replaceChildren(...levels.map(() => add(this.legs, 'leg', '<span></span><b></b><small></small>')));
+		levels.forEach((level, i) => this.drawLeg(this.legs.children[i], level.name, splits[i], i === tour.at));
+	}
+
+	private drawLeg(el: Element, name: string, split: Split | undefined, now: boolean) {
+		const [where, time, by] = el.children as unknown as HTMLElement[];
+		setText(where, name);
+		setText(time, split ? clock(split.ms) : '');
+		const than = split?.old ? split.ms - split.old : 0;
+		setText(by, split?.old ? gap(than) : '');
+		setClass(by, 'red', than < 0);
+		setClass(el, 'now', now && !split);
+		setClass(el, 'later', !now && !split);
+	}
+
+	private drawTop(f: Frame, index: number, tour: Tour | null) {
 		const { session } = f;
 		const { level } = session;
-		setText(this.number, String(index + 1).padStart(2, '0'));
-		setText(this.title, LEVELS[index].name);
-		setText(this.tagline, LEVELS[index].tagline);
-		setOpacity(this.tagline, clamp(5 - level.time, 0, 1));
-		this.time.set(clock(level.ms || level.time * 1000));
-		const { id } = LEVELS[index];
-		const best = record(id)?.ms ?? 0;
-		const echoTime = TIMES[id]?.echo.ms ?? 0;
-		setText(this.target, best > 0 ? `BEST ${clock(best)}` : echoTime > 0 ? `ECHO ${clock(echoTime)}` : '');
+		const ms = level.ms || level.time * 1000;
+		// a level that is through its exit is one of the legs already
+		const before = tour && !level.over ? tour.ms : 0;
+		this.time.set(clock(tour && level.over ? tour.ms : before + ms));
+		setHidden(this.part, !tour);
+		if (tour) this.partTime.set(clock(ms));
+		this.aim ??= tour
+			? target(record(seriesBoard(tour.series))?.ms, goalsOfSeries(SERIES[tour.series]))
+			: target(record(LEVELS[index].id)?.ms, goalsOf(LEVELS[index]));
+		setText(this.target, this.aim);
 
 		setOpacity(this.gap, clamp((SPLIT_TIME - this.gapAge) * 4, 0, 1));
 		setTransform(this.gap, `scale(${(1 + Math.pow(1 - clamp(this.gapAge / 0.14, 0, 1), 2)).toFixed(3)})`);
@@ -237,7 +284,7 @@ export class Hud {
 			setTransform(this.hunter, `scale(${(1 + near * 0.5).toFixed(2)})`);
 		}
 
-		setHidden(this.help, level.time > 0 || index > 0 || this.word.busy);
+		setHidden(this.help, level.time > 0 || index > 0 || tour !== null || this.word.busy);
 	}
 
 	private drawLow(f: Frame) {
@@ -330,6 +377,13 @@ export class Hud {
 		if (outside) setTransform(m.arrow, `rotate(${Math.atan2(-y * this.height, x * this.width).toFixed(2)}rad)`);
 		return 1;
 	}
+}
+
+/** What there is to beat: the next medal, or your own best when you have them all. */
+function target(best = 0, goals: Goals | null): string {
+	const medal = nextMedal(best, goals);
+	if (medal) return `${medal} ${clock(goals![medal])}`;
+	return best > 0 ? `BEST ${clock(best)}` : '';
 }
 
 interface Trick {

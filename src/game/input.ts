@@ -215,7 +215,8 @@ export class Input {
 			this.padStale = true;
 			this.stayAwake(mode === 'play');
 		}
-		this.touch.show(mode === 'play' && controls.device === 'touch');
+		// also through the exit: a thumb on the stick goes on into the next level of a series
+		this.touch.show((mode === 'play' || mode === 'win') && controls.device === 'touch');
 		if (this.pads > 0) this.readPad(dt);
 		if (mode !== 'play') return;
 		this.askAgain(dt);
@@ -235,6 +236,8 @@ export class Input {
 	/** Something pressed in play. The runner reads and clears inJump at its next tick, so no press is lost or doubled. */
 	private press(what: Key) {
 		const { actions, player } = this;
+		// behind the exit there is only one more thing to do
+		if (this.mode === 'win' && what !== 'restart' && what !== 'pause') return;
 		if (what === 'jump') {
 			if (player && player.state !== State.FROZEN) player.inJump = true;
 		} else if (what === 'crouch') this.crouchFor = 0.06;
@@ -271,7 +274,7 @@ export class Input {
 	/** Nobody tells us which keys are let go while the player is somewhere else. */
 	private readonly away = () => {
 		this.clear();
-		if (this.mode === 'play') this.onLost();
+		if (this.mode === 'play' || this.mode === 'win') this.onLost();
 	};
 
 	// --- keyboard ----------------------------------------------------------------
@@ -292,12 +295,8 @@ export class Input {
 			this.codes.add(e.code);
 			this.held[key]++;
 		}
-		if (this.mode === 'play') {
+		if (this.mode === 'play' || this.mode === 'win') {
 			if (!e.repeat) this.press(key);
-			return;
-		}
-		if (this.mode === 'win') {
-			if (key === 'restart' && !e.repeat) this.actions.restart();
 			return;
 		}
 		const what = IN_MENUS[key];
@@ -372,7 +371,7 @@ export class Input {
 		if (!this.captured || !this.wanted) return;
 		this.captured = false;
 		this.lostAt = performance.now();
-		if (this.mode === 'play') this.onLost();
+		if (this.mode === 'play' || this.mode === 'win') this.onLost();
 	};
 
 	// --- gamepad -----------------------------------------------------------------
@@ -428,16 +427,12 @@ export class Input {
 			const rate = (Math.pow(Math.min((turn - dead) / (1 - dead), 1), 1.8) / turn) * settings.padSens * dt;
 			this.look(axes[2] * rate * PAD_TURN, axes[3] * rate * PAD_TILT);
 		}
-		if (this.mode === 'play') {
+		if (this.mode === 'play' || this.mode === 'win') {
 			for (let i = 0; i < 10; i++) if (pressed & (1 << i)) this.press(PAD[i]);
 			return;
 		}
 		if (this.mode === 'loading') {
 			if (pressed & 0b1000000001) this.onStart();
-			return;
-		}
-		if (this.mode === 'win') {
-			if (pressed & 0b100000000) this.actions.restart();
 			return;
 		}
 		for (let i = 0; i < 16; i++) {

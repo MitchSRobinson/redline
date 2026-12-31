@@ -24,6 +24,13 @@ export const TO_OPEN = 3;
 const KEY = 'redline.records';
 const tapeKey = (board: string) => `redline.tape.${board}`;
 let records: Record<string, RecordOf> = {};
+/** The tapes of best runs from this visit: a private window has nowhere to keep them, and they can be sent all the same. */
+const fresh = new Map<string, Tapes>();
+interface Tapes {
+	rev: string;
+	ms: number;
+	tapes: string[];
+}
 
 export const seriesBoard = (series: number) => `series:${SERIES[series].id}`;
 const revs = new Map<string, () => string>([
@@ -60,6 +67,8 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	if (old && old.ms <= ms) return false;
 	const mine: RecordOf = { ms, rev: revOfBoard(board), ...(splits && { splits }) };
 	records[board] = mine;
+	const proof: Tapes = { rev: mine.rev, ms, tapes: tapes.map(toText) };
+	fresh.set(board, proof);
 	if (!save.enabled) return true;
 	// another tab may have written since this one read
 	const kept = read();
@@ -67,7 +76,7 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	if (theirs && theirs.rev === mine.rev && theirs.ms <= ms) return true;
 	try {
 		localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: mine }));
-		localStorage.setItem(tapeKey(board), JSON.stringify({ rev: mine.rev, ms, tapes: tapes.map(toText) }));
+		localStorage.setItem(tapeKey(board), JSON.stringify(proof));
 	} catch {
 		// no room: the time counts until the page is closed
 	}
@@ -93,14 +102,12 @@ export const unsent = () => Object.keys(records).filter(b => record(b) && !recor
 
 /** The tapes of the best run on a board, one per level, or null. */
 export function tapesOf(board: string): Uint8Array[] | null {
+	const best = record(board);
+	const fits = (t: Tapes | null | undefined) => !!t && !!best && t.rev === best.rev && t.ms === best.ms;
 	try {
-		const kept = JSON.parse(localStorage.getItem(tapeKey(board)) ?? 'null') as {
-			rev: string;
-			ms: number;
-			tapes: string[];
-		} | null;
-		const best = record(board);
-		return kept && best && kept.rev === best.rev && kept.ms === best.ms ? kept.tapes.map(fromText) : null;
+		let kept = fresh.get(board);
+		if (!fits(kept)) kept = JSON.parse(localStorage.getItem(tapeKey(board)) ?? 'null') as Tapes;
+		return fits(kept) ? kept!.tapes.map(fromText) : null;
 	} catch {
 		return null;
 	}

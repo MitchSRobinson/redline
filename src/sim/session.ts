@@ -41,8 +41,11 @@ export class Session {
 	private recordIn = 0;
 	private readonly hunterPos = new Vector3();
 
-	/** Flow, 0..1, that the runner starts with: what was left of it at the end of the level before, in a series run. */
-	private readonly flow: number;
+	/**
+	 * Flow, 0..1, that the runner starts with: what was left of it at the end of the level before, in a series run. The
+	 * game builds a level before it knows, so it may be set later: it counts from the next restart().
+	 */
+	flow: number;
 
 	constructor(info: LevelInfo, host: Host, { red = false, flow = 0 } = {}) {
 		this.level = new Level(info.build, host, red);

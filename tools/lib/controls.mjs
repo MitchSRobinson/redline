@@ -36,7 +36,7 @@ const BAD_CONNECTION = `{
 	const { fetch } = window;
 	const asked = new Set();
 	window.fetch = async (url, options) => {
-		if (!/(ghosts|light)\\/01/.test(url) || asked.has(url)) return fetch(url, options);
+		if (!/(ghosts|light)\\/run\\./.test(url) || asked.has(url)) return fetch(url, options);
 		asked.add(url);
 		return new Response('', { status: 503 });
 	};
@@ -378,6 +378,8 @@ async function touch(site) {
 	ok(await became(`Math.abs(player.yaw - ${yaw}) > 0.05`), 'and the same thumb looks around');
 	await fingers('touchEnd');
 	await became('player.state === 0');
+	await tapOn('.button.restart');
+	ok(await became('level.time === 0 && player.pos.distanceTo(level.start.pos) < 1'), 'and the one beside it restarts');
 	await tapOn('.button.pause');
 	ok(await inMode('pause'), 'the pause button pauses');
 	await measure();
@@ -394,13 +396,130 @@ async function touch(site) {
 	await page.close();
 }
 
+/** What the first version of the game left behind in a browser: seconds by the number of the level, and no echo. */
+const OLD_SAVE = `if (!localStorage.redline) {
+	localStorage.redline = '{"sens":0.003,"echo":false,"unlocked":10,"best":{"0":14.2,"1":13.1,"8":27.5}}';
+}`;
+
+/** Ghosts, and five levels on one clock. */
+async function races(site) {
+	const page = await openGame(site, { width: 960, height: 540, before: OLD_SAVE });
+	const { run, tap, key, app, became, started, inMode, finish } = page;
+	const old = await run('JSON.stringify([redline.settings.finished, redline.settings.sens, redline.settings.ghost])');
+	ok(old === '[["run","under","hunted"],0.003,"off"]', `what an old save knows is carried over (${old})`);
+	await tap('Enter');
+	ok(await started('menu'), 'and its player is not new here');
+
+	await run(`redline.settings.ghost = 'auto'`);
+	await run('redline.app.play(0)');
+	await inMode('play');
+	await key('KeyW', true);
+	await became('level.time > 1.5');
+	await tap('KeyF');
+	await became('level.deaths === 1 && player.state === 0');
+	await key('KeyW', false);
+	await run('redline.frames(3)');
+	const off = await run(`(({ echo, rival, session: { level } }) =>
+		echo.visible ? echo.last.distanceTo(rival.run.posAt(level.time - 1 / 120)) : -1)(redline.app)`);
+	ok(
+		off >= 0 && off < 0.5,
+		`the ghost does not wait for a runner who falls (it is ${off.toFixed(2)} m from its place)`,
+	);
+
+	// a level by its tape: the same time again, and then it is the one to race
+	const one = await run(`redline.replay('run')`);
+	ok((await app('result.ms')) === one, `a tape takes as long in the game as for the server (${one} ms)`);
+	await run('redline.app.restart()');
+	await inMode('play');
+	const rival = await run('[redline.app.rival.name, redline.app.rival.ms].join()');
+	ok(rival === `BEST,${one}`, `nobody is faster, so you race your best (${rival})`);
+
+	const board = 'series:air';
+	const all = await run(`redline.replay('${board}')`);
+	const result = JSON.parse(await run('JSON.stringify(redline.app.result)'));
+	const sum = result.series.splits.reduce((n, s) => n + s.ms, 0);
+	ok(
+		result.board === board && result.ms === all && sum === all,
+		`and so does a whole series, with the flow taken along (${result.ms} of ${all} ms)`,
+	);
+
+	// by hand: the exit leads straight on, and only a second R gives it all up
+	await run('redline.app.playSeries(0)');
+	await inMode('play');
+	const first = await app('levelIndex');
+	await became('!!redline.app.ahead?.built', 8000);
+	await key('KeyW', true);
+	await became('level.time > 0.5');
+	await finish();
+	ok(
+		await became(`redline.app.levelIndex === ${first + 1} && redline.app.mode === 'play' && level.time > 0.3`, 6000),
+		'the exit leads straight into the next level, with W still held',
+	);
+	const list = await run(
+		`[document.querySelector('.where .red').textContent, document.querySelectorAll('.leg').length]`,
+	);
+	ok(/^2 \/ \d$/.test(list[0]) && list[1] > 1, `and it says how far you are (${list[0]})`);
+	await tap('KeyR');
+	const asked = await run(`document.querySelector('.hint').textContent`);
+	ok(asked.includes('AGAIN') && (await app('levelIndex')) === first + 1, 'R asks before it starts a series over');
+	await tap('KeyR');
+	ok(
+		await became(
+			`redline.app.levelIndex === ${first} && redline.app.mode === 'play' && redline.app.tour.legs.length === 0`,
+		),
+		'and does when pressed again',
+	);
+	await tap('Escape');
+	await inMode('pause');
+	await run('redline.app.toMenu()');
+	ok(
+		(await inMode('menu')) && (await run('!redline.app.tour && !redline.app.ahead && !redline.app.home')),
+		'the menu leaves nothing of it behind',
+	);
+	page.noErrors('ghosts and series');
+	await page.close();
+}
+
+/** From the exit to the board and back as somebody's ghost. Only where the site has a server. */
+async function boards(site) {
+	if ((await fetch(site.url + 'api/board')).status === 404)
+		return console.log('  skip  the boards: there is no /api here');
+	const page = await openGame(site, { width: 960, height: 540 });
+	const { run, app, became, inMode } = page;
+	await page.openLevels();
+	await page.tap('Enter');
+	await page.started('menu');
+	await run('redline.save.enabled = true');
+	for (const board of ['run', 'series:air']) {
+		const ms = await run(`redline.replay('${board}')`);
+		await became(`!['sending', 'waiting'].includes(redline.app.result.standing.state)`, 10000);
+		const said = JSON.parse(await run('JSON.stringify(redline.app.result.standing)'));
+		const { judged } = said;
+		ok(judged?.ms === ms && judged.rank >= 1, `the server makes the same of ${board} (${JSON.stringify(said)})`);
+		if (board === 'run') ok(said.first === true, 'and says who you are, the first time');
+		const kept = await run(`JSON.parse(localStorage['redline.records'])['${board}'].sent`);
+		ok(kept === true, 'it is not sent again');
+		const row = await run(`fetch('api/board?' + new URLSearchParams({
+			b: '${board}', rev: JSON.parse(localStorage['redline.records'])['${board}'].rev,
+		})).then(a => a.json()).then(b => b.rows.find(r => r.ms === ${ms}))`);
+		ok(row?.tape, 'it is on the board, with its tape');
+		if (!row) continue;
+		await run(`redline.app.race('${board}', ${JSON.stringify(row)})`);
+		await inMode('play');
+		const name = await app('rival.name');
+		ok(name === row.name && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
+	}
+	page.noErrors('the boards');
+	await page.close();
+}
+
 const site = await openSite();
 const limit = setTimeout(() => {
 	console.log('CONTROLS  FAIL: time limit');
 	process.exit(1);
 }, 55000);
 await Promise.all(
-	[keys, menus, pad, touch].map(part => part(site).catch(e => ok(false, `${part.name}: ${e.message}`))),
+	[keys, menus, pad, touch, races, boards].map(part => part(site).catch(e => ok(false, `${part.name}: ${e.message}`))),
 );
 clearTimeout(limit);
 console.log(`CONTROLS          ${failed ? `${failed} FAILED,` : 'ok'}  ${passed + failed} checks`);

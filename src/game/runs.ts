@@ -1,43 +1,160 @@
-import { LEVELS, levelId } from '../levels/index.ts';
+import { LEVELS, SERIES, levelId } from '../levels/index.ts';
+import { TIMES } from '../levels/times.ts';
+import type { LevelInfo } from '../levels/series.ts';
 import { Run } from '../sim/run.ts';
-import { playTape } from '../sim/verify.ts';
+import { playSeries } from '../sim/verify.ts';
+import type { Row } from './api.ts';
 import { get } from './get.ts';
-import { record, tapesOf } from './records.ts';
-
-/** Recorded runs: the ghosts that ship with the game (public/ghosts) and those played back from tapes. */
-
-const ghosts = new Map<number, Promise<Run>>();
+import { boardOf, tapesBehind } from './online.ts';
+import { record, seriesBoard, tapesOf } from './records.ts';
+import { save, settings } from './settings.ts';
 
 /**
- * The recorded run of a level: the par time, the film behind the menu, and the echo until there is a better one. If it
- * cannot be fetched the run is empty, and the level can be played all the same.
+ * Whom you race. The echo and the fastest run we know of ship with the game (public/ghosts). Your own best, the record
+ * and anyone else on a board are tapes, played back here.
  */
-export function ghost(level: number): Promise<Run> {
-	let run = ghosts.get(level);
-	if (!run) {
-		run = get(`ghosts/${levelId(level)}.run`)
-			.then(b => new Run(new Float32Array(b)))
-			.catch(error => {
-				console.warn('playing without an echo:', error);
-				ghosts.delete(level);
-				return new Run();
-			});
-		ghosts.set(level, run);
-	}
-	return run;
+
+/** Someone to race on a level: the ghost you see, and when it got where. */
+export interface Rival {
+	/** BEST, ECHO, REDLINE, RECORD, or what a runner is called. */
+	name: string;
+	/** Milliseconds, the official time and at each checkpoint: -1 for one they never passed. */
+	ms: number;
+	checks: readonly number[];
+	run: Run;
 }
 
-/** The player's best runs, by board and time. Playing a tape back takes a few milliseconds. */
-let mine: { of: string; run: Run } | null = null;
+/** Fetch each file once, unless it failed. */
+function fetched(name: (id: string) => string) {
+	const runs = new Map<number, Promise<Run>>();
+	return (level: number): Promise<Run> => {
+		let run = runs.get(level);
+		if (!run) {
+			run = get(`ghosts/${name(levelId(level))}`)
+				.then(b => new Run(new Float32Array(b)))
+				.catch(error => {
+					console.warn('playing without a ghost:', error);
+					runs.delete(level);
+					return new Run();
+				});
+			runs.set(level, run);
+		}
+		return run;
+	};
+}
+
+/**
+ * The echo, the clean run of a level: the film behind the menu, the line on Q, and the ghost until there is a better one.
+ * If it cannot be fetched the run is empty, and the level can be played all the same.
+ */
+export const ghost = fetched(id => `${id}.run`);
+const fetchRed = fetched(id => `${id}.red.run`);
+
+/** The fastest runs we know of, and the records, of the levels where somebody asked for them. */
+const reds = new Map<number, Run>();
+const tops = new Map<number, { ms: number; tapes: Uint8Array[] }>();
+
+export function echoOf(level: number, run: Run): Rival {
+	const { ms, checks } = TIMES[levelId(level)]?.echo ?? { ms: 0, checks: [] };
+	return { name: 'ECHO', ms, checks, run };
+}
+
+function redOf(level: number): Rival | null {
+	const run = reds.get(level);
+	const times = TIMES[levelId(level)]?.red;
+	return run && times ? { name: 'REDLINE', ...times, run } : null;
+}
+
+/** Tapes played back, by what is on them. It takes some milliseconds each, so the last few are kept. */
+const played = new Map<string, Rival[] | null>();
+const KEPT = 8;
+
+/** Someone's runs of some levels, one after the other. Null if the tapes do not work, or there are none. */
+function play(key: string, name: string, levels: readonly LevelInfo[], tapes: () => Uint8Array[] | null) {
+	const known = played.get(key);
+	if (known !== undefined) return known;
+	const from = tapes();
+	const runs = from && playSeries(levels, from)?.runs;
+	const rivals = runs?.map(r => ({ name, ms: r.ms, checks: r.checks, run: new Run(r.recording) })) ?? null;
+	played.set(key, rivals);
+	for (const old of played.keys()) if (played.size > KEPT) played.delete(old);
+	return rivals;
+}
 
 /** The player's best run of a level, or null. */
-export function best(level: number): Run | null {
+export function best(level: number): Rival | null {
 	const { id } = LEVELS[level];
-	const of = `${id} ${record(id)?.ms}`;
-	if (mine?.of === of) return mine.run;
-	const tape = tapesOf(id)?.[0];
-	const played = tape && playTape(LEVELS[level], tape);
-	if (!played) return null;
-	mine = { of, run: new Run(played.recording) };
-	return mine.run;
+	const mine = record(id);
+	return mine && (play(`${id} ${mine.rev} ${mine.ms}`, 'BEST', [LEVELS[level]], () => tapesOf(id))?.[0] ?? null);
+}
+
+/** The player's best run of a series, level by level, or null. */
+export function bestOfSeries(series: number): Rival[] | null {
+	const board = seriesBoard(series);
+	const mine = record(board);
+	return mine && play(`${board} ${mine.rev} ${mine.ms}`, 'BEST', SERIES[series].levels, () => tapesOf(board));
+}
+
+/** Whoever is behind a row of a board, level by level. Null if their tapes cannot be had. */
+export async function behind(board: string, row: Row): Promise<Rival[] | null> {
+	const tapes = await tapesBehind(board, row);
+	const levels = SERIES.find((_, i) => seriesBoard(i) === board)?.levels ?? LEVELS.filter(l => l.id === board);
+	return tapes && play(`${board} ${row.id} ${row.ms}`, row.name, levels, () => tapes);
+}
+
+function topOf(level: number): Rival | null {
+	const top = tops.get(level);
+	return top
+		? (play(`${levelId(level)} top ${top.ms}`, 'RECORD', [LEVELS[level]], () => top.tapes)?.[0] ?? null)
+		: null;
+}
+
+/** Those who are faster than `ms`, the slowest first. */
+const faster = <T extends { ms: number }>(ms: number, all: readonly (T | null | undefined)[]) =>
+	all.filter((r): r is T => !!r && r.ms > 0 && r.ms < ms).sort((a, b) => b.ms - a.ms);
+
+/** Whom to race on a level, as the settings have it, among those who are here by now. See invite(). */
+export function rivalOn(level: number, run: Run): Rival {
+	const echo = echoOf(level, run);
+	const { ghost } = settings;
+	if (ghost === 'echo') return echo;
+	if (ghost === 'red') return redOf(level) ?? echo;
+	if (ghost === 'best') return best(level) ?? echo;
+	const top = topOf(level);
+	if (ghost === 'record' && top) return top;
+	// the nearest one ahead of you: there is always someone within reach
+	const mine = record(levelId(level));
+	if (!mine) return echo;
+	return faster(mine.ms, [echo, redOf(level), top])[0] ?? best(level) ?? echo;
+}
+
+/**
+ * Fetch whom the settings ask for. What comes with the game is worth waiting for. The record is not: it is there when it
+ * is there, for the next attempt.
+ */
+export async function invite(level: number): Promise<void> {
+	const { ghost } = settings;
+	const id = levelId(level);
+	const mine = record(id)?.ms ?? 0;
+	const { echo, red } = TIMES[id] ?? {};
+	const auto = ghost === 'auto' && mine > 0;
+	// not while a script drives the game: the boards are not for it
+	if (save.enabled && (ghost === 'record' || (auto && settings.online))) void inviteTop(level);
+	if (ghost === 'red' || (auto && faster(mine, [echo, red])[0] === red)) {
+		const run = await fetchRed(level);
+		if (run.count) reds.set(level, run);
+	}
+}
+
+async function inviteTop(level: number) {
+	const id = levelId(level);
+	const first = (await boardOf(id))?.rows[0];
+	if (!first?.tape || tops.get(level)?.ms === first.ms) return;
+	if (settings.ghost === 'auto') {
+		// no need for a tape that nobody would race
+		const { echo, red } = TIMES[id] ?? {};
+		if (faster<{ ms: number }>(record(id)?.ms ?? 0, [echo, red, first])[0] !== first) return;
+	}
+	const tapes = await tapesBehind(id, first);
+	if (tapes) tops.set(level, { ms: first.ms, tapes });
 }
