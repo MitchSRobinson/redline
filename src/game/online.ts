@@ -23,7 +23,11 @@ const PATIENCE = 12_000;
 const KEY = 'redline.runner';
 
 const boards = new Map<string, { at: number; board: Promise<Board | null> }>();
-let runner: { token: string; id: string } | null = null;
+interface Runner {
+	token: string;
+	id: string;
+}
+let runner: Runner | null = null;
 
 async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
 	try {
@@ -44,10 +48,10 @@ const about = (board: string, more: Record<string, string | number> = {}) =>
 	new URLSearchParams({ b: board, rev: revOfBoard(board), ...more } as Record<string, string>).toString();
 
 /** Who this browser is to the server. Made up the first time it is needed. */
-async function me(): Promise<{ token: string; id: string }> {
+async function me(): Promise<Runner> {
 	if (runner) return runner;
 	try {
-		const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as typeof runner;
+		const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Runner | null;
 		if (kept?.token && kept.id) return (runner = kept);
 	} catch {
 		// make a new one
@@ -71,7 +75,7 @@ async function me(): Promise<{ token: string; id: string }> {
 export function myId(): string {
 	if (runner) return runner.id;
 	try {
-		return (JSON.parse(localStorage.getItem(KEY) ?? 'null') as typeof runner)?.id ?? '';
+		return (JSON.parse(localStorage.getItem(KEY) ?? 'null') as Runner | null)?.id ?? '';
 	} catch {
 		return '';
 	}
