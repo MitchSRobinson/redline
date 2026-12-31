@@ -14,6 +14,8 @@ export interface RecordOf {
 	rev: string;
 	/** What each level of a series run took. */
 	splits?: number[];
+	/** The server has judged it. */
+	sent?: boolean;
 }
 
 /** Levels finished in a series before the next series opens. */
@@ -71,6 +73,23 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	}
 	return true;
 }
+
+/** The server has seen the best run on a board, unless a better one has come since. */
+export function markSent(board: string, ms: number) {
+	const best = record(board);
+	if (!best || best.ms !== ms) return;
+	best.sent = true;
+	if (!save.enabled) return;
+	try {
+		const kept = read();
+		if (kept[board]?.ms === ms) localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: best }));
+	} catch {
+		// it is sent once more, which does no harm
+	}
+}
+
+/** Boards with a best run that the server has not seen. */
+export const unsent = () => Object.keys(records).filter(b => record(b) && !record(b)!.sent);
 
 /** The tapes of the best run on a board, one per level, or null. */
 export function tapesOf(board: string): Uint8Array[] | null {

@@ -1,0 +1,158 @@
+import type { Board, ForgetSent, NameKept, NameSent, Rank, Refusal, Row, RunJudged, RunSent, TapeSent } from './api.ts';
+import { fromText, markSent, record, revOfBoard, tapesOf, toText, unsent } from './records.ts';
+import { save, settings } from './settings.ts';
+
+/**
+ * The boards. The game plays the same without them: whatever goes wrong here is an answer, never an error, and a best
+ * run that could not be sent waits in the records until it can.
+ */
+
+/** What came of sending a run. waiting: no connection, so it is sent next time. off: the player wants none of this. */
+export type Standing =
+	| { state: 'sending' }
+	| { state: 'judged'; judged: RunJudged }
+	| { state: 'refused'; error: Refusal['error'] }
+	| { state: 'waiting' }
+	| { state: 'off' }
+	/** Not a best, so there was nothing to send. */
+	| { state: 'slower' };
+
+/** Seconds that a board is shown again without asking. */
+const KEEP = 20;
+const PATIENCE = 12_000;
+const KEY = 'redline.runner';
+
+const boards = new Map<string, { at: number; board: Promise<Board | null> }>();
+let runner: { token: string; id: string } | null = null;
+
+async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
+	try {
+		const answer = await fetch(`api/${path}`, {
+			signal: AbortSignal.timeout(PATIENCE),
+			...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+		});
+		// a plain file server answers with a page
+		if (!answer.headers.get('content-type')?.includes('json')) return null;
+		return (await answer.json()) as T | Refusal;
+	} catch {
+		return null;
+	}
+}
+
+const refused = (a: unknown): a is Refusal => typeof a === 'object' && a !== null && 'error' in a;
+const about = (board: string, more: Record<string, string | number> = {}) =>
+	new URLSearchParams({ b: board, rev: revOfBoard(board), ...more } as Record<string, string>).toString();
+
+/** Who this browser is to the server. Made up the first time it is needed. */
+async function me(): Promise<{ token: string; id: string }> {
+	if (runner) return runner;
+	try {
+		const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as typeof runner;
+		if (kept?.token && kept.id) return (runner = kept);
+	} catch {
+		// make a new one
+	}
+	const hex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+	const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+	// the server makes the same id from the token: see server/
+	runner = { token, id: hex(new Uint8Array(hash)).slice(0, 16) };
+	if (save.enabled) {
+		try {
+			localStorage.setItem(KEY, JSON.stringify(runner));
+		} catch {
+			// a runner for this visit only
+		}
+	}
+	return runner;
+}
+
+/** The public id, or '' before the first run has been sent. */
+export function myId(): string {
+	if (runner) return runner.id;
+	try {
+		return (JSON.parse(localStorage.getItem(KEY) ?? 'null') as typeof runner)?.id ?? '';
+	} catch {
+		return '';
+	}
+}
+
+/** The name on the boards. */
+export const myName = () => settings.name || (myId() ? `RUNNER ${myId().slice(0, 4).toUpperCase()}` : 'RUNNER');
+
+/** The first 100 of a board, or null if it cannot be had. */
+export function boardOf(board: string, fresh = false): Promise<Board | null> {
+	const known = boards.get(board);
+	if (known && !fresh && performance.now() - known.at < KEEP * 1000) return known.board;
+	const got = ask<Board>(`board?${about(board)}`).then(a => (a && !refused(a) ? a : null));
+	boards.set(board, { at: performance.now(), board: got });
+	void got.then(b => b ?? boards.delete(board));
+	return got;
+}
+
+/** Where this runner stands on a board. rank is 0 if they do not. Null if it cannot be had. */
+export async function rankOn(board: string): Promise<Rank | null> {
+	if (!myId()) return null;
+	const a = await ask<Rank>(`rank?${about(board, { p: myId() })}`);
+	return a && !refused(a) ? a : null;
+}
+
+/** The tapes behind a row of a board, one per level. */
+export async function tapesBehind(board: string, row: Row): Promise<Uint8Array[] | null> {
+	if (!row.tape) return null;
+	const a = await ask<TapeSent>(`tape?${about(board, { p: row.id, ms: row.ms })}`);
+	return a && !refused(a) ? a.tapes.map(fromText) : null;
+}
+
+/** Send the best run on a board, if it has not been sent. */
+export async function send(board: string): Promise<Standing> {
+	if (!settings.online || !save.enabled) return { state: 'off' };
+	const best = record(board);
+	const tapes = tapesOf(board);
+	if (!best || !tapes || best.sent) return { state: 'slower' };
+	const { token } = await me();
+	const run: RunSent = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText) };
+	const a = await ask<RunJudged>('run', run);
+	if (!a) return { state: 'waiting' };
+	if (refused(a)) {
+		// these will not change by asking again
+		if (a.error === 'invalid' || a.error === 'copied') markSent(board, best.ms);
+		return a.error === 'off' || a.error === 'busy' ? { state: 'waiting' } : { state: 'refused', error: a.error };
+	}
+	markSent(board, best.ms);
+	boards.delete(board);
+	return { state: 'judged', judged: a };
+}
+
+/** Send every best run that is still waiting. Call when the game opens, and when the player turns ONLINE on. */
+export async function sendAll() {
+	for (const board of unsent()) {
+		if (!settings.online) return;
+		if ((await send(board)).state === 'waiting') return;
+	}
+}
+
+/** Be called something else, everywhere. Null if there is no connection: it then goes along with the next run. */
+export async function rename(name: string): Promise<NameKept | Refusal | null> {
+	const { token } = await me();
+	const a = await ask<NameKept>('name', { token, name } satisfies NameSent);
+	if (refused(a) && a.error === 'name') return a;
+	settings.name = name;
+	boards.clear();
+	return a;
+}
+
+/** Take this runner off every board. True if the server did. The records in the browser stay. */
+export async function forgetMe(): Promise<boolean> {
+	const { token } = await me();
+	const a = await ask<object>('forget', { token } satisfies ForgetSent);
+	if (!a || refused(a)) return false;
+	runner = null;
+	boards.clear();
+	try {
+		localStorage.removeItem(KEY);
+	} catch {
+		// it was for this visit only
+	}
+	return true;
+}

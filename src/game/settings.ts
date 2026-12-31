@@ -1,5 +1,8 @@
 import { LEVELS } from '../levels/index.ts';
 
+export const GHOSTS = ['auto', 'best', 'echo', 'red', 'record', 'off'] as const;
+export type Ghost = (typeof GHOSTS)[number];
+
 /** The player's settings and progress, kept in the browser. */
 export const settings = {
 	/** Radians of turn per pixel of mouse movement. */
@@ -15,7 +18,12 @@ export const settings = {
 	/** 0 none .. 1.5 */
 	bob: 1,
 	roll: true,
-	echo: true,
+	/** Whom to race: auto is the nearest faster one. */
+	ghost: 'auto' as Ghost,
+	/** Send best runs to the boards. */
+	online: true,
+	/** On the boards. '' goes by the runner's id. */
+	name: '',
 	/** auto lowers the resolution when frames come late. */
 	detail: 'auto' as 'auto' | 'high' | 'low',
 	/** Every level is open, whatever has been finished. */

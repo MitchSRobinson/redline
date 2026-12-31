@@ -1,6 +1,6 @@
 import type { Actions, Mode, Result } from '../game/actions.ts';
 import { isOpen, medalOfLevel, record } from '../game/records.ts';
-import { clock, settings } from '../game/settings.ts';
+import { GHOSTS, clock, settings } from '../game/settings.ts';
 import { LEVELS, placeOf } from '../levels/index.ts';
 import { goalsOf, nextMedal } from '../levels/medals.ts';
 import { TIMES } from '../levels/times.ts';
@@ -217,7 +217,7 @@ export class Menu {
 				put: k => set(lo + k * (hi - lo)),
 			};
 		};
-		const toggle = (name: string, key: 'invert' | 'roll' | 'echo'): Row => ({
+		const toggle = (name: string, key: 'invert' | 'roll'): Row => ({
 			name,
 			value: () => (settings[key] ? 'ON' : 'OFF'),
 			on: () => settings[key],
@@ -239,7 +239,11 @@ export class Menu {
 			range('SOUND', 'sound', 0, 1, 0.1, percent),
 			range('CAMERA MOTION', 'bob', 0, 1.5, 0.25, percent),
 			toggle('CAMERA ROLL', 'roll'),
-			toggle('ECHO RUNNER', 'echo'),
+			{
+				name: 'GHOST',
+				value: () => settings.ghost.toUpperCase(),
+				change: d => (settings.ghost = GHOSTS[(GHOSTS.indexOf(settings.ghost) + d + GHOSTS.length) % GHOSTS.length]),
+			},
 			{
 				name: 'DETAIL',
 				value: () => settings.detail.toUpperCase(),

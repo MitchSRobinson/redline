@@ -1,6 +1,6 @@
 import { type EventDispatcher, Group, type Object3D, Vector3 } from 'three/webgpu';
 import { Audio } from '../audio/audio.ts';
-import { LEVELS } from '../levels/index.ts';
+import { LEVELS, firstOf } from '../levels/index.ts';
 import { goalsOf, medalFor } from '../levels/medals.ts';
 import { Bot } from '../sim/bot.ts';
 import type { Host } from '../sim/host.ts';
@@ -307,6 +307,12 @@ export class App implements Actions, Host {
 		this.enter('play');
 	}
 
+	playSeries(series: number) {
+		void this.play(firstOf(series));
+	}
+
+	race() {}
+
 	restart() {
 		void this.play(this.levelIndex);
 	}
@@ -515,6 +521,9 @@ export class App implements Actions, Host {
 			deaths: level.deaths,
 			topSpeed,
 			medal: medalFor(level.ms, goalsOf(info)),
+			board: info.id,
+			series: null,
+			standing: { state: 'off' },
 		};
 		if (!this.autopilot) {
 			keep(info.id, level.ms, [this.session.tape.bytes()]);
@@ -649,7 +658,8 @@ export class App implements Actions, Host {
 	private moveEcho(dt: number) {
 		const { level, timeBefore } = this.session;
 		const at = this.echoFrom + lerp(timeBefore, level.time, this.frame.alpha) - this.echoSince;
-		const shown = settings.echo && this.echoRun.count > 1 && level.time > 0 && !level.over && at < this.echoRun.length;
+		const shown =
+			settings.ghost !== 'off' && this.echoRun.count > 1 && level.time > 0 && !level.over && at < this.echoRun.length;
 		this.echo.visible = shown;
 		if (!shown) return;
 		this.echo.seek(this.echoRun, at, dt);
