@@ -28,11 +28,11 @@ import type { Actions, Mode, Result } from './actions.ts';
 import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
-import { introduced, send, sendAll } from './online.ts';
+import { send, sendAll } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
 import { keep, loadRecords, record, seriesBoard } from './records.ts';
-import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn } from './runs.ts';
+import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn, seriesRivals } from './runs.ts';
 import { save, settings, storeSettings } from './settings.ts';
 import { type Leg, Tour } from './tour.ts';
 
@@ -351,9 +351,13 @@ export class App implements Actions, Host {
 		return this.go(index, null, this.autopilot ? null : invite(index));
 	}
 
-	playSeries(series: number): Promise<void> {
+	async playSeries(series: number): Promise<void> {
 		this.guest = null;
-		return this.go(firstOf(series), new Tour(series, this.autopilot ? null : bestOfSeries(series)));
+		if (this.autopilot) return this.go(firstOf(series), new Tour(series, null));
+		// the browser hands over the mouse only right after a click
+		this.menu.busy = true;
+		this.input.grab();
+		return this.go(firstOf(series), new Tour(series, await seriesRivals(series)));
 	}
 
 	async race(board: string, row: Row) {
@@ -498,7 +502,11 @@ export class App implements Actions, Host {
 		if (!tour) return void this.go(this.levelIndex, null);
 		if (!this.sure(tour)) return;
 		this.sureUntil = -1;
-		void this.go(firstOf(tour.series), new Tour(tour.series, this.guest ?? bestOfSeries(tour.series)));
+		// whoever had to be fetched is here already
+		const { ghost } = settings;
+		const same = ghost === 'red' || ghost === 'record' ? tour.rivals : null;
+		const rivals = this.guest ?? same ?? (ghost === 'echo' ? null : bestOfSeries(tour.series));
+		void this.go(firstOf(tour.series), new Tour(tour.series, rivals));
 	}
 
 	pause() {
@@ -560,8 +568,14 @@ export class App implements Actions, Host {
 		storeSettings();
 		this.enter(this.settingsFrom);
 		// another ghost may have been chosen, and the boards turned on
-		if (this.settingsFrom === 'pause' && !this.tour && !this.guest) this.rival = rivalOn(this.levelIndex, this.echoRun);
-		void invite(this.levelIndex);
+		const { levelIndex, settingsFrom } = this;
+		const choose = () => {
+			if (settingsFrom !== 'pause' || this.levelIndex !== levelIndex || this.tour || this.guest || this.autopilot)
+				return;
+			this.rival = rivalOn(levelIndex, this.echoRun);
+		};
+		choose();
+		void invite(levelIndex).then(choose);
 		void sendAll();
 	}
 
@@ -778,7 +792,6 @@ export class App implements Actions, Host {
 		if (!result.series) void invite(result.level);
 		if (this.result !== result || (this.mode !== 'win' && this.mode !== 'result')) return;
 		(this.menu as Menu & { standingChanged?(): void }).standingChanged?.();
-		if (result.standing.state === 'judged') introduced();
 	}
 
 	// --- frames --------------------------------------------------------------------------

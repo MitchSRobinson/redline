@@ -22,7 +22,7 @@ export default function build(b: LevelBuilder) {
 	b.plat(0, 0, -6, 10, 52);
 	b.prop('shed', -3.2, 0, -3.8);
 	b.prop('vent', 4, 0, 4);
-	b.say(0, 0, 3, ['KEEP', 'THE', 'BEAT']);
+	b.say(0, 0, 3, ['READ', 'THE', 'BEAT']);
 	press(15, 0, 0.883);
 	press(25, 0, 0.454);
 	press(35, 0, 0.033);

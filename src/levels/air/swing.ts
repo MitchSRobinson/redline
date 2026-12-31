@@ -85,6 +85,8 @@ export default function build(b: LevelBuilder) {
 	for (let k = 0; k < 4; k++) swing(k ? 11 : 8.5, k ? -1.4 : 0, -45, 5, !b.red);
 	b.rel(0, -4.5, 8);
 	b.plat(0, 0, 0, 10, 22);
+	// nobody gets here from the roof before without the bars
+	b.wall(-5.3, -20, 0, 0.6, 28, 23, 0, true);
 	b.prop('skylight', 3, 0, 14, 90);
 	b.prop('vent', -4.2, 0, 8);
 	b.prop('vent', -4.2, 0, 10);

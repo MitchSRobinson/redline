@@ -430,7 +430,9 @@
 }
 .corner .name {
 	flex: 1;
+	margin-right: 0.6em;
 	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .corner .mine {

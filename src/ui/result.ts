@@ -1,5 +1,5 @@
 import type { Actions, Result } from '../game/actions.ts';
-import { myName } from '../game/online.ts';
+import { introduced, myName } from '../game/online.ts';
 import { isOpen } from '../game/records.ts';
 import { clock, gap, settings } from '../game/settings.ts';
 import { LEVELS, SERIES, placeOf } from '../levels/index.ts';
@@ -172,6 +172,13 @@ export class ResultScreen implements Screen {
 			el.textContent = text;
 			box.append(el);
 		}
+		this.told();
+	}
+
+	/** Once the player can read what they are called on the boards, it need not be said again. */
+	private told() {
+		const { standing } = this.r;
+		if (standing.state === 'judged' && standing.first && this.page.classList.contains('counted')) introduced();
 	}
 
 	// --- in time -------------------------------------------------------------------
@@ -211,6 +218,7 @@ export class ResultScreen implements Screen {
 		const passed = (at: number) => since >= at && before - CHANT_TIME < at;
 		if (passed(0.2 + COUNT_TIME)) {
 			page.classList.add('counted');
+			this.told();
 			if (r.newBest) this.actions.sound('checkpoint', -10, 1.2);
 		}
 		if (passed(0.45 + COUNT_TIME) && r.medal) {
@@ -245,7 +253,7 @@ const seconds = (ms: number) => (ms / 1000).toFixed(3);
 
 const REFUSED: Record<string, string> = {
 	stale: 'A NEW VERSION IS OUT.\nRELOAD.',
-	name: 'THE BOARD REFUSED YOUR NAME.\nCHANGE IT IN SETTINGS.',
+	name: 'THE BOARD\nREFUSED YOUR NAME.\nCHANGE IT IN SETTINGS.',
 	copied: 'THIS RUN IS ON THE BOARD\nUNDER ANOTHER NAME.',
 	invalid: 'THE BOARD COULD NOT\nCHECK THIS RUN.',
 };

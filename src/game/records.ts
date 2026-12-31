@@ -40,10 +40,10 @@ const revs = new Map<string, () => string>([
 /** The version of the level or series behind a board, or '' if there is no such board. */
 export const revOfBoard = (board: string) => revs.get(board)?.() ?? '';
 
+/** All that is kept, also of boards that only a newer version of this page knows. */
 function read(): Record<string, RecordOf> {
 	try {
-		const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, RecordOf>;
-		return Object.fromEntries(Object.entries(kept).filter(([b, r]) => revs.has(b) && r?.ms > 0));
+		return (JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}) as Record<string, RecordOf>;
 	} catch {
 		// a private window or a damaged save: start fresh
 		return {};
@@ -51,7 +51,7 @@ function read(): Record<string, RecordOf> {
 }
 
 export function loadRecords() {
-	records = read();
+	records = Object.fromEntries(Object.entries(read()).filter(([b, r]) => revs.has(b) && r?.ms > 0));
 	settings.finished = [...new Set([...settings.finished, ...Object.keys(records)])];
 }
 
@@ -101,6 +101,18 @@ export function markSent(board: string, ms: number) {
 		if (kept[board]?.ms === ms) localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: best }));
 	} catch {
 		// it is sent once more, which does no harm
+	}
+}
+
+/** The server knows nothing of this player any more: if they come back, their best runs are to be sent again. */
+export function forgetSent() {
+	for (const r of Object.values(records)) delete r.sent;
+	try {
+		const kept = read();
+		for (const r of Object.values(kept)) delete r?.sent;
+		localStorage.setItem(KEY, JSON.stringify(kept));
+	} catch {
+		// for this visit only
 	}
 }
 

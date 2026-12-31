@@ -648,6 +648,21 @@ async function boards(site) {
 		const name = await app('rival.name');
 		ok(name === row.name && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
 	}
+	// at the edge a board may be older than the run
+	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) => String(a[0]).startsWith('api/board')
+		? Promise.resolve(Response.json({ total: 2, rows: [
+			{ id: 'aaaaaaaaaaaaaaaa', name: 'ZOE', ms: 13000, tape: false },
+			{ id: 'bbbbbbbbbbbbbbbb', name: 'BOB', ms: 99000, tape: false }] }))
+		: Reflect.apply(f, w, a) })`);
+	await run(`redline.replay('under')`);
+	await became(`redline.app.result.standing.state === 'judged' && redline.app.mode === 'result'`, 10000);
+	await run('redline.frames(3)');
+	await became(`!!document.querySelector('.page.counted')`, 8000);
+	await page.tap('Tab');
+	await became(`document.querySelectorAll('.row.mine').length === 1`);
+	const names = await run(`[...document.querySelectorAll('.page .row .name')].slice(0, 3).map(e => e.textContent)`);
+	ok(names[0] === 'ZOE' && names[2] === 'BOB', `your run is on the board at once, where it belongs (${names})`);
+
 	// no room for the tape: then the save does not get a time that nothing proves
 	await run(`Storage.prototype.setItem = new Proxy(Storage.prototype.setItem, {
 		apply(set, store, [key, text]) {

@@ -32,7 +32,7 @@ const series: Series = {
 		{
 			id: 'press',
 			name: 'PRESS',
-			tagline: 'Keep the beat.',
+			tagline: 'Read the beat.',
 			build: press,
 			// the sun at its highest, and the hardest shadows of the five: a press throws one before it lands
 			mood: {

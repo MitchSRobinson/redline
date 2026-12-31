@@ -47,11 +47,11 @@ export default function build(b: LevelBuilder) {
 	};
 	road(0, 0, 91, 13.6, 5, 5, 0.7);
 	pair(97, 0.41);
-	pair(107, 0.51);
+	pair(107, 0.01);
 	b.go(3, 97);
 	b.go(3, 101);
-	b.go(-3, 107);
-	b.go(-3, 111);
+	b.go(3, 107);
+	b.go(3, 111);
 	b.jump(-1, 115.3);
 	b.plat(0, 0, 121, 14, 18);
 	b.go(0, 124);

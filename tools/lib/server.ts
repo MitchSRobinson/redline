@@ -318,7 +318,7 @@ async function tryNonsense(store: Store) {
 	const forever = Uint8Array.from([1, 0, 32, 127, 254, 255, 255, 255, 255, 1, 128]);
 	await runs('a tape that never ends', { tapes: [text(forever)] });
 	await runs('a tape that is too large', { tapes: [text(new Uint8Array(LARGEST + 1))] }, 'invalid', 413);
-	await refuse('a body that is too large', 413, 'invalid', 'run', { ...good, more: 'x'.repeat(500_000) });
+	await refuse('a body that is too large', 413, 'invalid', 'run', { ...good, more: 'x'.repeat(LARGEST * 8) });
 	await refuse('a body that is not JSON', 400, 'invalid', 'run', '{"token":');
 	await refuse('a body that is a list', 400, 'invalid', 'run', [good]);
 	await refuse('a body that is null', 400, 'invalid', 'run', 'null');

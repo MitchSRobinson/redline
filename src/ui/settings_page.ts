@@ -151,7 +151,12 @@ export class SettingsScreen implements Screen {
 				name: 'NAME',
 				field: { text: myName, longest: 16, tidy: tidyName, put: text => this.rename(text) },
 			},
-			toggle('ONLINE', 'online', () => settings.online && void sendAll()),
+			toggle('ONLINE', 'online', () => {
+				if (!settings.online) return;
+				// it may have been changed in the meantime
+				if (settings.name && myId()) void rename(settings.name);
+				void sendAll();
+			}),
 			{
 				name: 'ALL LEVELS',
 				value: () => (settings.allOpen ? 'OPEN' : 'UNLOCK'),

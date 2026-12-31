@@ -3,7 +3,7 @@ import type { Player } from './player.ts';
 
 /**
  * A run as what the player did, tick by tick. Played again through a new Session it gives exactly the same run, so it is
- * the proof of a time, and a ghost to race. A minute takes 5 to 20 KB.
+ * the proof of a time, and a ghost to race. A minute takes 5 to 30 KB.
  *
  * It holds only the ticks on which something changed. Each is the number of ticks since the last one, a byte of FLAGS,
  * then the turn and the move if those changed. Numbers are varints: 7 bits a byte, the last one below 128.

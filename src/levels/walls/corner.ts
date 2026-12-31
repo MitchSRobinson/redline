@@ -82,9 +82,9 @@ export default function build(b: LevelBuilder) {
 	b.rel(0, -6.6, 0);
 	b.plat(-0.8, 0, 0.5, 7, 20.5, 0.7);
 	b.check(-0.8, 0, 4, 7);
-	b.solid(-6.6, -34, 6.75, v3(8, 80, 10.5), 0.3, true);
+	b.solid(-6.6, -24, 6.75, v3(8, 80, 10.5), 0.3, true);
 	// bare walls on both sides of the alley, so that no balcony hangs into it
-	for (const f of [12.25, 16.25]) b.solid(-6.6, -33.7, f, v3(8, 80, 0.5), 0.5);
+	for (const f of [12.25, 16.25]) b.solid(-6.6, -23.7, f, v3(8, 80, 0.5), 0.5);
 	if (b.red) {
 		b.go(0, 10.6);
 		b.jump(-3, 13.6);
@@ -94,18 +94,19 @@ export default function build(b: LevelBuilder) {
 		b.jump(0, 20.6);
 	}
 	b.text('<<<', -0.8, 0.03, 15.5, 5, true);
-	round(-1, 28, 4, 11.5, 11.5, 7, 180);
+	round(-1, 28, 4, 11.5, 11.5, 16, 180);
 	if (!b.red) {
 		b.go(-2.2, 1);
 		b.go(0, 14);
 	}
 	b.rel(0, -2, 0);
-	b.plat(0.8, 0, 0.5, 7, 26, 0.7);
+	b.plat(0.8, 0, -8, 7, 34.5, 0.7);
 	b.check(0.8, 0, 6, 7);
-	b.go(0, 22);
+	b.text('>>>', 0.8, 0.03, 15.5, 5, true);
+	b.go(0, 20);
 
 	// 5: in and out between round towers
-	b.rel(0, 0, 26);
+	b.rel(4.3, 0, 22, 90);
 	pillar(9, 9, 8);
 	pillar(-9, 21, 11);
 	pillar(9, 33, 7);

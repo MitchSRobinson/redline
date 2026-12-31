@@ -88,5 +88,5 @@ export interface Refusal {
 export const NAME = /^(?=.{3,16}$)[A-Z0-9_.-]+( [A-Z0-9_.-]+)*$/;
 /** Longest run the server judges, ticks: 10 minutes for each level. */
 export const LONGEST = 120 * 60 * 10;
-/** Most bytes one tape may have. */
-export const LARGEST = 60_000;
+/** Most bytes one tape may have: more than five minutes of a mouse that never rests. */
+export const LARGEST = 160_000;

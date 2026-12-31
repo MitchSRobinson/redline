@@ -1,4 +1,4 @@
-import { LEVELS, SERIES, levelId } from '../levels/index.ts';
+import { LEVELS, SERIES, firstOf, levelId } from '../levels/index.ts';
 import { TIMES } from '../levels/times.ts';
 import type { LevelInfo } from '../levels/series.ts';
 import { Run } from '../sim/run.ts';
@@ -68,6 +68,38 @@ function redOf(level: number): Rival | null {
 /** Tapes played back, by what is on them. It takes some milliseconds each, so the last few are kept. */
 const played = new Map<string, Rival[] | null>();
 const KEPT = 8;
+
+/** Seconds that the start of a series run waits for somebody from the boards. */
+const WAIT = 1.5;
+
+/** Whom to race in a series run, level by level, as the settings have it. Null for the echo of each. */
+export async function seriesRivals(series: number): Promise<Rival[] | null> {
+	const { ghost } = settings;
+	if (ghost === 'echo') return null;
+	if (ghost === 'red') {
+		const levels = SERIES[series].levels.map((_, i) => firstOf(series) + i);
+		await Promise.all(levels.map(needRed));
+		const all = levels.map(redOf);
+		return all.every(r => r !== null) ? all : null;
+	}
+	if (ghost === 'record' && save.enabled) {
+		const late = new Promise<null>(done => setTimeout(done, WAIT * 1000, null));
+		const top = await Promise.race([firstOfBoard(seriesBoard(series)), late]);
+		if (top) return top;
+	}
+	return bestOfSeries(series);
+}
+
+async function firstOfBoard(board: string): Promise<Rival[] | null> {
+	const row = (await boardOf(board))?.rows[0];
+	return row?.tape ? behind(board, { ...row, name: RECORD }) : null;
+}
+
+/** Fetch the fastest run we know of, if it is not here yet. */
+async function needRed(level: number) {
+	const run = await fetchRed(level);
+	if (run.count) reds.set(level, run);
+}
 
 /** Someone's runs of some levels, one after the other. Null if the tapes do not work, or there are none. */
 function play(key: string, name: string, levels: readonly LevelInfo[], tapes: () => Uint8Array[] | null) {
@@ -144,8 +176,7 @@ export async function invite(level: number): Promise<void> {
 	// not while a script drives the game: the boards are not for it
 	if (save.enabled && (ghost === 'record' || (auto && settings.online))) void inviteTop(level);
 	if (ghost === 'red' || (auto && faster(mine, [echo, red])[0] === red)) {
-		const run = await fetchRed(level);
-		if (run.count) reds.set(level, run);
+		await needRed(level);
 	}
 }
 

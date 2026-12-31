@@ -81,7 +81,7 @@ export default function build(b: LevelBuilder) {
 	b.wall(-4.3, 0, 6, 0.6, 6.6, 44, 0, true);
 	b.wall(4.3, 0, 6, 0.6, 6.6, 44, 0, true);
 	b.wall(0, 6.6, 6, 9.2, 0.6, 44, 0, true);
-	b.hazard('slam', 0, 4.3, 12, 7.9, 2.2, 2.4, [0, -4.3, 0], 2.8, 0.04);
+	b.hazard('slam', 0, 4.3, 12, 7.9, 2.2, 2.4, [0, -4.3, 0], 2.8, 0.2);
 	b.go(0, 13);
 	block(-1.9, 0, 20, 4.2, 6.6, 1.2);
 	b.go(2, 20);

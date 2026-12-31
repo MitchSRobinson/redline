@@ -66,6 +66,9 @@ export default function build(b: LevelBuilder) {
 	if (!b.red) b.go(OUT, SIDE + 1.6);
 	b.rel(0, 0, SIDE, 90);
 	b.plat(OUT, 0, 0, 2.2, SIDE + 6.5, 0.5, 1);
+	// the roof is out of sight until the leap
+	b.say(OUT, 0, 1, ['LEAP']);
+	b.text('JUMP', OUT, 0.03, SIDE + 3, 1.1);
 	if (!b.red) {
 		b.go(OUT, 3);
 		b.jump(OUT, SIDE + 6);
@@ -74,7 +77,7 @@ export default function build(b: LevelBuilder) {
 	// 3: what is left of the height
 	b.rel(OUT, -3 * RISE - 11, SIDE + 6.5);
 	b.plat(0, -14, 2, 14, 20);
-	b.plat(0, 0, 18.5, 11, 15);
+	b.plat(0, 0, 14.5, 11, 19);
 	b.prop('vent', -4.8, 0, 32);
 	b.prop('ac', 4.7, 0, 31.4, 90);
 	b.go(0, 27);

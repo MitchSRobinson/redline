@@ -1,5 +1,5 @@
 import type { Board, ForgetSent, NameKept, NameSent, Rank, Refusal, Row, RunJudged, RunSent, TapeSent } from './api.ts';
-import { fromText, markSent, record, revOfBoard, tapesOf, toText, unsent } from './records.ts';
+import { forgetSent, fromText, markSent, record, revOfBoard, tapesOf, toText, unsent } from './records.ts';
 import { catchUp, save, settings } from './settings.ts';
 
 /**
@@ -21,6 +21,8 @@ export type Standing =
 /** Seconds that a board is shown again without asking. */
 const KEEP = 20;
 const PATIENCE = 12_000;
+/** The server keeps the tapes of so many. */
+const TAPES = 50;
 const KEY = 'redline.runner';
 
 const boards = new Map<string, { at: number; board: Promise<Board | null> }>();
@@ -31,6 +33,8 @@ interface Runner {
 	met?: boolean;
 }
 let runner: Runner | null = null;
+/** What the server said of this player's runs during this visit. The edge may show an older board for some minutes. */
+const mine = new Map<string, { judged: RunJudged; splits?: number[] }>();
 /** It is in the browser's storage. If it is no longer there, another tab has had it forgotten. */
 let stored = false;
 /** Runs on their way. */
@@ -120,10 +124,23 @@ export async function boardOf(board: string, fresh = false): Promise<Board | nul
 	if (!settings.online) return null;
 	const known = boards.get(board);
 	if (known && !fresh && performance.now() - known.at < KEEP * 1000) return known.board;
-	const got = ask<Board>(`board?${about(board)}`).then(a => (a && !refused(a) ? a : null));
+	const got = ask<Board>(`board?${about(board)}`).then(a => (a && !refused(a) ? withMe(board, a) : null));
 	boards.set(board, { at: performance.now(), board: got });
 	void got.then(b => b ?? boards.delete(board));
 	return got;
+}
+
+/** A board with the player on it where they belong, if it is from before their last run. */
+function withMe(board: string, { total, rows: all }: Board): Board {
+	const a = { total, rows: all.map(r => (r.id === myId() ? { ...r, name: myName() } : r)) };
+	const { judged, splits } = mine.get(board) ?? {};
+	if (!judged || a.rows.some(r => r.id === judged.id && r.ms <= judged.best)) return a;
+	const rows = a.rows.filter(r => r.id !== judged.id);
+	// after those with the same time
+	const at = rows.filter(r => r.ms <= judged.best).length;
+	const { id, best: ms, rank } = judged;
+	rows.splice(at, 0, { id, name: myName(), ms, ...(splits && { splits }), tape: rank <= TAPES });
+	return { total: Math.max(a.total, judged.total), rows: rows.slice(0, 100) };
 }
 
 /** Where this runner stands on a board. rank is 0 if they do not. Null if it cannot be had. */
@@ -168,6 +185,7 @@ async function deliver(board: string): Promise<Standing> {
 		return a.error === 'off' || a.error === 'busy' ? { state: 'waiting' } : { state: 'refused', error: a.error };
 	}
 	markSent(board, best.ms);
+	mine.set(board, { judged: a, splits: best.splits });
 	boards.delete(board);
 	return { state: 'judged', judged: a, first: !runner?.met };
 }
@@ -199,6 +217,8 @@ export async function forgetMe(): Promise<boolean> {
 	if (!a || refused(a)) return false;
 	runner = making = null;
 	stored = false;
+	mine.clear();
+	forgetSent();
 	boards.clear();
 	try {
 		localStorage.removeItem(KEY);

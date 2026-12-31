@@ -39,8 +39,8 @@ export default function build(b: LevelBuilder) {
 	b.jump(0, -0.4);
 	b.plat(0, 0, 5.2, 9, 39);
 	b.check(0, 0, 7.8, 9);
-	b.hazard('slide', 0, 0.35, 13, 8.6, 0.4, 0.4, [0, 0, 6], 3.6, 0.12);
-	b.hazard('slide', 0, 1.15, 28, 8.6, 0.6, 0.4, [0, 0, 6], 3.6, 0.79);
+	b.hazard('slide', 0, 0.35, 17, 8.6, 0.4, 0.4, [0, 0, 6], 3.6, 0.25);
+	b.hazard('slide', 0, 1.15, 28, 8.6, 0.6, 0.4, [0, 0, 6], 3.6, 0);
 
 	// a wall across the corner, for who would rather not turn it
 	b.rel(12.4, 0, 32.8, 38);
@@ -48,7 +48,7 @@ export default function build(b: LevelBuilder) {
 	b.rel(0, 0, 0, -38);
 	b.rel(-12.4, 0, -32.8);
 
-	b.jump(0, 13.5);
+	b.jump(0, 17.5);
 	if (b.red) {
 		b.go(1.5, 22);
 		b.jump(3.6, 25.6);
