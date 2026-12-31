@@ -1,4 +1,4 @@
-// Builds what tools/deploy publishes: the game, and the server as one function, in the shape Vercel takes as it is
+// Builds what tools/deploy publishes, and what Vercel publishes after a push (vercel.json): the game, and the server as one function, in the shape Vercel takes as it is
 // (its Build Output API, version 3). Then asks the finished function something, to see that nothing is missing in it.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { build } from 'vite';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const OUT = path.join(ROOT, 'build/deploy/.vercel/output');
+const OUT = path.join(ROOT, process.env.VERCEL ? '.vercel/output' : 'build/deploy/.vercel/output');
 const FUNCTION = path.join(OUT, 'functions/api.func');
 const write = (file, what) => fs.writeFileSync(path.join(OUT, file), JSON.stringify(what, null, '\t'));
 

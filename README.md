@@ -61,6 +61,8 @@ tools/play      # play the latest code, with a leaderboard of its own
 tools/deploy    # publish a preview; --prod for everyone
 ```
 
+Vercel follows the repository: every pushed branch gets a preview, and what is merged into `main` goes live. It only builds, so run `tools/check` first.
+
 [AGENTS.md](AGENTS.md) is the developer guide, [docs/SPEEDRUN.md](docs/SPEEDRUN.md) the thinking behind medals, runs and boards.
 
 ### The leaderboard's database

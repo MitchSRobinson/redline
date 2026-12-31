@@ -15,7 +15,7 @@ There is no engine and no UI framework: `index.html` is the loading page, and `s
 | `tools/bake` | Light the levels again, after changing their blocks or props, a sun or the depth of the clouds. |
 | `tools/pace 3` | How fast can level 3 be run? Searches for a minute (`--long`: ten) and keeps the fastest line that somebody unsteady can still run in `tools/red/`. |
 | `tools/board` | The leaderboards: list one, show or remove a runner. |
-| `tools/deploy` | Publish a preview, with boards of its own. `--prod` publishes to https://redline-parkour.vercel.app, for everyone. |
+| `tools/deploy` | Publish a preview, with boards of its own. `--prod` publishes to https://redline-parkour.vercel.app, for everyone. Vercel does the same by itself, without the checks: a preview for every pushed branch, and the public game whenever `main` changes. |
 
 A change is finished when `tools/check` says ALL GOOD and, if it is visible, you have looked at it. When a check fails it says what to do. Mouse look, sound and how the game feels need a person: tell the owner what to try in `tools/play`.
 
