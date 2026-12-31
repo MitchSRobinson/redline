@@ -1,0 +1,253 @@
+import { createHash } from 'node:crypto';
+import type { Board, NameKept, Rank, Refusal, RunJudged, TapeSent } from '../src/game/api.ts';
+import { LARGEST, LONGEST } from '../src/game/api.ts';
+import { LEVELS, type LevelInfo, SERIES } from '../src/levels/index.ts';
+import { type Played, playSeries, revOf, revOfAll } from '../src/sim/verify.ts';
+import { defaultName, tidyName } from './names.ts';
+import { Away, type Store } from './store.ts';
+
+/**
+ * The server: src/game/api.ts says what it is asked and what it answers. Whatever comes in may be made up, so all of it
+ * is checked, the cheap things first. A time is never taken from anyone: it comes from playing the tape.
+ */
+
+/** Rows of a board. */
+const ROWS = 100;
+/** Requests a minute from one address, by kind. */
+const MOST = { run: 12, read: 60, change: 5 };
+/** Bytes of a request: five tapes in base64 and what is around them, or a token and a name. */
+const LARGEST_RUN = Math.ceil(LARGEST / 3) * 4 * 5 + 1000;
+const LARGEST_CHANGE = 1000;
+
+/** At the edge a board is as good as new for 30 s, and shown for two minutes more while a new one is fetched. */
+const FOR_A_MOMENT = 'public, max-age=5, s-maxage=30, stale-while-revalidate=120';
+/** A tape never changes, since its time is in the address, but its runner may want to be forgotten. */
+const FOR_AN_HOUR = 'public, max-age=60, s-maxage=3600';
+
+/** What there is to be the best at, and the version of it that counts. */
+const BOARDS = new Map<string, { rev: string; levels: readonly LevelInfo[] }>([
+	...LEVELS.map(l => [l.id, { rev: revOf(l), levels: [l] }] as const),
+	...SERIES.map(s => [`series:${s.id}`, { rev: revOfAll(s.levels), levels: s.levels }] as const),
+]);
+export const boardNames = () => [...BOARDS.keys()];
+/** What the store calls the present version of a board. */
+export const boardKey = (board: string) => `${board}:${BOARDS.get(board)?.rev}`;
+
+/** Ends a request with an error. */
+class Refused extends Error {
+	readonly status: number;
+	readonly why: Refusal['error'];
+	constructor(status: number, why: Refusal['error']) {
+		super(why);
+		this.status = status;
+		this.why = why;
+	}
+}
+const invalid = (status = 400) => new Refused(status, 'invalid');
+
+function json(body: object, cache = 'no-store', status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: {
+			'content-type': 'application/json; charset=utf-8',
+			'cache-control': cache,
+			'x-content-type-options': 'nosniff',
+			...(status === 429 && { 'retry-after': '60' }),
+		},
+	});
+}
+
+/** The body as an object. It is never held in memory beyond `most` bytes, whatever its length is said to be. */
+async function bodyOf(request: Request, most: number): Promise<Record<string, unknown>> {
+	if (!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') ?? '')) throw invalid(415);
+	if (Number(request.headers.get('content-length') ?? 0) > most) throw invalid(413);
+	if (!request.body) throw invalid();
+	const parts: Uint8Array[] = [];
+	let size = 0;
+	const reader = request.body.getReader();
+	for (;;) {
+		const { done, value } = await reader.read().catch(() => {
+			throw invalid();
+		});
+		if (done) break;
+		size += value.length;
+		if (size > most) throw invalid(413);
+		parts.push(value);
+	}
+	try {
+		const body: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)));
+		if (body && typeof body === 'object' && !Array.isArray(body)) return body as Record<string, unknown>;
+	} catch {
+		// not JSON
+	}
+	throw invalid();
+}
+
+/** The questions of a GET: exactly these. Anything more would only get around the cache at the edge. */
+function questions(url: URL, ...names: string[]): string[] {
+	const asked = names.map(n => url.searchParams.get(n) ?? '');
+	const plain = new URLSearchParams(names.map((n, i) => [n, asked[i]])).toString();
+	const same = (text: string) => text.replace(/%3a/gi, ':');
+	if (same(url.search) !== `?${same(plain)}`) throw invalid();
+	return asked;
+}
+
+/** The runner a token belongs to. online.ts makes the same id. */
+function runnerOf(token: unknown): string {
+	if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw invalid();
+	return createHash('sha256').update(token).digest('hex').slice(0, 16);
+}
+
+function nameFor(name: unknown, id: string): string {
+	if (typeof name !== 'string') throw invalid();
+	const tidy = tidyName(name, id);
+	if (tidy === null) throw new Refused(400, 'name');
+	return tidy;
+}
+
+function boardFor(board: unknown, rev: unknown) {
+	const found = typeof board === 'string' && BOARDS.get(board);
+	if (!found || typeof rev !== 'string') throw invalid();
+	if (rev !== found.rev) throw new Refused(409, 'stale');
+	return { on: `${board}:${rev}`, levels: found.levels };
+}
+
+const idFor = (id: string) => {
+	if (!/^[0-9a-f]{16}$/.test(id)) throw invalid();
+	return id;
+};
+
+function tapesFor(tapes: unknown, count: number): Uint8Array[] {
+	if (!Array.isArray(tapes) || tapes.length !== count) throw invalid();
+	return tapes.map(text => {
+		if (typeof text !== 'string' || !text) throw invalid();
+		if (text.length > Math.ceil(LARGEST / 3) * 4) throw invalid(413);
+		const bytes = Buffer.from(text, 'base64');
+		// Buffer skips whatever is not base64
+		if (bytes.toString('base64') !== text) throw invalid();
+		if (bytes.length > LARGEST) throw invalid(413);
+		return new Uint8Array(bytes);
+	});
+}
+
+/**
+ * Names a run by where the runner went, so that a tape that is only written down in another way counts as the same.
+ */
+function runName(runs: readonly Played[]): string {
+	const hash = createHash('sha256');
+	for (const { ms, recording } of runs) hash.update(Float64Array.of(ms, ...recording));
+	return hash.digest('hex').slice(0, 16);
+}
+
+/** The visitor's address. On Vercel nobody can make these up. A home has many addresses of the longer kind. */
+function addressOf(request: Request): string {
+	const { headers } = request;
+	const address = headers.get('x-real-ip') || (headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+	return address.includes('.') ? address : address.split(':').slice(0, 4).join(':');
+}
+
+/** Refuses whoever asks too often. */
+async function count(store: Store, request: Request, kind: keyof typeof MOST) {
+	if (!(await store.allow(addressOf(request), kind, MOST[kind]))) throw new Refused(429, 'busy');
+}
+
+async function run(store: Store, request: Request): Promise<Response> {
+	const body = await bodyOf(request, LARGEST_RUN);
+	const id = runnerOf(body.token);
+	const { on, levels } = boardFor(body.board, body.rev);
+	const name = nameFor(body.name, id);
+	const tapes = tapesFor(body.tapes, levels.length);
+	await count(store, request, 'run');
+	// a level is a series of one
+	const played = playSeries(levels, tapes, LONGEST);
+	if (!played) throw invalid();
+	const judged = await store.judge({
+		on,
+		id,
+		name,
+		ms: played.ms,
+		run: runName(played.runs),
+		tapes: tapes.map(t => Buffer.from(t).toString('base64')),
+		splits: String(body.board).startsWith('series:') ? played.runs.map(r => r.ms) : [],
+	});
+	if (judged === 'copied') throw new Refused(409, 'copied');
+	return json({ id, name: name || defaultName(id), ms: played.ms, ...judged } satisfies RunJudged);
+}
+
+async function board(store: Store, request: Request, url: URL): Promise<Response> {
+	const { on } = boardFor(...(questions(url, 'b', 'rev') as [string, string]));
+	await count(store, request, 'read');
+	const { total, rows } = await store.board(on, ROWS);
+	const shown = rows.map(({ id, name, ms, splits, tape }) => {
+		return { id, name: name || defaultName(id), ms, ...(splits.length > 0 && { splits }), tape };
+	});
+	return json({ total, rows: shown } satisfies Board, FOR_A_MOMENT);
+}
+
+async function rank(store: Store, request: Request, url: URL): Promise<Response> {
+	const [b, rev, p] = questions(url, 'b', 'rev', 'p');
+	const { on } = boardFor(b, rev);
+	const id = idFor(p);
+	await count(store, request, 'read');
+	const place = await store.rank(on, id);
+	return json({ rank: place.rank, ms: place.best, total: place.total } satisfies Rank);
+}
+
+async function tape(store: Store, request: Request, url: URL): Promise<Response> {
+	const [b, rev, p, time] = questions(url, 'b', 'rev', 'p', 'ms');
+	const { on } = boardFor(b, rev);
+	const id = idFor(p);
+	if (!/^[1-9]\d{0,7}$/.test(time)) throw invalid();
+	const ms = Number(time);
+	await count(store, request, 'read');
+	const kept = await store.tapes(on, id, ms);
+	// the runner has got better since, or has left, or is no longer among the first
+	if (!kept) throw invalid(404);
+	return json({ name: kept.name || defaultName(id), ms, tapes: kept.tapes } satisfies TapeSent, FOR_AN_HOUR);
+}
+
+async function rename(store: Store, request: Request): Promise<Response> {
+	const body = await bodyOf(request, LARGEST_CHANGE);
+	const id = runnerOf(body.token);
+	const name = nameFor(body.name, id);
+	await count(store, request, 'change');
+	await store.rename(id, name);
+	return json({ id, name: name || defaultName(id) } satisfies NameKept);
+}
+
+async function forget(store: Store, request: Request): Promise<Response> {
+	const id = runnerOf((await bodyOf(request, LARGEST_CHANGE)).token);
+	await count(store, request, 'change');
+	await store.forget(id, boardNames().map(boardKey));
+	return json({});
+}
+
+const ANSWERS: Record<string, ['GET' | 'POST', (store: Store, request: Request, url: URL) => Promise<Response>]> = {
+	run: ['POST', run],
+	board: ['GET', board],
+	rank: ['GET', rank],
+	tape: ['GET', tape],
+	name: ['POST', rename],
+	forget: ['POST', forget],
+};
+
+/** The server with these boards behind it, or null if there are none: then every answer is that they are away. */
+export function server(store: Store | null): (request: Request) => Promise<Response> {
+	return async function handle(request) {
+		try {
+			const url = new URL(request.url);
+			const what = /^\/api\/([a-z]+)$/.exec(url.pathname)?.[1] ?? '';
+			if (!Object.hasOwn(ANSWERS, what)) throw invalid(404);
+			const [method, answer] = ANSWERS[what];
+			if (request.method !== method) throw invalid(405);
+			if (!store) throw new Refused(503, 'off');
+			return await answer(store, request, url);
+		} catch (e) {
+			if (e instanceof Refused) return json({ error: e.why } satisfies Refusal, 'no-store', e.status);
+			// never the request: it has the runner's token in it
+			if (e instanceof Away) console.error(`the database is away: ${e.message}`);
+			else console.error('unexpected:', e instanceof Error ? e.stack : typeof e);
+			return json({ error: 'off' } satisfies Refusal, 'no-store', e instanceof Away ? 503 : 500);
+		}
+	};
+}
