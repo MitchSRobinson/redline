@@ -273,6 +273,7 @@ export class Capsule {
 		this.platform = null;
 		this.onFloor = this.onWall = this.onCeiling = false;
 		this.floorNormal.set(0, 1, 0);
+		this.wallNormal.set(0, 0, 0);
 	}
 
 	/** Slide `motion` from where it stands until something is in the way. Moves pos. */
