@@ -6,7 +6,7 @@ There is no engine and no UI framework: `index.html` is the loading page, and `s
 
 | | |
 |---|---|
-| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, and that V8 and JavaScriptCore play every run alike. SECS. |
+| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, and that V8 and JavaScriptCore play every run alike. A minute. |
 | `tools/check 3` | The same for level 3 only, without the controls. 6 s. |
 | `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, in `build/look/`. `--half` for a half-screen window. |
 | `tools/look 3 2,5.5` | Pictures of level 3 at 2 and 5.5 seconds. `--webgl` for the fallback renderer, `--phone` for a phone, played with fingers. |

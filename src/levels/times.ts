@@ -9,6 +9,7 @@ export interface Recorded {
  * rev: the version of the level, see revOf(). echo: the clean run, public/ghosts/<id>.run.
  * red: the fastest we know of, public/ghosts/<id>.red.run.
  */
+// prettier-ignore
 export const TIMES: Readonly<Record<string, { rev: string; echo: Recorded; red: Recorded }>> = {
 	run: { rev: '17okscd24dl', echo: { ms: 14848, checks: [9658] }, red: { ms: 9826, checks: [-1] } },
 	hurdle: { rev: '1xxkjkfmusp', echo: { ms: 20320, checks: [4375, 9391, 14141] }, red: { ms: 14588, checks: [3325, 7091, 9750] } },

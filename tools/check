@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/check                Is everything still right? Every level, in both renderers, and the controls. About 25 s.
+# tools/check                Is everything still right? Every level, in both renderers, the server and the controls. About a minute.
 # tools/check 3              only level 3 (or "3 8", or "wire"), without the controls. About 6 s.
 # tools/check 3 --record     level 3 plays differently now, and that was the point: save its new run as the ghost
 #
