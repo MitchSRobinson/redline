@@ -71,14 +71,14 @@ async function draw(site, name, query) {
 		await page.send('Page.addScriptToEvaluateOnNewDocument', { source: COUNT });
 		await page.go(site.url + query);
 		await page.until('!!window.redline', 30000, 'the loading page');
-		const all = Array.from({ length: await page.run('redline.levels') }, (_, i) => i + 1);
-		const asked = process.argv.slice(2).map(Number);
-		const some = all.filter(n => asked.includes(n));
+		const all = await page.run('redline.levels');
+		const asked = process.argv.slice(2);
+		const some = all.filter((id, i) => asked.includes(id) || asked.includes(String(i + 1)));
 		const levels = some.length ? some : all;
 		let before;
 		for (const level of levels) {
-			before ??= await page.run(`(${memory})(${level})`);
-			const got = await page.run(`(${play})(${level})`).catch(e => {
+			before ??= await page.run(`(${memory})('${level}')`);
+			const got = await page.run(`(${play})('${level}')`).catch(e => {
 				problems.push(`level ${level}: ${brief(e.message)}`);
 			});
 			if (!got) continue;
@@ -95,7 +95,7 @@ async function draw(site, name, query) {
 			most.calls = Math.max(most.calls, calls);
 		}
 		if (levels.length > 1) {
-			const after = await page.run(`(${memory})(${levels[0]})`);
+			const after = await page.run(`(${memory})('${levels[0]}')`);
 			if (after !== before)
 				problems.push(`levels stay in memory: level ${levels[0]} has ${after}, and had ${before} at first`);
 		}

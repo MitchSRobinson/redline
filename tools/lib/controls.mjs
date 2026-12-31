@@ -70,7 +70,7 @@ async function openGame(site, { before = '', ...options }) {
 		inMode: (mode, ms) => became(is(mode), ms),
 		playing: number => became(`redline.app.levelIndex === ${number - 1} && ${is('play')}`, 8000),
 		runsAgain: () => became(`${is('play')} && !level.over`),
-		openLevels: () => run('redline.settings.unlocked = redline.levels'),
+		openLevels: () => run('redline.settings.allOpen = true'),
 		started: mode => became(`!document.querySelector('#cover:not(.gone)') && ${is(mode)}`),
 		selected: () => run(`document.querySelector('.row.on .name')?.textContent`),
 		/** Through the exit, from wherever the runner is. */
@@ -159,6 +159,8 @@ async function keys(site) {
 	for (const n of [2, 3]) {
 		await tap('KeyF');
 		await became(`level.deaths === ${d0 + n} && player.state === 0`);
+		// whoever has only just stood up has nothing to give up yet
+		await run('redline.frames(3)');
 	}
 	const hint = await run(`document.querySelector('.hint').textContent`);
 	ok(hint.includes('SHOWS THE WAY'), 'after two falls it says what helps');
@@ -359,7 +361,6 @@ async function touch(site) {
 		if (!(bottom <= height)) cut.push(`RUN at ${width}x${height}`);
 	}
 	await page.openLevels();
-	await run('Object.assign(redline.settings.best, { 0: 40, 1: 12.2 })'); // the longest result has an old best to beat
 	await tapOn('#run');
 	ok(await started('menu'), 'a tap leaves the loading page');
 	await middle('.row.on');

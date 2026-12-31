@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/check                Is everything still right? Every level, in both renderers, and the controls. About 25 s.
-# tools/check 3              only level 3 (or "3 8"), without the controls. About 6 s.
+# tools/check 3              only level 3 (or "3 8", or "wire"), without the controls. About 6 s.
 # tools/check 3 --record     level 3 plays differently now, and that was the point: save its new run as the ghost
 #
 # Also formats the code. An autopilot plays each level twice: straight through, then with a fall at every checkpoint.
@@ -15,12 +15,15 @@ BAD=0
 npx tsc --noEmit > $LOG/types.log & TYPES=$!
 node tools/lib/moves.ts > $LOG/moves.log 2>&1 & MOVES=$!
 node tools/lib/levels.ts "$@" > $LOG/levels.log 2>&1 & LEVELS=$!
+node tools/lib/engines.mjs > $LOG/engines.log 2>&1 & ENGINES=$!
 node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
 wait $TYPES || { BAD=1; echo "TYPES"; cat $LOG/types.log; }
 wait $MOVES || BAD=1
 grep -v "^  pass" $LOG/moves.log
 wait $LEVELS || BAD=1
 cat $LOG/levels.log
+wait $ENGINES || BAD=1
+cat $LOG/engines.log
 tools/bake --check || BAD=1
 wait $DRAWING || BAD=1
 grep -v "^  W" $LOG/drawing.log

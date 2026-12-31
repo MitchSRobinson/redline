@@ -1,6 +1,7 @@
-import { UP, Vector3, clamp, ease, flat, flatDistance, along, lerp, lerpAngle, v3 } from './math.ts';
+import { UP, Vector3, along, atan2, clamp, ease, flat, flatDistance, lerp, lerpAngle, v3, yawed } from './math.ts';
 import type { Act } from './builder.ts';
 import type { Death, Level } from './level.ts';
+import type { Session } from './session.ts';
 import { ROLL_FALL, STATE_NAMES, State } from './player.ts';
 
 const at = (q: Vector3) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, f${(-q.z).toFixed(1)})`;
@@ -22,14 +23,18 @@ export class Bot {
 	private rollHold = 0;
 	private stuck = 0;
 	private closest = Infinity;
+	/** The direction to run in. */
+	private wish = v3();
+	private readonly session: Session;
 	private readonly level: Level;
 	/** Fall once at the start and at every checkpoint, then carry on from a standstill. */
 	private readonly falling: boolean;
 
-	constructor(level: Level, falling = false) {
-		this.level = level;
+	constructor(session: Session, falling = false) {
+		this.session = session;
+		this.level = session.level;
 		this.falling = falling;
-		const { player } = level;
+		const { player } = this.level;
 		player.onState = (from, to) =>
 			this.log.push(`      ${STATE_NAMES[from]} -> ${STATE_NAMES[to]} @${at(player.pos)} v=${player.speed.toFixed(1)}`);
 		this.restart(0);
@@ -43,7 +48,7 @@ export class Bot {
 		this.closest = Infinity;
 		this.crouch = false;
 		this.hold = 0;
-		this.level.player.inWish = null;
+		this.wish.set(0, 0, 0);
 	}
 
 	/** Call before each step. */
@@ -81,14 +86,14 @@ export class Bot {
 					const missed = level.cores.filter(c => !c.taken).map(c => at(c.pos));
 					this.log.push(`END OF ROUTE, but the exit is locked. Cores missed at ${missed.join(' ')}`);
 					this.gaveUp = true;
-					level.kill('locked');
+					this.session.giveUp('locked');
 					return;
 				}
 			}
 			n = nodes[this.node];
 		}
 		const to = flat(n.p).sub(flat(q));
-		if (to.length() > 0.3) player.inWish = to.normalize();
+		if (to.length() > 0.3) this.wish = to.normalize();
 		if (
 			player.state === State.WALL &&
 			act === null &&
@@ -96,7 +101,7 @@ export class Bot {
 			player.speed > 1 &&
 			beside()
 		) {
-			player.inWish = flat(player.velocity).normalize();
+			this.wish = flat(player.velocity).normalize();
 		}
 		if (act === 'jump') {
 			player.inJump = true;
@@ -121,11 +126,14 @@ export class Bot {
 		}
 		player.inCrouch = this.crouch || this.rollHold > 0;
 		// eyes: look where we are going, a little ahead, smoothly
-		if (player.inWish && player.inWish.length() > 0.1) {
-			let w: Vector3 = player.inWish;
+		if (this.wish.length() > 0.1) {
+			let w = this.wish;
 			if (player.state === State.WALL) w = flat(player.velocity).normalize().lerp(w, 0.25);
-			player.yaw = lerpAngle(player.yaw, Math.atan2(-w.x, -w.z), ease(9, dt));
+			player.yaw = lerpAngle(player.yaw, atan2(-w.x, -w.z), ease(9, dt));
 		}
+		const push = yawed(this.wish, -player.yaw);
+		player.inMove.x = push.x;
+		player.inMove.y = -push.z;
 		player.pitch = lerp(player.pitch, clamp((n.p.y - q.y) * 0.02, -0.25, 0.2) - 0.05, ease(4, dt));
 		const d = flatDistance(n.p, q);
 		if (d < this.closest - 0.05) {
@@ -136,7 +144,7 @@ export class Bot {
 		}
 		if (this.stuck > 4) {
 			this.log.push(`STUCK on the way to ${n.code}, ${this.status()}`);
-			level.kill('stuck');
+			this.session.giveUp('stuck');
 		}
 	}
 
@@ -144,11 +152,10 @@ export class Bot {
 		const { spawn, time } = this.level;
 		const here = at(spawn.pos);
 		if (this.fallenAt.has(here) || time <= 0.3) return;
-		this.fallenAt.add(here);
-		this.level.kill('test');
+		if (this.session.giveUp('test')) this.fallenAt.add(here);
 	}
 
-	/** Call when the runner dies, before the respawn. */
+	/** Call when the runner dies. */
 	died(why: Death) {
 		const { nodes, spawnNode } = this.level;
 		if (why === 'test') {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // tools/look              What does it look like? The loading page, a level, pause, settings and menu, using real keys.
-// tools/look 3            level 3, played by the autopilot
+// tools/look 3            level 3 (or "wire"), played by the autopilot
 // tools/look 3 2,5.5      level 3 at 2 and 5.5 seconds (past the end: the result screen)
 // tools/look --all        every level at 4 seconds, as one sheet for WebGPU and one for WebGL 2
 // Add --webgl for the fallback that browsers without WebGPU get, or --phone for a phone, played with fingers.
@@ -59,7 +59,7 @@ async function visit(page) {
 async function moments(page) {
 	await page.run('redline.hideCover()');
 	for (const at of seconds.split(',').map(Number)) {
-		const reached = await page.run(`redline.fly(${level}, ${at})`);
+		const reached = await page.run(`redline.fly(${/^\d+$/.test(level) ? level : `'${level}'`}, ${at})`);
 		if (reached < at - 0.1) await page.run('redline.roll()').then(() => sleep(4500));
 		await shot(page, `level${level}-${at.toFixed(1)}s`);
 	}
@@ -70,11 +70,11 @@ async function sheet(page, name) {
 	await page.run('redline.hideCover()');
 	const levels = await page.run('redline.levels');
 	let html = '<style>body { margin: 0; display: grid; grid: auto / repeat(3, 640px) } img { width: 640px }</style>';
-	for (let n = 1; n <= levels; n++) {
-		await page.run(`redline.fly(${n}, 4)`);
+	for (const id of levels) {
+		await page.run(`redline.fly('${id}', 4)`);
 		html += `<img src="data:image/jpeg;base64,${await page.picture()}">`;
 	}
-	const size = { width: 1920, height: Math.ceil(levels / 3) * 360, deviceScaleFactor: 1, mobile: false };
+	const size = { width: 1920, height: Math.ceil(levels.length / 3) * 360, deviceScaleFactor: 1, mobile: false };
 	await page.send('Emulation.setDeviceMetricsOverride', size);
 	await page.run(`document.open(); document.write(${JSON.stringify(html)}); document.close()`);
 	await page.run('Promise.all([...document.images].map(i => i.decode())).then(() => true)');

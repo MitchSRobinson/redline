@@ -1,0 +1,112 @@
+import { LEVELS, SERIES } from '../levels/index.ts';
+import { type Medal, goalsOf, goalsOfSeries, medalFor } from '../levels/medals.ts';
+import { revOf, revOfAll } from '../sim/verify.ts';
+import { save, settings } from './settings.ts';
+
+/**
+ * The player's best times and the tapes that prove them, kept in the browser. A record belongs to a board: a level's id,
+ * or `series:<id>` for five levels run as one. When a level changes, what was run on it before no longer counts.
+ */
+export interface RecordOf {
+	/** Milliseconds. */
+	ms: number;
+	/** The version of the level it was run on: see revOf(). */
+	rev: string;
+	/** What each level of a series run took. */
+	splits?: number[];
+}
+
+/** Levels finished in a series before the next series opens. */
+export const TO_OPEN = 3;
+
+const KEY = 'redline.records';
+const tapeKey = (board: string) => `redline.tape.${board}`;
+let records: Record<string, RecordOf> = {};
+
+export const seriesBoard = (series: number) => `series:${SERIES[series].id}`;
+const revs = new Map<string, () => string>([
+	...LEVELS.map(l => [l.id, () => revOf(l)] as const),
+	...SERIES.map((s, i) => [seriesBoard(i), () => revOfAll(s.levels)] as const),
+]);
+/** The version of the level or series behind a board, or '' if there is no such board. */
+export const revOfBoard = (board: string) => revs.get(board)?.() ?? '';
+
+function read(): Record<string, RecordOf> {
+	try {
+		const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, RecordOf>;
+		return Object.fromEntries(Object.entries(kept).filter(([b, r]) => revs.has(b) && r?.ms > 0));
+	} catch {
+		// a private window or a damaged save: start fresh
+		return {};
+	}
+}
+
+export function loadRecords() {
+	records = read();
+	settings.finished = [...new Set([...settings.finished, ...Object.keys(records)])];
+}
+
+/** The best run on a board, if it was run on the level as it is now. */
+export function record(board: string): RecordOf | null {
+	const r = records[board];
+	return r && r.rev === revOfBoard(board) ? r : null;
+}
+
+/** Keep a run if it is the best so far. True if it is. */
+export function keep(board: string, ms: number, tapes: readonly Uint8Array[], splits?: number[]): boolean {
+	const old = record(board);
+	if (old && old.ms <= ms) return false;
+	const mine: RecordOf = { ms, rev: revOfBoard(board), ...(splits && { splits }) };
+	records[board] = mine;
+	if (!save.enabled) return true;
+	// another tab may have written since this one read
+	const kept = read();
+	const theirs = kept[board];
+	if (theirs && theirs.rev === mine.rev && theirs.ms <= ms) return true;
+	try {
+		localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: mine }));
+		localStorage.setItem(tapeKey(board), JSON.stringify({ rev: mine.rev, ms, tapes: tapes.map(toText) }));
+	} catch {
+		// no room: the time counts until the page is closed
+	}
+	return true;
+}
+
+/** The tapes of the best run on a board, one per level, or null. */
+export function tapesOf(board: string): Uint8Array[] | null {
+	try {
+		const kept = JSON.parse(localStorage.getItem(tapeKey(board)) ?? 'null') as {
+			rev: string;
+			ms: number;
+			tapes: string[];
+		} | null;
+		const best = record(board);
+		return kept && best && kept.rev === best.rev && kept.ms === best.ms ? kept.tapes.map(fromText) : null;
+	} catch {
+		return null;
+	}
+}
+
+export const medalOfLevel = (index: number): Medal | null =>
+	medalFor(record(LEVELS[index].id)?.ms ?? 0, goalsOf(LEVELS[index]));
+export const medalOfSeries = (series: number): Medal | null =>
+	medalFor(record(seriesBoard(series))?.ms ?? 0, goalsOfSeries(SERIES[series]));
+
+/** Levels of a series that have been finished at all, whatever has become of the time. */
+export const finishedIn = (series: number) =>
+	SERIES[series].levels.filter(l => settings.finished.includes(l.id)).length;
+
+/** A series opens when enough of the one before it is finished. All of its levels are open then. */
+export const isOpen = (series: number): boolean =>
+	settings.allOpen ||
+	series === 0 ||
+	finishedIn(series) > 0 ||
+	(isOpen(series - 1) && finishedIn(series - 1) >= TO_OPEN);
+
+export function toText(bytes: Uint8Array): string {
+	let text = '';
+	for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+	return btoa(text);
+}
+
+export const fromText = (text: string) => Uint8Array.from(atob(text), c => c.charCodeAt(0));

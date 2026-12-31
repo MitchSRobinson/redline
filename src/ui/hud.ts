@@ -1,6 +1,8 @@
 import type { Mode } from '../game/actions.ts';
-import { clock, settings } from '../game/settings.ts';
+import { record } from '../game/records.ts';
+import { clock } from '../game/settings.ts';
 import { LEVELS } from '../levels/index.ts';
+import { TIMES } from '../levels/times.ts';
 import type { Level } from '../sim/level.ts';
 import { Vector3, clamp, ease, lerp } from '../sim/math.ts';
 import type { Run } from '../sim/run.ts';
@@ -79,7 +81,7 @@ export class Hud {
 		this.tagline = add(where, 'tagline');
 		const middle = add(el, 'middle');
 		const time = add(middle, 'time');
-		this.time = new Figures(time, '00:00.00');
+		this.time = new Figures(time, '00:00.000');
 		this.gap = add(time, 'gap');
 		this.target = add(middle, 'target');
 		this.cores = add(middle, 'cores');
@@ -136,7 +138,7 @@ export class Hud {
 
 	/** At a checkpoint: how many seconds behind the echo you are, or ahead of it when less than 0. */
 	split(delta: number) {
-		const text = Math.abs(delta).toFixed(2);
+		const text = Math.abs(delta).toFixed(3);
 		const even = Number(text) === 0;
 		setText(this.gap, `${even ? '' : delta < 0 ? '-' : '+'}${text}`);
 		setClass(this.gap, 'red', delta < 0 && !even);
@@ -182,7 +184,7 @@ export class Hud {
 	}
 
 	/** `run` is the one the echo follows. */
-	update(f: Frame, view: { mode: Mode; levelIndex: number; echoTime: number; run: Run }) {
+	update(f: Frame, view: { mode: Mode; levelIndex: number; run: Run }) {
 		const { dt } = f;
 		this.fadeLeft = Math.max(0, this.fadeLeft - dt * 2.6);
 		setOpacity(this.veil, this.fadeLeft * this.fadeLeft);
@@ -198,20 +200,22 @@ export class Hud {
 			this.gapAge += dt;
 			for (const t of this.tricks) t.age += dt;
 		}
-		this.drawTop(f, view.levelIndex, view.echoTime);
+		this.drawTop(f, view.levelIndex);
 		this.drawLow(f);
 		this.drawMarkers(f, view.run);
 	}
 
-	private drawTop(f: Frame, index: number, echoTime: number) {
+	private drawTop(f: Frame, index: number) {
 		const { session } = f;
 		const { level } = session;
 		setText(this.number, String(index + 1).padStart(2, '0'));
 		setText(this.title, LEVELS[index].name);
 		setText(this.tagline, LEVELS[index].tagline);
 		setOpacity(this.tagline, clamp(5 - level.time, 0, 1));
-		this.time.set(clock(level.time));
-		const best = settings.best[index] ?? 0;
+		this.time.set(clock(level.ms || level.time * 1000));
+		const { id } = LEVELS[index];
+		const best = record(id)?.ms ?? 0;
+		const echoTime = TIMES[id]?.echo.ms ?? 0;
 		setText(this.target, best > 0 ? `BEST ${clock(best)}` : echoTime > 0 ? `ECHO ${clock(echoTime)}` : '');
 
 		setOpacity(this.gap, clamp((SPLIT_TIME - this.gapAge) * 4, 0, 1));

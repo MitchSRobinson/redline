@@ -17,11 +17,12 @@ export function expose(app: App, heard: Promise<void>) {
 		app,
 		settings,
 		heard,
-		levels: LEVELS.length,
+		levels: LEVELS.map(l => l.id),
 		save,
-		/** Let the autopilot run a level to a moment, and hold the picture there. */
-		async fly(level: number, seconds: number, from?: [number, number, number], to?: [number, number, number]) {
+		/** Let the autopilot run a level, by id or by number from 1, to a moment, and hold the picture there. */
+		async fly(which: number | string, seconds: number, from?: [number, number, number], to?: [number, number, number]) {
 			save.enabled = false;
+			const level = typeof which === 'number' ? which : LEVELS.findIndex(l => l.id === which) + 1;
 			stage.renderer.setAnimationLoop(null);
 			if (app.levelIndex !== level - 1 || !app.autopilot || app.session.level.time > seconds || app.mode !== 'play') {
 				app.autopilot = true;

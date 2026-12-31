@@ -1,3 +1,5 @@
+import type { Medal } from '../levels/medals.ts';
+
 /** What menus and input may ask of the game. App implements it. */
 export interface Actions {
 	play(level: number): void;
@@ -25,10 +27,12 @@ export type Mode = 'loading' | 'menu' | 'settings' | 'play' | 'pause' | 'win' | 
 
 export interface Result {
 	level: number;
-	time: number;
-	best: number;
+	/** The official time, milliseconds. */
+	ms: number;
+	/** The best before this run, or 0. */
+	old: number;
 	newBest: boolean;
 	deaths: number;
 	topSpeed: number;
-	rank: 'S' | 'A' | 'B' | 'C';
+	medal: Medal | null;
 }

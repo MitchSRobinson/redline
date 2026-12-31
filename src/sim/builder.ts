@@ -1,4 +1,4 @@
-import { Quaternion, UP, Vector3, v3, yawed } from './math.ts';
+import { UP, Vector3, atan2, hypot, turned, v3, yawed } from './math.ts';
 import { Body, Space } from './physics.ts';
 import {
 	type AnyThing,
@@ -94,6 +94,18 @@ export class LevelBuilder {
 	private origin = v3();
 	private yaw = 0;
 
+	/**
+	 * Which way the autopilot goes. false: the clean line that the echo shows. true: the fast one, with the shortcut:
+	 *   if (b.red) b.jump(3, 40);
+	 *   else b.go(0, 48);
+	 * Only the route may depend on it, never the pieces.
+	 */
+	readonly red: boolean;
+
+	constructor(red = false) {
+		this.red = red;
+	}
+
 	// --- frame -------------------------------------------------------------------
 	/** Put the frame at an absolute position. yaw is in degrees, clockwise seen from above. */
 	at(x: number, y: number, f: number, yaw = 0) {
@@ -113,7 +125,7 @@ export class LevelBuilder {
 	}
 
 	// --- solids ------------------------------------------------------------------
-	private block(pos: Vector3, quat: Quaternion, size: Vector3, path: number, tower: boolean, nowall: boolean) {
+	private block(pos: Vector3, quat: Body['quat'], size: Vector3, path: number, tower: boolean, nowall: boolean) {
 		const body = this.space.add(new Body(pos, quat, size));
 		body.nowall = nowall;
 		this.solids.push({ body, size, path, tower });
@@ -121,7 +133,7 @@ export class LevelBuilder {
 
 	/** The box every solid piece is made of, by its centre. `tower` draws windows. */
 	solid(x: number, y: number, f: number, size: Vector3, path = 0, tower = false, nowall = false) {
-		const quat = new Quaternion().setFromAxisAngle(UP, this.yaw);
+		const quat = turned(UP, this.yaw);
 		this.block(this.point(x, y, f), quat, size, path, tower, nowall);
 	}
 
@@ -147,13 +159,11 @@ export class LevelBuilder {
 	ramp(x: number, y0: number, f0: number, y1: number, f1: number, w: number, path = 1) {
 		const rise = y1 - y0;
 		const run = f1 - f0;
-		const tilt = Math.atan2(rise, run);
-		const quat = new Quaternion()
-			.setFromAxisAngle(UP, this.yaw)
-			.multiply(new Quaternion().setFromAxisAngle(v3(1, 0, 0), tilt));
+		const tilt = atan2(rise, run);
+		const quat = turned(UP, this.yaw).multiply(turned(v3(1, 0, 0), tilt));
 		const top = this.point(x, (y0 + y1) / 2, (f0 + f1) / 2);
 		const pos = top.add(v3(0, -0.25, 0).applyQuaternion(quat));
-		this.block(pos, quat, v3(w, 0.5, Math.hypot(rise, run) + 0.3), path, false, true);
+		this.block(pos, quat, v3(w, 0.5, hypot(rise, run) + 0.3), path, false, true);
 	}
 
 	// --- things ------------------------------------------------------------------

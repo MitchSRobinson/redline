@@ -1,14 +1,20 @@
 import {
 	UP,
 	Vector3,
+	atan2,
 	clamp,
+	cos,
 	cross,
 	ease,
+	exp,
 	flat,
 	flatLength,
 	along,
+	hypot,
 	lerp,
 	moveToward,
+	pow,
+	sin,
 	smoothstep,
 	turnToward,
 	v3,
@@ -148,11 +154,9 @@ export class Player extends Capsule {
 	/** Called when the state changes. */
 	onState: ((from: State, to: State) => void) | null = null;
 
-	// input, written by the keyboard, a pad, a finger or the autopilot
+	// input, written by the keyboard, a pad, a finger, the autopilot or a tape
 	/** x right, y forward, length up to 1. */
 	inMove = { x: 0, y: 0 };
-	/** A direction in the world to run in, instead of inMove. */
-	inWish: Vector3 | null = null;
 	/** Jump was pressed. Cleared once read. */
 	inJump = false;
 	inJumpHeld = false;
@@ -241,8 +245,26 @@ export class Player extends Capsule {
 		this.clock = clock;
 	}
 
+	/**
+	 * Stand here, as if nothing had happened before: a run may not depend on the attempts that came before it. So
+	 * whatever a tick reads is set here. tools/check compares a used runner with a new one.
+	 */
 	override place(p: Vector3, yaw = 0) {
 		super.place(p);
+		this.wish.set(0, 0, 0);
+		this.slideDir.set(0, 0, -1);
+		this.wallN.set(0, 0, 0);
+		this.wallSpeed = this.wallVy = 0;
+		this.zipT = this.zipV = 0;
+		this.barAngle = this.barSpin = 0;
+		this.barDir.set(0, 0, -1);
+		this.barSide.set(0, 0, 0);
+		this.handPoint.set(0, 0, 0);
+		this.grabOffset.set(0, 0, 0);
+		this.groundN.set(0, 1, 0);
+		this.lastWallN.set(0, 0, 0);
+		this.kickN.set(0, 0, 0);
+		this.comboTime = 0;
 		this.yaw = yaw;
 		this.pitch = 0;
 		this.flow = 0;
@@ -271,13 +293,16 @@ export class Player extends Capsule {
 		this.foot = 0;
 		this.slideCd = this.zipCd = this.lastZipCd = this.bumpCd = 0;
 		this.lastZip = null;
-		this.prevCrouch = this.inCrouch;
+		// a crouch still held from before does not count as pressed again
+		this.prevCrouch = true;
 		this.setLow(false);
 	}
 
 	freeze(on: boolean) {
 		this.state = on ? State.FROZEN : State.GROUND;
-		if (on) this.velocity.set(0, 0, 0);
+		if (!on) return;
+		this.velocity.set(0, 0, 0);
+		this.speed = 0;
 	}
 
 	topSpeed(): number {
@@ -285,7 +310,7 @@ export class Player extends Capsule {
 	}
 
 	lookDir(): Vector3 {
-		return v3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+		return v3(-sin(this.yaw), 0, -cos(this.yaw));
 	}
 
 	/** Which side the wall is on, seen from where the runner is looking: +1 right, -1 left. */
@@ -309,11 +334,7 @@ export class Player extends Capsule {
 	// --- tick --------------------------------------------------------------------
 	tick(dt: number) {
 		if (this.state === State.FROZEN) return;
-		if (this.inWish) {
-			this.wish.copy(this.inWish);
-		} else {
-			this.wish.copy(yawed(v3(this.inMove.x, 0, -this.inMove.y), this.yaw)).clampLength(0, 1);
-		}
+		this.wish.copy(yawed(v3(this.inMove.x, 0, -this.inMove.y), this.yaw)).clampLength(0, 1);
 		if (this.inJump) {
 			this.jumpBuffer = BUFFER;
 			this.inJump = false;
@@ -445,7 +466,7 @@ export class Player extends Capsule {
 		}
 		const nd = turnToward(d, wd, ease(turn, dt));
 		sp -= sp * (1 - d.dot(nd)) * 1.2;
-		if (sp < top) sp = Math.min(top, sp + (ACCEL * Math.pow(1 - sp / top, 1.3) + 1.8 + 2.5 * this.flow) * dt);
+		if (sp < top) sp = Math.min(top, sp + (ACCEL * pow(1 - sp / top, 1.3) + 1.8 + 2.5 * this.flow) * dt);
 		else sp = moveToward(sp, top, (0.5 + (sp - top) * 0.5) * dt);
 		return nd.multiplyScalar(sp);
 	}
@@ -928,8 +949,8 @@ export class Player extends Capsule {
 		to.y = l.p.y + (over ? 0.04 : 0.02);
 		if (!this.freeAt(to)) return false;
 		this.handPoint.copy(along(l.p, d, 0.18));
-		const distance = Math.hypot(to.x - this.pos.x, to.z - this.pos.z);
-		const toEdge = Math.hypot(l.p.x - this.pos.x, l.p.z - this.pos.z) - RADIUS * 0.6;
+		const distance = hypot(to.x - this.pos.x, to.z - this.pos.z);
+		const toEdge = hypot(l.p.x - this.pos.x, l.p.z - this.pos.z) - RADIUS * 0.6;
 		this.scripted = {
 			kind: over ? 'vault' : 'stepup',
 			a: this.pos.clone(),
@@ -993,12 +1014,12 @@ export class Player extends Capsule {
 		const { a, b } = s;
 		const p = v3();
 		if (s.kind === 'mantle') {
-			const u = 1 - Math.pow(1 - clamp(t / 0.72, 0, 1), 2.2);
+			const u = 1 - pow(1 - clamp(t / 0.72, 0, 1), 2.2);
 			const w = smoothstep(0.42, 1, t);
 			p.set(lerp(a.x, b.x, w), lerp(a.y, b.y + 0.05, u) - 0.05 * smoothstep(0.7, 1, t), lerp(a.z, b.z, w));
 		} else {
 			const u = smoothstep(0, Math.max(s.edge, 0.3), t);
-			const arc = s.over ? 0.16 * Math.sin(t * Math.PI) : 0;
+			const arc = s.over ? 0.16 * sin(t * Math.PI) : 0;
 			p.set(lerp(a.x, b.x, t), lerp(a.y, b.y, u) + arc, lerp(a.z, b.z, t));
 		}
 		this.velocity.subVectors(p, this.pos).divideScalar(dt);
@@ -1035,7 +1056,7 @@ export class Player extends Capsule {
 			const hand = along(this.pos, UP, 2.05);
 			const t = clamp(hand.clone().sub(z.a).dot(ab) / ab.lengthSq(), 0, 1);
 			const p = along(z.a, ab, t);
-			if (t >= 0.94 || Math.hypot(p.x - hand.x, p.z - hand.z) >= 1.3 || Math.abs(p.y - hand.y) >= 1.2) continue;
+			if (t >= 0.94 || hypot(p.x - hand.x, p.z - hand.z) >= 1.3 || Math.abs(p.y - hand.y) >= 1.2) continue;
 			this.zip = z;
 			this.zipT = t;
 			this.zipV = Math.max(this.velocity.dot(ab.normalize()), 7.5);
@@ -1057,7 +1078,7 @@ export class Player extends Capsule {
 		this.zipT += (this.zipV * dt) / length;
 		this.handPoint.copy(along(a, dir, Math.min(this.zipT, 1) * length));
 		this.velocity.copy(dir).multiplyScalar(this.zipV);
-		this.pos.copy(this.handPoint).addScaledVector(this.grabOffset, Math.exp(-10 * this.stateTime));
+		this.pos.copy(this.handPoint).addScaledVector(this.grabOffset, exp(-10 * this.stateTime));
 		this.pos.y -= 2.05;
 		const jumping = this.jumpBuffer > 0;
 		if (!jumping && this.zipT < 0.985 && !(this.inCrouch && this.crouchEdge < 0.1)) return;
@@ -1087,7 +1108,7 @@ export class Player extends Capsule {
 			if (d.length() < 2) continue;
 			this.bar = z;
 			this.barDir.copy(d).normalize();
-			this.barAngle = clamp(Math.atan2(rel.dot(this.barDir), 1.9), -0.9, 0.4);
+			this.barAngle = clamp(atan2(rel.dot(this.barDir), 1.9), -0.9, 0.4);
 			this.barSpin = clamp(this.velocity.length() / 1.75, 4.2, 6.6);
 			this.barSide.copy(z.axis).multiplyScalar(side);
 			this.grabOffset.copy(this.pos).sub(this.barPos());
@@ -1102,16 +1123,16 @@ export class Player extends Capsule {
 	/** Where the feet hang at the current angle. */
 	private barPos(): Vector3 {
 		const p = this.bar!.pos.clone().add(this.barSide);
-		p.addScaledVector(this.barDir, Math.sin(this.barAngle) * 1.95);
-		p.y -= Math.cos(this.barAngle) * 1.95;
+		p.addScaledVector(this.barDir, sin(this.barAngle) * 1.95);
+		p.y -= cos(this.barAngle) * 1.95;
 		return p;
 	}
 
 	private swing(dt: number) {
-		this.barSpin -= ((GRAV_UP * 0.62) / 1.75) * Math.sin(this.barAngle) * dt;
+		this.barSpin -= ((GRAV_UP * 0.62) / 1.75) * sin(this.barAngle) * dt;
 		this.barAngle += this.barSpin * dt;
 		this.handPoint.copy(this.bar!.pos).add(this.barSide);
-		const p = this.barPos().addScaledVector(this.grabOffset, Math.exp(-12 * this.stateTime));
+		const p = this.barPos().addScaledVector(this.grabOffset, exp(-12 * this.stateTime));
 		this.velocity.subVectors(p, this.pos).divideScalar(dt);
 		this.pos.copy(p);
 		const jumping = this.jumpBuffer > 0;

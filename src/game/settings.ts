@@ -18,10 +18,10 @@ export const settings = {
 	echo: true,
 	/** auto lowers the resolution when frames come late. */
 	detail: 'auto' as 'auto' | 'high' | 'low',
-	/** How many levels are open. */
-	unlocked: 1,
-	/** Best time per level, seconds, by index. */
-	best: {} as Record<number, number>,
+	/** Every level is open, whatever has been finished. */
+	allOpen: false,
+	/** Ids of the levels that have been finished. */
+	finished: [] as string[],
 };
 
 const KEY = 'redline';
@@ -39,21 +39,33 @@ export function loadSettings() {
 		const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, unknown>;
 		for (const k of Object.keys(settings)) {
 			const mine = settings as Record<string, unknown>;
-			if (typeof kept[k] === typeof mine[k] && kept[k] !== null) mine[k] = kept[k];
+			if (typeof kept[k] === typeof mine[k] && Array.isArray(kept[k]) === Array.isArray(mine[k]) && kept[k] !== null)
+				mine[k] = kept[k];
 		}
+		settings.finished = known([...settings.finished, ...fromBefore(kept)]);
 	} catch {
 		// a private window or a damaged save: start fresh
 	}
-	settings.unlocked = Math.min(LEVELS.length, Math.max(1, Math.floor(settings.unlocked)));
+}
+
+/** Ids that are levels, each once. */
+const known = (ids: readonly unknown[]) => LEVELS.map(l => l.id).filter(id => ids.includes(id));
+
+/**
+ * The first version had ten levels, known by number, and kept `best` seconds for each. Those times cannot be proven, and
+ * the clock has changed since, so only what was finished carries over.
+ */
+const FIRST_TEN = ['run', 'under', 'walls', 'shatter', 'wire', 'parity', 'clock', 'ascent', 'hunted', 'redline'];
+function fromBefore(kept: Record<string, unknown>): string[] {
+	const { best } = kept;
+	return typeof best === 'object' && best ? FIRST_TEN.filter((_, i) => i in best) : [];
 }
 
 /** Another tab may have come further since this one read the save. */
 function catchUp() {
 	try {
 		const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<typeof settings>;
-		settings.unlocked = Math.max(settings.unlocked, Math.min(LEVELS.length, Number(kept.unlocked) || 1));
-		for (const [i, time] of Object.entries(kept.best ?? {}))
-			if (time < (settings.best[+i] ?? Infinity)) settings.best[+i] = time;
+		settings.finished = known([...settings.finished, ...(Array.isArray(kept.finished) ? kept.finished : [])]);
 	} catch {
 		// nothing there, or damaged
 	}
@@ -69,5 +81,12 @@ export function storeSettings() {
 	}
 }
 
-/** Seconds as 0:07.25 */
-export const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+/** Milliseconds as 0:07.258. Cut off, never rounded up: a time is not better or worse than it says. */
+export function clock(ms: number): string {
+	const t = Math.floor(ms + 1e-6);
+	const s = Math.floor(t / 1000);
+	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${String(t % 1000).padStart(3, '0')}`;
+}
+
+/** The difference between two times, in milliseconds, as +0.123 or -0.123. */
+export const gap = (ms: number) => `${ms > 0 ? '+' : ms < 0 ? '-' : ''}${(Math.abs(ms) / 1000).toFixed(3)}`;

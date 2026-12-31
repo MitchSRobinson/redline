@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { LEVELS } from '../../src/levels/index.ts';
-import { MOODS } from '../../src/levels/moods.ts';
 import { LevelBuilder, type Prop } from '../../src/sim/builder.ts';
 import { UP, Vector3, yawed } from '../../src/sim/math.ts';
 import { type Layout, layoutLightmap } from '../../src/view/lightmap.ts';
@@ -75,7 +74,7 @@ export function openScene(level: number): Scene {
 	const still: Prop[] = [...b.props, { name: 'monolith', pos: b.exit.pos, yaw: b.exit.yaw }];
 	for (const t of b.things) if (t.kind === 'spring') still.push({ name: 'spring', pos: t.pos, yaw: t.yaw });
 	const models = still.map(place);
-	const { sun: at, cloudDepth } = MOODS[level];
+	const { sun: at, cloudDepth } = LEVELS[level].mood;
 	const sun = new Vector3(0, 0, -1)
 		.applyAxisAngle(new Vector3(1, 0, 0), (at.elevation * Math.PI) / 180)
 		.applyAxisAngle(UP, (-at.azimuth * Math.PI) / 180)

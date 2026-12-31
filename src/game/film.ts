@@ -40,14 +40,15 @@ export class Film {
 		if (dt > 0) player.velocity.subVectors(player.pos, from).divideScalar(Math.max(dt, TICK));
 		if (player.velocity.length() > 40) player.velocity.set(0, 0, 0);
 		const world = this.run.worldAt(time);
-		if (world === null) level.clock.tick(this.run.paceAt(time), dt);
-		else level.clock.time = world;
+		if (world !== null) level.clock.time = world;
+		else if (!this.run.downAt(time)) level.clock.tick(this.run.paceAt(time), dt);
 		player.onFloor = Math.floor(this.run.data[this.sample * FLOATS + 5]) === State.GROUND;
 		for (const t of level.things) {
 			if (t.kind === 'mover') t.early?.(dt);
 			else if (t.kind === 'glass' || t.kind === 'crumble') t.tick?.(dt);
 			else if (t.kind === 'core' && near(player.pos, t.pos)) t.tick();
 			else if (t.kind === 'spring' && t.since < 5) t.since += dt;
+			else if (t.kind === 'check' && t.holds(player.pos)) for (const core of level.cores) core.safe = core.taken;
 		}
 	}
 
@@ -56,7 +57,10 @@ export class Film {
 		const { level } = this.session;
 		let fell = false;
 		while (this.sample < now) if (this.run.brokenAt(++this.sample)) fell = true;
-		if (fell) for (const t of level.things) t.reset?.();
+		if (fell) {
+			for (const t of level.things) t.reset?.();
+			level.countCores();
+		}
 		const parity = this.run.parityAt(this.sample);
 		if (parity === level.parity) return;
 		level.parity = parity;

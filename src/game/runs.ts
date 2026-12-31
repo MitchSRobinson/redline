@@ -1,11 +1,11 @@
-import { levelId } from '../levels/index.ts';
-import { FLOATS, Run } from '../sim/run.ts';
+import { LEVELS, levelId } from '../levels/index.ts';
+import { Run } from '../sim/run.ts';
+import { playTape } from '../sim/verify.ts';
 import { get } from './get.ts';
-import { save } from './settings.ts';
+import { record, tapesOf } from './records.ts';
 
-/** Recorded runs: the ghosts that ship with the game (public/ghosts) and the player's own best, kept in the browser. */
+/** Recorded runs: the ghosts that ship with the game (public/ghosts) and those played back from tapes. */
 
-const key = (level: number) => `redline.best.${levelId(level)}`;
 const ghosts = new Map<number, Promise<Run>>();
 
 /**
@@ -27,26 +27,17 @@ export function ghost(level: number): Promise<Run> {
 	return run;
 }
 
-export function best(level: number): Run | null {
-	try {
-		const kept = localStorage.getItem(key(level));
-		if (!kept) return null;
-		const bytes = Uint8Array.from(atob(kept), c => c.charCodeAt(0));
-		const data = new Float32Array(bytes.buffer);
-		return data.length >= FLOATS * 2 && data.length % FLOATS === 0 ? new Run(data) : null;
-	} catch {
-		return null;
-	}
-}
+/** The player's best runs, by board and time. Playing a tape back takes a few milliseconds. */
+let mine: { of: string; run: Run } | null = null;
 
-export function keepBest(level: number, recording: readonly number[]) {
-	if (!save.enabled) return;
-	const bytes = new Uint8Array(new Float32Array(recording).buffer);
-	let text = '';
-	for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
-	try {
-		localStorage.setItem(key(level), btoa(text));
-	} catch {
-		// no room: the time still counts, only its echo is lost
-	}
+/** The player's best run of a level, or null. */
+export function best(level: number): Run | null {
+	const { id } = LEVELS[level];
+	const of = `${id} ${record(id)?.ms}`;
+	if (mine?.of === of) return mine.run;
+	const tape = tapesOf(id)?.[0];
+	const played = tape && playTape(LEVELS[level], tape);
+	if (!played) return null;
+	mine = { of, run: new Run(played.recording) };
+	return mine.run;
 }

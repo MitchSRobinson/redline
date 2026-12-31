@@ -1,7 +1,7 @@
 import { type EventDispatcher, Group, type Object3D, Vector3 } from 'three/webgpu';
 import { Audio } from '../audio/audio.ts';
 import { LEVELS } from '../levels/index.ts';
-import { MOODS } from '../levels/moods.ts';
+import { goalsOf, medalFor } from '../levels/medals.ts';
 import { Bot } from '../sim/bot.ts';
 import type { Host } from '../sim/host.ts';
 import type { Death } from '../sim/level.ts';
@@ -12,7 +12,6 @@ import { Session } from '../sim/session.ts';
 import type { Check } from '../sim/things.ts';
 import { Hud } from '../ui/hud.ts';
 import { Menu } from '../ui/menu.ts';
-import { rankOf } from '../ui/ranks.ts';
 import { Figure } from '../view/figure.ts';
 import type { Frame } from '../view/frame.ts';
 import { GuideLine } from '../view/guide_line.ts';
@@ -30,7 +29,8 @@ import { Film } from './film.ts';
 import { Input } from './input.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
-import { best, ghost, keepBest } from './runs.ts';
+import { keep, loadRecords, record } from './records.ts';
+import { best, ghost } from './runs.ts';
 import { settings, storeSettings } from './settings.ts';
 
 /** Moves that get their name shown above the flow line. */
@@ -47,8 +47,6 @@ const TRICKS: Partial<Record<string, string>> = {
 	spring: 'LAUNCH',
 	glass: 'SHATTER',
 };
-/** Seconds between dying and standing at the checkpoint again. */
-const DEATH_TIME = 0.42;
 /** Seconds of slow motion through the exit. */
 const WIN_TIME = 1.05;
 /** Falls since the last checkpoint before it says how to see the way, and before it shows it unasked. */
@@ -100,8 +98,7 @@ export class App implements Actions, Host {
 	/** What every level shares is compiled. */
 	private shared!: Promise<unknown>;
 
-	/** Par, and the run the echo follows: the player's best, or the recorded one. */
-	private par = 0;
+	/** The run the echo follows: the player's best, or the recorded one. */
 	private echoRun = new Run();
 	/** Echo time and level time at the last start or respawn. */
 	private echoFrom = 0;
@@ -203,9 +200,9 @@ export class App implements Actions, Host {
 		const session = new Session(LEVELS[index], this);
 		const { level } = session;
 		// the city is built to fit the sun and the clouds
-		applyMood(MOODS[index], level.minY);
+		applyMood(LEVELS[index].mood, level.minY);
 		const scenery = new Scenery(index, level, this.kit, light);
-		if (this.scenery) applyMood(MOODS[this.levelIndex], this.session.level.minY);
+		if (this.scenery) applyMood(LEVELS[this.levelIndex].mood, this.session.level.minY);
 		const view = new RunnerView(level.player, this.kit, this.stage.camera);
 		await Promise.all([this.stage.warm(scenery, view.object), this.shared]);
 		if (!wanted()) {
@@ -222,11 +219,11 @@ export class App implements Actions, Host {
 		this.view = view;
 		this.session = this.frame.session = session;
 		this.levelIndex = index;
-		this.par = par.length;
 		this.echoRun = best(index) ?? par;
-		applyMood(MOODS[index], level.minY);
-		lens.exposure.value = MOODS[index].exposure;
+		applyMood(LEVELS[index].mood, level.minY);
+		lens.exposure.value = LEVELS[index].mood.exposure;
 		level.onDied = why => this.died(why);
+		level.onBack = () => this.back();
 		level.onWon = () => this.won();
 		level.onCheckpoint = c => this.reached(c);
 		level.player.did.push((what, amount) => this.did(what, amount));
@@ -265,8 +262,12 @@ export class App implements Actions, Host {
 
 	/** Get the first level ready, behind the loading page. */
 	async open(progress: (k: number) => void) {
-		const index = Math.min(settings.unlocked, LEVELS.length) - 1;
-		LEVELS.forEach((_, i) => void ghost(i).then(run => (this.menu.echoes[i] = run.length)));
+		loadRecords();
+		// the first level not finished yet
+		const index = Math.max(
+			0,
+			LEVELS.findIndex(l => !settings.finished.includes(l.id)),
+		);
 		const { stage } = this;
 		this.shared = Promise.all([stage.warm(stage.scene), stage.post.warmPasses()]).then(() => progress(0.4));
 		await this.load(index);
@@ -298,7 +299,7 @@ export class App implements Actions, Host {
 		this.session.restart();
 		this.clearAir();
 		if (!this.autopilot) this.echoRun = best(index) ?? this.echoRun;
-		this.bot = this.autopilot ? new Bot(this.session.level) : null;
+		this.bot = this.autopilot ? new Bot(this.session) : null;
 		this.standAt();
 		this.echoFrom = 0;
 		this.view.setVisible(true);
@@ -326,12 +327,8 @@ export class App implements Actions, Host {
 	respawn() {
 		if (this.mode === 'pause') {
 			this.resume();
-			// a fall that has already happened counts once
-			if (this.dead < 0) this.session.level.deaths++;
-			this.back();
-		} else if (this.mode === 'play' && this.dead < 0 && this.session.level.time > 0) {
-			this.session.level.kill('self');
-		}
+			this.session.giveUp();
+		} else if (this.mode === 'play') this.session.giveUp();
 	}
 
 	showLine() {
@@ -467,12 +464,10 @@ export class App implements Actions, Host {
 			life: 2,
 			look: 'black',
 		});
-		player.freeze(true);
 	}
 
-	/** Stand at the last checkpoint again. */
+	/** The runner stands at the last checkpoint again. */
 	private back() {
-		this.session.respawn();
 		this.standAt();
 		this.hud.fade(0.75);
 		this.bot?.restart(this.session.level.spawnNode);
@@ -507,25 +502,23 @@ export class App implements Actions, Host {
 
 	private won() {
 		if (this.film) return;
-		const { level, recording, topSpeed } = this.session;
+		const { level, topSpeed } = this.session;
 		this.audio.play('win');
-		const old = settings.best[this.levelIndex] ?? 0;
-		const newBest = old <= 0 || level.time < old;
+		const info = LEVELS[this.levelIndex];
+		const old = record(info.id)?.ms ?? 0;
+		const newBest = old === 0 || level.ms < old;
 		this.result = {
 			level: this.levelIndex,
-			time: level.time,
-			best: newBest ? level.time : old,
+			ms: level.ms,
+			old,
 			newBest,
 			deaths: level.deaths,
 			topSpeed,
-			rank: rankOf(level.time, this.par),
+			medal: medalFor(level.ms, goalsOf(info)),
 		};
 		if (!this.autopilot) {
-			if (newBest) {
-				settings.best[this.levelIndex] = level.time;
-				keepBest(this.levelIndex, recording);
-			}
-			settings.unlocked = Math.max(settings.unlocked, Math.min(this.levelIndex + 2, LEVELS.length));
+			keep(info.id, level.ms, [this.session.tape.bytes()]);
+			if (!settings.finished.includes(info.id)) settings.finished.push(info.id);
 			storeSettings();
 		}
 		this.slow = 0.22;
@@ -567,7 +560,7 @@ export class App implements Actions, Host {
 		this.line.update(f);
 		f.dt = dt;
 		const { mode, levelIndex, echoRun: run } = this;
-		this.hud.update(f, { mode, levelIndex, echoTime: run.length, run });
+		this.hud.update(f, { mode, levelIndex, run });
 		this.menu.update(dt);
 		this.audio.update({
 			dt,
@@ -610,7 +603,6 @@ export class App implements Actions, Host {
 		if (this.dead < 0) return;
 		this.dead += dt;
 		lens.dead.value = smoothstep(0, 0.12, this.dead);
-		if (this.dead > DEATH_TIME) this.back();
 	}
 
 	private shoot(dt: number) {

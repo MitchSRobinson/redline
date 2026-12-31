@@ -1,10 +1,12 @@
 import type { Actions, Mode, Result } from '../game/actions.ts';
+import { isOpen, medalOfLevel, record } from '../game/records.ts';
 import { clock, settings } from '../game/settings.ts';
-import { LEVELS } from '../levels/index.ts';
+import { LEVELS, placeOf } from '../levels/index.ts';
+import { goalsOf, nextMedal } from '../levels/medals.ts';
+import { TIMES } from '../levels/times.ts';
 import { clamp } from '../sim/math.ts';
 import { caps, controls } from './controls.ts';
 import { Figures, Flash, add, setClass, setText } from './dom.ts';
-import { nextRank, rankOf } from './ranks.ts';
 import './ui.css';
 
 export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'restart' | 'respawn';
@@ -42,8 +44,6 @@ interface Row {
 
 /** Every menu screen: the title with its levels, pause, settings and the result. */
 export class Menu {
-	/** The echo's time for each level, by index. The game fills this in; ranks and gaps need it. */
-	readonly echoes: number[] = [];
 	/** A chosen level is on its way: until it is here, nothing else can be chosen. */
 	busy = false;
 
@@ -59,8 +59,6 @@ export class Menu {
 	private previewIn = -1;
 	/** The level being filmed behind the title. */
 	private filmed = -1;
-	/** Your bests before this run, to compare with. */
-	private bests: Record<number, number> = {};
 	private result: Result | null = null;
 	/** Seconds since the result was shown, chant included. */
 	private t = 0;
@@ -100,7 +98,6 @@ export class Menu {
 		this.chant.hide();
 		// a film still to come was for the screen before
 		this.previewIn = -1;
-		if (mode === 'play') this.bests = { ...settings.best };
 		if (!this.screen) {
 			this.el.dataset.at = 'none';
 			return;
@@ -186,13 +183,13 @@ export class Menu {
 		if (screen === 'settings') return this.settingRows();
 		return [
 			...LEVELS.map((l, i): Row => {
-				const best = settings.best[i] ?? 0;
-				const rank = best > 0 && this.echoes[i] > 0 ? rankOf(best, this.echoes[i]) : '';
+				const best = record(l.id)?.ms ?? 0;
+				const medal = medalOfLevel(i) ?? '';
 				return {
 					name: l.name,
 					number: two(i),
-					value: () => (best > 0 ? `${clock(best)}<b class="rank ${rank}">${rank}</b>` : ''),
-					locked: i >= settings.unlocked,
+					value: () => (best > 0 ? `${clock(best)}<b class="rank">${medal[0] ?? ''}</b>` : ''),
+					locked: !isOpen(placeOf(i).series),
 					run: () => actions.play(i),
 				};
 			}),
@@ -261,8 +258,8 @@ export class Menu {
 		rows.push(
 			{
 				name: 'ALL LEVELS',
-				value: () => (settings.unlocked >= LEVELS.length ? 'OPEN' : 'UNLOCK'),
-				change: () => (settings.unlocked = LEVELS.length),
+				value: () => (settings.allOpen ? 'OPEN' : 'UNLOCK'),
+				change: () => (settings.allOpen = true),
 			},
 			{ name: 'BACK', run: () => actions.closeSettings(), cls: 'apart' },
 		);
@@ -331,12 +328,13 @@ export class Menu {
 			this.previewIn = -1;
 			return;
 		}
-		const { name, tagline } = LEVELS[i];
-		const open = i < settings.unlocked;
+		const { id, name, tagline } = LEVELS[i];
+		const open = isOpen(placeOf(i).series);
+		const echo = TIMES[id]?.echo.ms ?? 0;
 		setText(box.querySelector('.name')!, name);
-		setText(box.querySelector('.tagline')!, open ? tagline : `Finish ${LEVELS[settings.unlocked - 1].name} to go on.`);
+		setText(box.querySelector('.tagline')!, open ? tagline : 'Finish three levels of the series before.');
 		setText(box.querySelector('.number')!, two(i));
-		box.querySelector('.times')!.innerHTML = this.echoes[i] > 0 ? `ECHO&ensp;<b>${clock(this.echoes[i])}</b>` : '';
+		box.querySelector('.times')!.innerHTML = echo > 0 ? `ECHO&ensp;<b>${clock(echo)}</b>` : '';
 		setClass(box, 'locked', !open);
 		for (const el of box.querySelectorAll('.name, .tagline')) {
 			if (film)
@@ -468,7 +466,7 @@ export class Menu {
 		const r = this.result!;
 		const since = t - CHANT_TIME;
 		const k = clamp((since - 0.2) / COUNT_TIME, 0, 1);
-		if (before - CHANT_TIME < 0.2 + COUNT_TIME) this.count!.set(clock(r.time * (1 - Math.pow(1 - k, 3))));
+		if (before - CHANT_TIME < 0.2 + COUNT_TIME) this.count!.set(clock(r.ms * (1 - Math.pow(1 - k, 3))));
 		const passed = (at: number) => since >= at && before - CHANT_TIME < at;
 		if (passed(0.2 + COUNT_TIME)) {
 			this.page.classList.add('counted');
@@ -476,32 +474,33 @@ export class Menu {
 		}
 		if (passed(0.45 + COUNT_TIME)) {
 			this.page.classList.add('stamped');
-			this.actions.sound(r.rank === 'S' ? 'slam' : 'hit', -5, 1, 0);
+			this.actions.sound(r.medal === 'REDLINE' ? 'slam' : 'hit', -5, 1, 0);
 		}
 	}
 
 	private drawResult() {
 		const r = this.result!;
-		const echo = this.echoes[r.level] ?? 0;
-		const old = this.bests[r.level] ?? 0;
+		const echo = TIMES[LEVELS[r.level].id]?.echo.ms ?? 0;
+		const { old } = r;
+		const goals = goalsOf(LEVELS[r.level]);
 		const gap = (than: number) => {
-			const d = r.time - than;
-			return `<span class="${d <= 0 ? 'red' : ''}">${Math.abs(d).toFixed(2)} ${d <= 0 ? 'FASTER' : 'SLOWER'}</span>`;
+			const d = r.ms - than;
+			return `<span class="${d <= 0 ? 'red' : ''}">${(Math.abs(d) / 1000).toFixed(3)} ${d <= 0 ? 'FASTER' : 'SLOWER'}</span>`;
 		};
-		const next = echo > 0 ? nextRank(r.time, echo) : null;
+		const next = nextMedal(r.ms, goals);
 		const lines: [string, string, string][] = [];
 		if (echo > 0) lines.push(['ECHO', clock(echo), gap(echo)]);
 		if (old > 0) lines.push([r.newBest ? 'OLD BEST' : 'BEST', clock(old), gap(old)]);
-		if (next) lines.push([`RANK ${next.rank}`, clock(next.time), 'OR FASTER']);
+		if (next) lines.push([next, clock(goals![next]), 'OR FASTER']);
 		lines.push(['FALLS', String(r.deaths), ''], ['TOP SPEED', r.topSpeed.toFixed(1), '']);
 		this.page.querySelector('.stats')!.innerHTML = lines
 			.map(([a, b, c], i) => `<div style="--i:${i}"><span>${a}</span><b>${b}</b><small>${c}</small></div>`)
 			.join('');
-		this.count = new Figures(this.page.querySelector('.time')!, '00:00.00');
-		this.count.set('0:00.00');
+		this.count = new Figures(this.page.querySelector('.time')!, '00:00.000');
+		this.count.set('0:00.000');
 		if (this.t >= CHANT_TIME) {
 			// the screen was rebuilt for another device
-			this.count.set(clock(r.time));
+			this.count.set(clock(r.ms));
 			this.page.classList.add('in', 'counted', 'stamped');
 		}
 	}
@@ -542,7 +541,7 @@ const HEADS: Record<Screen, (m: Menu) => string> = {
 		<div class="time ${m.outcome.newBest ? 'red' : ''}"></div>
 		${m.outcome.newBest ? '<b class="best">NEW BEST</b>' : ''}
 		<div class="stats"></div>
-		<b class="stamp ${m.outcome.rank}">${m.outcome.rank}</b>`,
+		<b class="stamp">${m.outcome.medal?.[0] ?? ''}</b>`,
 };
 
 const PAUSE_HELP =

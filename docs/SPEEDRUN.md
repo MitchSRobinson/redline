@@ -1,0 +1,63 @@
+# REDLINE as a speed game: the plan
+
+Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts to chase, and a time nobody can fake.
+
+## What the player gets
+
+- **30 levels in 6 series of 5.** A series shares one idea and one light: FOOTWORK, WALLS, AIR, PARITY, CLOCK, REDLINE. The ten existing levels stay; twenty are new.
+- **Every level is a time trial.** Official time in milliseconds. `R` restarts at once. Time never stops: a fall costs the time it takes to stand up again (0.42 s), on top of the lost ground.
+- **Four medals:** BRONZE, SILVER, GOLD, REDLINE (what Trackmania calls the author medal).
+- **Series run:** the five levels of a series back to back, one clock, one total, its own medals and its own board. Flow carries over from one level to the next, which also ties the five tapes together: runs made one at a time start without flow, so they cannot be stitched into a series run. Loading does not count. `R` twice starts the series over; `F` goes back to the checkpoint.
+- **Leaderboards** for each level and each series: top 100, your rank, how many runners.
+- **Ghosts.** The red runner keeps to the race clock, also when you fall. Settings > GHOST: AUTO (the nearest faster one), MY BEST, ECHO, REDLINE, RECORD, OFF. Any runner on a board can be raced. `Q` always shows the echo's clean line.
+- **A fall takes back the cores** picked up since the last checkpoint, so falling is never a way home.
+- **No sign-up.** You get a name like RUNNER 7F3A and may change it. Your best runs are submitted by themselves; Settings > ONLINE turns that off.
+- **A series opens** when three levels of the one before are finished. Within an open series all levels are open. Settings > ALL LEVELS still opens everything.
+
+## Medal times
+
+`tools/check --record` writes `src/levels/times.ts`: for each level `echo` (the autopilot's clean run) and `red` (the fastest run we can prove, see below), in ms.
+
+- REDLINE = `red` + a human margin (3 %), never slower than echo
+- GOLD = echo × 1.06, SILVER = echo × 1.25, BRONZE = echo × 1.6 (today's S is echo × 1.12)
+- Series: the sums of its levels, REDLINE × 1.03, GOLD × 1.04, SILVER × 1.05, BRONZE × 1.05, because five in a row is harder
+
+`red` comes from (a) a second route each new level declares, using its shortcut, and (b) `tools/pace`, a hill climb over the autopilot's route and timing (a level simulates in ~5 ms, so tens of thousands of tries a minute). So each REDLINE time is known to be possible, and each level is known to have something to find.
+
+## A time the server works out itself
+
+The simulation already runs in fixed 1/120 s ticks without a screen. So a run is its *inputs*:
+
+- `Session` quantises what the player does each tick (yaw to 2^-20 of a turn, move to 1/127, jump, slide), uses exactly that, and writes it on a **tape** (`src/sim/tape.ts`): 3 to 15 KB for a run.
+- The server plays the tape through the same `src/sim` and works out the time itself. What the client claims is ignored.
+- Requirements: (1) no engine-dependent maths in the sim: own sin, cos, atan2, exp, pow, acos from + - * / sqrt, since Safari, Firefox and Node differ in the last bits; a check forbids `Math.sin` and friends in `src/sim` and `src/levels`; (2) nothing is simulated until the first move or jump, so waiting at the start changes nothing and hazards always start in the same phase; (3) death and respawn happen inside the sim, in ticks; (4) a restarted session equals a fresh one, checked field by field.
+- Finish time is interpolated within the last tick, at the edge of the exit's doorway: ms resolution instead of 8.3 ms, so fewer ties. Ties go to whoever was first.
+- A tape is also a ghost: fetch a runner's tape, simulate, and there is the recording to race.
+- What this does not stop: a bot or slowed-down game producing real inputs. Acceptable while validating; the tape of every top 100 run is kept, so suspicious ones can be looked at and removed.
+
+Each level has a `rev`: a hash of its geometry plus `SIM_VERSION`. Boards are keyed by it, so changing a level starts its board afresh instead of mixing incomparable times.
+
+## Server, on free tiers
+
+`src/game/api.ts` is the contract.
+
+- **Vercel Functions (Hobby)**, deployed with the site through the Build Output API (`vercel deploy --prebuilt`). Same origin.
+- **Redis (Upstash, free plan) from the Vercel Marketplace**, over REST with `fetch`. 500k commands and 10 GB a month, 250 MB; calls inside a Lua script count too.
+- One Lua script judges a submission atomically: refuse a copied tape, compare with the runner's best, update the board, keep the tape if it is in the top 50, drop the one that fell out, answer rank and total.
+- Score = ms × 10^9 + a sequence number, so that ties go to whoever was first.
+- Boards are read through the edge cache (30 s, stale for a while), so readers cost almost nothing. A runner's own rank comes with their submission.
+- Identity: the browser makes a random token; the public id is a hash of it. Nothing else is stored. `POST /api/forget` takes a runner off everything. ONLINE off sends nothing, not even what was waiting.
+- Limits: bytes and ticks per tape, boards and versions that exist, submissions per address per minute. Tapes are kept for the top 50. Boards of old versions expire after 90 days without a run, preview boards after 7.
+- When the free tier is used up or there is no database, the game plays on and says that the boards are away.
+- What replay does not prove is who, or what, played: a bot can send real inputs, and a tape can be changed a little and sent again. Fine while validating; the tapes of the top 50 are there to be looked at, and `tools/board` can remove a runner.
+
+## Code
+
+- `src/levels/<series>/<level>.ts`, and `<series>/index.ts` with the names and moods. `LEVELS` stays the flat list. Files in `public/ghosts` and `public/light` are named by level id, not number.
+- `src/sim/tape.ts`, `src/sim/verify.ts` (tape → official ms), used by client and server.
+- `src/game/online.ts` (client), `server/` (handlers, store), `src/game/records.ts` (bests by level id; old saves are carried over).
+- `src/levels/medals.ts` replaces `src/ui/ranks.ts`.
+
+## Order of work
+
+1. Foundation: determinism, tape, ids and series, times. 2. In parallel: six series of levels, server, game modes and ghosts, menus and boards, `tools/pace`. 3. Put together, light, record, tune medals. 4. Reviews, fixes. 5. Preview deployment with a real database.
