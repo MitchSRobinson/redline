@@ -41,7 +41,9 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 			'--no-first-run',
 			'--disable-sync',
 			'--disable-extensions',
-			'--mute-audio',
+			// sound goes nowhere, though its clock runs. --mute-audio still opens the speakers, and a browser that ends while
+			// it holds them can stay behind in macOS's coreaudiod: with 200 of those it used 3 cores and 33 GB
+			'--disable-audio-output',
 			'--use-mock-keychain',
 			'--use-angle=metal',
 			'--enable-gpu',
