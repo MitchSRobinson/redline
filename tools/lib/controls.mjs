@@ -599,8 +599,11 @@ async function races(site) {
 	);
 	ok(/^2 \/ \d$/.test(list[0]) && list[1] > 1, `and it says how far you are (${list[0]})`);
 	await tap('KeyR');
-	const asked = await run(`document.querySelector('.hint').textContent`);
-	ok(asked.includes('AGAIN') && (await app('levelIndex')) === first + 1, 'R asks before it starts a series over');
+	const asked = await became(`document.querySelector('.hint').textContent.includes('AGAIN')`, 1000);
+	const now = await run(
+		`[redline.app.levelIndex, redline.app.mode, document.querySelector('.hint').textContent, redline.app.session.level.time]`,
+	);
+	ok(asked && now[0] === first + 1, `R asks before it starts a series over (${now.join(', ')})`);
 	await tap('KeyR');
 	ok(
 		await became(

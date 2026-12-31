@@ -1,6 +1,6 @@
 import type { Board, ForgetSent, NameKept, NameSent, Rank, Refusal, Row, RunJudged, RunSent, TapeSent } from './api.ts';
 import { forgetSent, fromText, markSent, record, revOfBoard, tapesOf, toText, unsent } from './records.ts';
-import { catchUp, save, settings } from './settings.ts';
+import { catchUp, save, settings, storeSettings } from './settings.ts';
 
 /**
  * The boards. The game plays the same without them: whatever goes wrong here is an answer, never an error, and a best
@@ -20,6 +20,8 @@ export type Standing =
 
 /** Seconds that a board is shown again without asking. */
 const KEEP = 20;
+/** Milliseconds that the edge may go on showing a board from before a run: see FOR_A_MOMENT in server/handler.ts. */
+const BEHIND = 370_000;
 const PATIENCE = 12_000;
 /** The server keeps the tapes of so many. */
 const TAPES = 50;
@@ -34,7 +36,7 @@ interface Runner {
 }
 let runner: Runner | null = null;
 /** What the server said of this player's runs during this visit. The edge may show an older board for some minutes. */
-const mine = new Map<string, { judged: RunJudged; splits?: number[] }>();
+const mine = new Map<string, { judged: RunJudged; splits?: number[]; at: number }>();
 /** It is in the browser's storage. If it is no longer there, another tab has had it forgotten. */
 let stored = false;
 /** FORGET ME is on its way: nothing else may leave until it has been answered. */
@@ -143,12 +145,15 @@ export interface Standings extends Board {
 /** A board with the player on it where they belong, if it is from before their last run. */
 function withMe(board: string, { total, rows: all }: Board): Standings {
 	const a = { total, rows: all.map(r => (r.id === myId() ? { ...r, name: myName() } : r)) };
-	const { judged, splits } = mine.get(board) ?? {};
-	if (!judged || a.rows.some(r => r.id === judged.id && r.ms <= judged.best)) return a;
-	const rows: Standings['rows'] = a.rows.filter(r => r.id !== judged.id);
-	// after those with the same time
-	const at = rows.filter(r => r.ms <= judged.best).length;
+	const { judged, splits, at: since = 0 } = mine.get(board) ?? {};
+	if (!judged || forgotten() || performance.now() - since > BEHIND) return a;
 	const { id, best: ms, rank } = judged;
+	const place = a.rows.findIndex(r => r.id === id && r.ms <= ms);
+	// the board has this run and nobody less ahead of it than the server knew of: it is no older than the answer
+	if (place >= 0 && (a.rows[place].ms < ms || place + 1 >= rank)) return a;
+	const rows: Standings['rows'] = a.rows.filter(r => r.id !== id);
+	// after those with the same time
+	const at = place >= 0 ? place : rows.filter(r => r.ms <= ms).length;
 	rows.splice(at, 0, { id, name: myName(), ms, ...(splits && { splits }), tape: rank <= TAPES });
 	// others may be missing from it too: the server has said how many are ahead
 	const missing = Math.max(rank - 1 - at, 0);
@@ -170,9 +175,13 @@ export async function tapesBehind(board: string, row: Row): Promise<Uint8Array[]
 	return a && !refused(a) ? a.tapes.map(fromText) : null;
 }
 
+/** Any number of runs may be on their way, from all the tabs, but none while a runner is being forgotten. */
+const alone = <T>(mode: LockMode, what: () => Promise<T>): Promise<T> =>
+	navigator.locks ? navigator.locks.request('redline.runs', { mode }, what) : what();
+
 /** Send the best run on a board, if it has not been sent. */
 export function send(board: string): Promise<Standing> {
-	const run = deliver(board);
+	const run = alone('shared', () => deliver(board));
 	sending.add(run);
 	return run.finally(() => sending.delete(run));
 }
@@ -200,7 +209,7 @@ async function deliver(board: string): Promise<Standing> {
 		return a.error === 'off' || a.error === 'busy' ? { state: 'waiting' } : { state: 'refused', error: a.error };
 	}
 	markSent(board, best.ms);
-	mine.set(board, { judged: a, splits: best.splits });
+	mine.set(board, { judged: a, splits: best.splits, at: performance.now() });
 	boards.delete(board);
 	return { state: 'judged', judged: a, first: !runner?.met };
 }
@@ -229,14 +238,19 @@ export async function forgetMe(): Promise<boolean> {
 	try {
 		// or a run that is on its way would bring them back
 		await Promise.allSettled(sending);
-		const { token } = await me();
-		const a = await ask<object>('forget', { token } satisfies ForgetSent);
-		if (!a || refused(a)) return false;
+		return await alone('exclusive', forget);
 	} finally {
 		leaving = false;
 	}
-	// before anything else can leave
+}
+
+async function forget(): Promise<boolean> {
+	const { token } = await me();
+	const a = await ask<object>('forget', { token } satisfies ForgetSent);
+	if (!a || refused(a)) return false;
+	// saved before any other tab may send again
 	settings.online = false;
+	storeSettings();
 	runner = making = null;
 	stored = false;
 	mine.clear();

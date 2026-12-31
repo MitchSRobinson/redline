@@ -295,7 +295,8 @@ async function tryRanks(store: Store) {
 
 /** The game's own side of it, src/game/online.ts, with a browser that is only pretended. */
 async function tryClient() {
-	const handle = server(new MemoryStore({ patient: true }));
+	const store = new MemoryStore({ patient: true });
+	const handle = server(store);
 	const kept = new Map<string, string>();
 	const page = globalThis as any;
 	page.localStorage = {
@@ -307,9 +308,15 @@ async function tryClient() {
 	/** Holds back what the server says to one kind of request. */
 	let slowly = '';
 	let letGo = () => {};
+	/** What the edge still shows, whatever has come since. */
+	let edge: Response | null = null;
+	/** A kind of request whose answers get lost on the way back. */
+	let lost = '';
 	page.fetch = async (what: string, init: RequestInit) => {
+		if (edge && what.startsWith('api/board')) return edge.clone();
 		const answer = await handle(new Request(`http://x/${what}`, { ...init, signal: null }));
 		if (slowly && what.startsWith(slowly)) await new Promise<void>(done => (letGo = done));
+		if (lost && what.startsWith(lost)) throw new Error('lost');
 		return answer;
 	};
 	const { keep, record } = await import('../../src/game/records.ts');
@@ -318,7 +325,7 @@ async function tryClient() {
 	const again = '../../src/game/online.ts?tab';
 	const other = (await import(again)) as typeof online;
 
-	const [a, b, c] = LEVELS.map(l => ({ l, run: autoplay(l) })).filter(({ run }) => run.won);
+	const [a, b, c, d] = LEVELS.map(l => ({ l, run: autoplay(l) })).filter(({ run }) => run.won);
 	for (const { l, run } of [a, b]) keep(l.id, run.ms, [run.tape]);
 	const said = await Promise.all([online.send(a.l.id), other.send(b.l.id)]);
 	const ids = said.map(s => s.state === 'judged' && s.judged.id);
@@ -329,23 +336,41 @@ async function tryClient() {
 	slowly = 'api/forget';
 	const leaving = online.forgetMe();
 	await new Promise(done => setTimeout(done, 50));
-	await online.sendAll();
+	const others = [online.sendAll(), other.sendAll()];
+	await new Promise(done => setTimeout(done, 50));
 	letGo();
 	const left = await leaving;
-	await online.sendAll();
+	await Promise.all([...others, online.sendAll(), other.sendAll()]);
 	const total = async (id: string, version: string) =>
 		(await ask(handle, query('board', { b: id, rev: version }))).said.total;
 	const on = await Promise.all([a, b, c].map(({ l }) => total(l.id, revOf(l))));
 	same(
 		[left, on, settings.online],
 		[true, [0, 0, 0], false],
-		'nothing is sent while a runner is being forgotten, or after',
+		'nothing is sent while a runner is being forgotten, or after, by any tab',
 	);
 	slowly = '';
 	settings.online = true;
 	await online.sendAll();
 	const back = await Promise.all([a, b, c].map(({ l }) => total(l.id, revOf(l))));
 	same([back, record(a.l.id)?.sent], [[1, 1, 1], true], 'until they come back, with all they have');
+
+	// a run arrives, but the answer to it does not. Somebody else is faster before it is sent again
+	keep(d.l.id, d.run.ms, [d.run.tape]);
+	lost = 'api/run';
+	await online.send(d.l.id);
+	lost = '';
+	edge = await handle(new Request(`http://x/api/${query('board', { b: d.l.id, rev: revOf(d.l) })}`));
+	const winner = { name: '', ms: d.run.ms - 50, run: 'f'.repeat(16), tapes: ['x'], splits: [] };
+	await store.judge({ on: boardKey(d.l.id), id: 'b'.repeat(16), ...winner });
+	const second = await online.send(d.l.id);
+	const seen = await online.boardOf(d.l.id, true);
+	same(
+		[second.state === 'judged' && second.judged.rank, seen?.total, seen?.rows.map(r => r.rank)],
+		[2, 2, [2]],
+		'a board from before somebody faster came still says the right rank',
+	);
+	edge = null;
 
 	// a page from before the last deployment is still open
 	const newer = { ms: 5, rev: 'newer' };
@@ -553,7 +578,8 @@ async function tryStore(store: Store) {
 const redis = await openRedis();
 try {
 	tryNames();
-	const away = tryAway();
+	// by itself, because it measures time
+	await tryAway();
 	await tryListener();
 	await tryStore(new MemoryStore());
 	await tryClient();
@@ -590,7 +616,6 @@ try {
 			same(await kept(), [], `the ${keys.length} keys of this trial are gone again`);
 		}
 	}
-	await away;
 } catch (e) {
 	failed++;
 	console.log(`  FAIL  ${e instanceof Error ? e.stack : e}`);

@@ -5,7 +5,7 @@ import { Run } from '../sim/run.ts';
 import { playSeries } from '../sim/verify.ts';
 import type { Row } from './api.ts';
 import { get } from './get.ts';
-import { boardOf, tapesBehind } from './online.ts';
+import { type Standings, boardOf, tapesBehind } from './online.ts';
 import { record, seriesBoard, tapesOf } from './records.ts';
 import { save, settings } from './settings.ts';
 
@@ -92,7 +92,7 @@ export async function seriesRivals(series: number): Promise<Rival[] | null> {
 		{ ms: total('echo'), get: () => null },
 		{ ms: total('red'), get: () => redsOf(series) },
 	])[0];
-	const nearer = (rows: readonly Row[]) =>
+	const nearer = (rows: readonly Placed[]) =>
 		faster(
 			mine,
 			rows.filter(r => r.tape && r.ms >= (known?.ms ?? 0)),
@@ -109,10 +109,17 @@ async function redsOf(series: number): Promise<Rival[] | null> {
 	return all.every(r => r !== null) ? all : null;
 }
 
-async function someoneOn(board: string, choose: (rows: readonly Row[]) => Row | undefined): Promise<Rival[] | null> {
+type Placed = Standings['rows'][number];
+/** The first row, unless the server knows of somebody ahead who is not on this board yet. */
+const isRecord = (row: Placed, rows: readonly Placed[]) => row === rows[0] && (row.rank ?? 1) === 1;
+
+async function someoneOn(
+	board: string,
+	choose: (rows: readonly Placed[]) => Placed | undefined,
+): Promise<Rival[] | null> {
 	const rows = (await boardOf(board))?.rows ?? [];
 	const row = choose(rows);
-	return row?.tape ? behind(board, row === rows[0] ? { ...row, name: RECORD } : row) : null;
+	return row?.tape ? behind(board, isRecord(row, rows) ? { ...row, name: RECORD } : row) : null;
 }
 
 /** Fetch the fastest run we know of, if it is not here yet. */
@@ -204,7 +211,7 @@ export async function invite(level: number): Promise<void> {
 async function inviteTop(level: number) {
 	const id = levelId(level);
 	const rows = (await boardOf(id))?.rows ?? [];
-	let row: Row | undefined = rows[0];
+	let row: Placed | undefined = rows[0];
 	if (settings.ghost === 'auto') {
 		const mine = record(id)?.ms ?? 0;
 		const { echo, red } = TIMES[id] ?? {};
@@ -216,7 +223,7 @@ async function inviteTop(level: number) {
 		if (row && faster<{ ms: number }>(mine, [echo, red, row])[0] !== row) return;
 	}
 	if (!row?.tape) return;
-	const name = row === rows[0] ? RECORD : row.name;
+	const name = isRecord(row, rows) ? RECORD : row.name;
 	const had = tops.get(level);
 	if (had?.ms === row.ms && had.name === name) return;
 	const tapes = await tapesBehind(id, row);

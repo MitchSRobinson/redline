@@ -129,6 +129,8 @@ export class App implements Actions, Host {
 	private ahead: { index: number; built: Built | null } | null = null;
 	/** Whom to race when a series run is started over, if that has changed since it began. */
 	private next: { series: number; rivals: Rival[] | null } | null = null;
+	/** How often that has been looked for. */
+	private asked = 0;
 	/** The first level of a series run, kept for starting over. */
 	private home: Built | null = null;
 	/** What every level shares is compiled. */
@@ -381,12 +383,10 @@ export class App implements Actions, Host {
 
 	/** Whom to race when this series run is started over. */
 	private async findNext(series: number) {
-		// one's own best is here at once
-		const best = { series, rivals: settings.ghost === 'echo' ? null : bestOfSeries(series) };
-		this.next = best;
+		const asked = ++this.asked;
 		const rivals = await seriesRivals(series);
-		// unless this has been asked again meanwhile
-		if (this.next === best) this.next = { series, rivals };
+		// until then it is whoever it was. And unless this has been asked again meanwhile
+		if (asked === this.asked) this.next = { series, rivals };
 	}
 
 	/** Go to a level and run it: by itself, or as the first of a series run. `rival` is still on the way. */
@@ -515,10 +515,11 @@ export class App implements Actions, Host {
 		if (!tour) return void this.go(this.levelIndex, null);
 		if (!this.sure(tour)) return;
 		this.sureUntil = -1;
-		// there is no waiting here: whoever had to be fetched is the one from before, until the next one has come
-		if (tour.done && !this.next) void this.findNext(tour.series);
 		const { next } = this;
-		const rivals = next?.series === tour.series ? next.rivals : tour.rivals;
+		const { ghost } = settings;
+		// there is no waiting here: whoever has to be fetched is the one from before, until the next one has come
+		const fetched = next?.series === tour.series ? next.rivals : tour.rivals;
+		const rivals = ghost === 'echo' ? null : ghost === 'best' ? bestOfSeries(tour.series) : fetched;
 		void this.go(firstOf(tour.series), new Tour(tour.series, this.guest ?? rivals));
 	}
 
