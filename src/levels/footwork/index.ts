@@ -1,5 +1,8 @@
 import { day, sun } from '../moods.ts';
 import type { Series } from '../series.ts';
+import drop from './drop.ts';
+import fork from './fork.ts';
+import hurdle from './hurdle.ts';
 import run from './run.ts';
 import under from './under.ts';
 
@@ -27,6 +30,25 @@ const series: Series = {
 			},
 		},
 		{
+			id: 'hurdle',
+			name: 'HURDLE',
+			tagline: 'Find the rhythm.',
+			build: hurdle,
+			// first light, low over the water
+			mood: {
+				...day,
+				sun: sun(-58, 22, '#ffe4c0', 1.65),
+				zenith: '#5a86c4',
+				horizon: '#f0dccb',
+				below: '#b3b9ca',
+				haze: '#d3d3dc',
+				glow: '#ffd2a0',
+				glowStrength: 0.6,
+				fill: 0.6,
+				density: 0.0028,
+			},
+		},
+		{
 			id: 'under',
 			name: 'UNDER',
 			tagline: 'Low is fast.',
@@ -41,6 +63,43 @@ const series: Series = {
 				haze: '#c4d8e0',
 				fill: 0.57,
 				density: 0.0026,
+			},
+		},
+		{
+			id: 'drop',
+			name: 'DROP',
+			tagline: 'The way is down.',
+			build: drop,
+			// a high, clean blue, washed by the night
+			mood: {
+				...day,
+				sun: sun(-38, 46, '#fff3e0', 1.65),
+				zenith: '#2f6dba',
+				horizon: '#bcd6ec',
+				below: '#9fb8d4',
+				haze: '#b4cee8',
+				fill: 0.55,
+				density: 0.002,
+				cloudDepth: 16,
+			},
+		},
+		{
+			id: 'fork',
+			name: 'FORK',
+			tagline: 'There is always a faster way.',
+			build: fork,
+			// sea mist, with the sun coming through
+			mood: {
+				...day,
+				sun: sun(48, 30, '#fff0d4', 1.5),
+				zenith: '#4f8fbd',
+				horizon: '#cbdde2',
+				below: '#a6bcc6',
+				haze: '#b9cfd7',
+				glow: '#ffe2b4',
+				glowStrength: 0.5,
+				fill: 0.56,
+				density: 0.0036,
 			},
 		},
 	],
