@@ -1,5 +1,7 @@
 // Does the server judge as it should? node tools/lib/server.ts. tools/check runs this.
 // Everything is tried on the boards in memory, and once more on a real Redis if this machine has a redis-server.
+// "upstash" adds the real thing, and leaves nothing behind there. The top of tools/board says how to get its keys:
+//   node --env-file=build/boards.env tools/lib/server.ts upstash
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -567,6 +569,26 @@ try {
 			'and say which boards they belong to',
 		);
 		ok(!keys.some(k => k.includes('10.1.')), 'and none of them has an address in it');
+	}
+	const { KV_REST_API_URL: url, KV_REST_API_TOKEN: token } = process.env;
+	if (process.argv.includes('upstash')) {
+		if (!url || !token) throw new Error('upstash needs KV_REST_API_URL and KV_REST_API_TOKEN');
+		console.log('  on Upstash:');
+		// next to the real boards, under a name of its own, and gone afterwards
+		const stage = `trial-${Date.now()}`;
+		const ask = async (...command: string[]) => {
+			const headers = { authorization: `Bearer ${token}` };
+			const a = await fetch(url, { method: 'POST', headers, body: JSON.stringify(command) });
+			return ((await a.json()) as { result: unknown }).result;
+		};
+		const kept = async () => (await ask('KEYS', `redline:${stage}:*`)) as string[];
+		try {
+			await tryStore(new RedisStore(url, token, stage));
+		} finally {
+			const keys = await kept();
+			if (keys.length) await ask('DEL', ...keys);
+			same(await kept(), [], `the ${keys.length} keys of this trial are gone again`);
+		}
 	}
 	await away;
 } catch (e) {

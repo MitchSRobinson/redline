@@ -65,15 +65,15 @@ tools/deploy    # publish a preview; --prod for everyone
 
 ### The leaderboard's database
 
-A free Upstash Redis from the Vercel Marketplace. Without one the game plays the same and simply shows no boards. To set it up once:
+`redline-boards`, a free Upstash Redis from the Vercel Marketplace, connected to production and preview, each with boards of its own. Without a database the game plays the same and simply shows no boards. It was made like this:
 
 ```sh
-vercel integration accept-terms upstash --scope mitch-9727     # yours to accept
-vercel integration add upstash/upstash-kv --help --scope mitch-9727     # lists the plans: take the free one
-vercel integration add upstash/upstash-kv --name redline-boards --billing-plan <free plan> --meta primaryRegion=iad1 --no-connect --scope mitch-9727
+vercel integration accept-terms upstash --scope mitch-9727
+vercel integration add upstash/upstash-kv --name redline-boards --billing-plan free --meta primaryRegion=iad1 --meta autoUpgrade=false --no-connect --scope mitch-9727
 vercel integration resource connect redline-boards redline-parkour -e production -e preview --yes --scope mitch-9727
-tools/deploy
 ```
+
+Upstash may delete a free database that nobody has used for about 30 days.
 
 Typeface: Barlow Condensed, SIL Open Font License (`public/fonts/OFL.txt`).
 
