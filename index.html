@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>REDLINE</title>
+		<meta
+			name="description"
+			content="A first-person parkour game in your browser. Run, slide and wall-kick across a white city above the clouds. Time moves only while you do."
+		/>
+		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+		<meta name="theme-color" content="#f4f5f6" />
+		<meta name="mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<link rel="canonical" href="https://redline-parkour.vercel.app/" />
+		<!-- The preview of a shared link. Apps remember a picture by its address: give a new one a new name. -->
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="REDLINE" />
+		<meta property="og:locale" content="en_US" />
+		<meta property="og:url" content="https://redline-parkour.vercel.app/" />
+		<meta property="og:title" content="REDLINE: first-person parkour in your browser" />
+		<meta
+			property="og:description"
+			content="Run, slide and wall-kick across a white city above the clouds. Time moves only while you do. Nothing to install."
+		/>
+		<meta property="og:image" content="https://redline-parkour.vercel.app/dont-look-down.jpg" />
+		<meta property="og:image:type" content="image/jpeg" />
+		<meta property="og:image:width" content="1600" />
+		<meta property="og:image:height" content="840" />
+		<meta
+			property="og:image:alt"
+			content="REDLINE. Don't look down. A red runner leaps between platforms high above the clouds."
+		/>
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/icon-180.png" />
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="preload" href="/fonts/BarlowCondensed-Black.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="preload" href="/fonts/BarlowCondensed-Bold.woff2" as="font" type="font/woff2" crossorigin />
+		<style>
+			/* What the loading page shares with the game (src/ui/ui.css): type, colours, the leaning panel, buttons. */
+			@font-face {
+				font-family: 'Barlow Condensed';
+				font-weight: 900;
+				font-display: swap;
+				src: url(/fonts/BarlowCondensed-Black.woff2) format('woff2');
+			}
+			@font-face {
+				font-family: 'Barlow Condensed';
+				font-weight: 700;
+				font-display: swap;
+				src: url(/fonts/BarlowCondensed-Bold.woff2) format('woff2');
+			}
+			:root {
+				color-scheme: light;
+				--ink: #17181c;
+				--red: #ff0d08;
+				--paper: #f4f5f6;
+				/* the unit everything is sized in: a hundredth of the height of a 16:9 window */
+				--u: clamp(4.4px, min(1dvh, 0.5625vw), 15px);
+				/* the same for windows taller than wide: a hundredth of the width, unless it is almost square */
+				--w: min(1vw, 0.52dvh);
+				/* the lean of the red line, and how far it moves left for each step down */
+				--lean: -10deg;
+				--tan: 0.1763;
+				--left: max(6.5vw, calc(env(safe-area-inset-left) + 20px));
+				--snap: cubic-bezier(0.16, 1, 0.3, 1);
+			}
+			* {
+				box-sizing: border-box;
+				margin: 0;
+			}
+			html,
+			body {
+				height: 100%;
+				overflow: hidden;
+				overscroll-behavior: none;
+				background: var(--paper);
+				color: var(--ink);
+				touch-action: none;
+			}
+			body {
+				position: fixed;
+				inset: 0;
+				font:
+					700 calc(var(--u) * 3)/1.25 'Barlow Condensed',
+					'Arial Narrow',
+					Impact,
+					sans-serif;
+				font-variant-numeric: tabular-nums;
+				-webkit-user-select: none;
+				user-select: none;
+				-webkit-touch-callout: none;
+				-webkit-tap-highlight-color: transparent;
+			}
+			#canvas {
+				position: fixed;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+				outline: none;
+			}
+			b {
+				font-weight: 900;
+			}
+			.red {
+				color: var(--red);
+			}
+			/* A sheet of paper whose right edge is the red line. --at is where the line meets the top of the screen. */
+			.panel {
+				position: absolute;
+				top: 0;
+				left: -150vw;
+				width: 150vw;
+				height: 100%;
+				background: rgb(244 245 246 / 0.965);
+				border-right: max(4px, calc(var(--u) * 0.75)) solid var(--red);
+				transform: translateX(var(--at)) skewX(var(--lean));
+				transform-origin: 100% 0;
+			}
+			.logo {
+				display: block;
+				height: min(var(--u) * 15.5, 9vw);
+				aspect-ratio: 2897 / 700;
+				overflow: visible;
+			}
+			.creed {
+				font-size: min(var(--u) * 3.1, 1.84vw);
+				letter-spacing: 0.035em;
+				margin-top: calc(var(--u) * 2.4);
+			}
+			.key {
+				display: inline-block;
+				font-weight: 900;
+				line-height: 1;
+				padding: 0.2em 0.42em 0.22em;
+				background: var(--ink);
+				color: #fff;
+			}
+			@media (orientation: portrait) {
+				:root {
+					--left: calc(6 * var(--w));
+				}
+				.panel {
+					left: 0;
+					width: 100%;
+					height: 150%;
+					border: 0;
+					border-top: 5px solid var(--red);
+					transform: translateY(var(--down)) skewY(-8deg);
+					transform-origin: 0 0;
+				}
+				.logo {
+					height: calc(15.5 * var(--w));
+				}
+				.creed {
+					font-size: calc(3.9 * var(--w));
+				}
+			}
+
+			#cover {
+				position: fixed;
+				inset: 0;
+				z-index: 10;
+				overflow: hidden;
+				background: var(--paper);
+				--at: 47vw;
+				--down: 42dvh;
+				transition: opacity 0.45s;
+			}
+			#cover.gone {
+				opacity: 0;
+				pointer-events: none;
+			}
+			#cover img {
+				position: absolute;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
+				object-position: 60% 50%;
+				opacity: calc(0.3 + 0.7 * var(--k));
+				transform: scale(calc(1.08 - 0.08 * var(--k)));
+				transition:
+					opacity 0.5s,
+					transform 1.2s var(--snap);
+			}
+			/* The red line is the progress bar. */
+			#cover .panel {
+				border-color: rgb(23 24 28 / 0.12);
+			}
+			#cover .panel::after {
+				content: '';
+				position: absolute;
+				top: 0;
+				left: 100%;
+				width: max(4px, calc(var(--u) * 0.75));
+				height: 100%;
+				background: var(--red);
+				transform: scaleY(var(--k));
+				transform-origin: 0 0;
+				transition: transform 0.35s var(--snap);
+			}
+			#cover .text {
+				position: absolute;
+				inset: 0 auto 0 var(--left);
+				top: calc(var(--u) * 8);
+				bottom: calc(var(--u) * 6);
+				display: flex;
+				flex-direction: column;
+			}
+			#cover dl {
+				display: grid;
+				grid-template-columns: max-content max-content;
+				gap: calc(var(--u) * 1.15) calc(var(--u) * 2.4);
+				align-items: center;
+				margin-top: calc(var(--u) * 6);
+				font-size: calc(var(--u) * 2.9);
+			}
+			#cover dd {
+				margin: 0;
+			}
+			[data-device='touch'] #cover .keys,
+			:root:not([data-device='touch']) #cover .thumbs {
+				display: none;
+			}
+			#state {
+				margin-top: auto;
+				font-weight: 900;
+				font-size: calc(var(--u) * 17);
+				line-height: 0.78;
+			}
+			#state::after {
+				content: '%';
+				font-size: 0.4em;
+				margin-left: 0.08em;
+				color: var(--red);
+			}
+			#cover.failed #state {
+				font-weight: 700;
+				font-size: max(17px, calc(var(--u) * 3.6));
+				line-height: 1.25;
+				max-width: calc(var(--u) * 58);
+				color: var(--red);
+				user-select: text;
+			}
+			#cover.failed #state::after,
+			#go,
+			#reload,
+			#cover.ready #state {
+				display: none;
+			}
+			#cover.failed #reload {
+				display: block;
+				align-self: flex-start;
+				margin: calc(var(--u) * 3) 0 0 calc(var(--u) * 1);
+			}
+			#go {
+				margin-top: auto;
+				gap: calc(var(--u) * 4);
+				align-items: center;
+			}
+			#cover.ready #go {
+				display: flex;
+			}
+			.slab {
+				position: relative;
+				border: 0;
+				background: none;
+				color: #fff;
+				font:
+					900 calc(var(--u) * 9)/1 'Barlow Condensed',
+					'Arial Narrow',
+					sans-serif;
+				padding: 0.3em 0.62em 0.34em;
+				cursor: pointer;
+				isolation: isolate;
+			}
+			.slab::before {
+				content: '';
+				position: absolute;
+				inset: 0;
+				z-index: -1;
+				background: var(--red);
+				transform: skewX(var(--lean));
+				transition: transform 0.18s var(--snap);
+			}
+			.slab:hover::before {
+				transform: skewX(var(--lean)) scale(1.05, 1.1);
+			}
+			.slab:active::before {
+				transform: skewX(var(--lean)) scale(0.97);
+			}
+			.slab:focus-visible {
+				outline: none;
+			}
+			.slab:focus-visible::before {
+				box-shadow:
+					0 0 0 4px var(--paper),
+					0 0 0 8px var(--ink);
+			}
+			.slab.small {
+				font-size: calc(var(--u) * 4.4);
+			}
+			#full::before {
+				background: var(--ink);
+			}
+			#cover.ready .slab {
+				animation: slam 0.32s var(--snap) backwards;
+			}
+			#cover.ready .slab.small {
+				animation-delay: 0.07s;
+			}
+			@keyframes slam {
+				from {
+					transform: translateX(-60vw);
+				}
+			}
+			#cover small {
+				margin-top: calc(var(--u) * 3);
+				font-size: max(10px, calc(var(--u) * 1.9));
+				opacity: 0.6;
+			}
+			[data-device='touch'] #full {
+				display: none;
+			}
+			@media (max-height: 520px) and (orientation: landscape) {
+				#cover dl {
+					margin-top: calc(var(--u) * 4);
+				}
+				#cover .text {
+					top: calc(var(--u) * 6);
+					bottom: calc(var(--u) * 4);
+				}
+			}
+			@media (orientation: portrait) {
+				#cover img {
+					height: 46dvh;
+				}
+				#cover .panel {
+					border-color: rgb(23 24 28 / 0.12);
+				}
+				#cover .panel::after {
+					inset: -5px 0 auto 0;
+					width: 100%;
+					height: 5px;
+					transform: scaleX(var(--k));
+				}
+				#cover .text {
+					top: 45dvh;
+					bottom: max(24px, env(safe-area-inset-bottom));
+				}
+				#cover dl {
+					font-size: calc(4.4 * var(--w));
+					gap: calc(2.6 * var(--w)) calc(4 * var(--w));
+					margin-top: calc(8 * var(--w));
+				}
+				#state {
+					font-size: calc(30 * var(--w));
+				}
+				#cover.failed #state {
+					font-size: calc(5 * var(--w));
+					max-width: calc(86 * var(--w));
+				}
+				.slab {
+					font-size: calc(15 * var(--w));
+				}
+				.slab.small {
+					font-size: calc(7 * var(--w));
+				}
+			}
+			@media (prefers-reduced-motion: reduce) {
+				#cover,
+				#cover *,
+				#cover *::before,
+				#cover *::after {
+					animation: none !important;
+					transition: none !important;
+				}
+				#cover img {
+					transform: none;
+				}
+			}
+		</style>
+		<script>
+			// before anything is drawn: a phone gets the touch controls
+			document.documentElement.dataset.device = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys';
+		</script>
+	</head>
+	<body>
+		<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+			<symbol id="logo" viewBox="0 0 2897 700">
+				<clipPath id="above"><path d="M-60-60H2980V323L-60 493Z" /></clipPath>
+				<clipPath id="below"><path d="M-60 519L2980 349V760H-60Z" /></clipPath>
+				<g clip-path="url(#above)" transform="translate(7)">
+					<path
+						id="r"
+						fill="#ff0d08"
+						d="M257 687 196 436Q194 431 192 431Q188 431 188 437V685Q188 692 184 696Q180 700 173 700H15Q8 700 4 696Q0 692 0 685V15Q0 8 4 4Q8 0 15 0H240Q300 0 346 28Q393 57 419 108Q445 158 445 223Q445 278 426 322Q407 365 371 392Q367 395 368 400L449 683Q450 685 450 688Q450 700 436 700H273Q260 700 257 687ZM194 161Q188 161 188 167V282Q188 288 194 288H207Q229 288 243 272Q257 255 257 225Q257 194 244 178Q230 161 207 161ZM859 161H668Q662 161 662 167V263Q662 269 668 269H767Q774 269 778 273Q782 277 782 284V415Q782 422 778 426Q774 430 767 430H668Q662 430 662 436V533Q662 539 668 539H859Q866 539 870 543Q874 547 874 554V685Q874 692 870 696Q866 700 859 700H489Q482 700 478 696Q474 692 474 685V15Q474 8 478 4Q482 0 489 0H859Q866 0 870 4Q874 8 874 15V146Q874 153 870 157Q866 161 859 161ZM898 685V15Q898 8 902 4Q906 0 913 0H1110Q1176 0 1226 25Q1277 50 1305 96Q1333 141 1333 200V500Q1333 559 1305 604Q1277 650 1226 675Q1176 700 1110 700H913Q906 700 902 696Q898 692 898 685ZM1092 539 1106 538Q1122 537 1133 523Q1144 509 1145 487V212Q1145 189 1134 175Q1123 161 1105 161H1092Q1086 161 1086 167V533Q1086 539 1092 539Z"
+					/>
+					<path
+						id="l"
+						fill="currentColor"
+						d="M1357 685V15Q1357 8 1361 4Q1365 0 1372 0H1530Q1537 0 1541 4Q1545 8 1545 15V533Q1545 539 1551 539H1746Q1753 539 1757 543Q1761 547 1761 554V685Q1761 692 1757 696Q1753 700 1746 700H1372Q1365 700 1361 696Q1357 692 1357 685ZM1785 685V15Q1785 8 1789 4Q1793 0 1800 0H1958Q1965 0 1969 4Q1973 8 1973 15V685Q1973 692 1969 696Q1965 700 1958 700H1800Q1793 700 1789 696Q1785 692 1785 685ZM2302 0H2458Q2465 0 2469 4Q2473 8 2473 15V685Q2473 692 2469 696Q2465 700 2458 700H2280Q2267 700 2264 687L2188 384Q2187 381 2184 381Q2181 381 2181 385L2183 685Q2183 692 2179 696Q2175 700 2168 700H2012Q2005 700 2001 696Q1997 692 1997 685V15Q1997 8 2001 4Q2005 0 2012 0H2188Q2201 0 2204 13L2281 317Q2282 321 2285 321Q2288 321 2288 317L2287 15Q2287 8 2291 4Q2295 0 2302 0ZM2882 161H2691Q2685 161 2685 167V263Q2685 269 2691 269H2790Q2797 269 2801 273Q2805 277 2805 284V415Q2805 422 2801 426Q2797 430 2790 430H2691Q2685 430 2685 436V533Q2685 539 2691 539H2882Q2889 539 2893 543Q2897 547 2897 554V685Q2897 692 2893 696Q2889 700 2882 700H2512Q2505 700 2501 696Q2497 692 2497 685V15Q2497 8 2501 4Q2505 0 2512 0H2882Q2889 0 2893 4Q2897 8 2897 15V146Q2897 153 2893 157Q2889 161 2882 161Z"
+					/>
+				</g>
+				<g clip-path="url(#below)" transform="translate(-7)">
+					<use href="#r" />
+					<use href="#l" />
+				</g>
+			</symbol>
+		</svg>
+		<canvas id="canvas"></canvas>
+		<div id="ui"></div>
+		<div id="cover" style="--k: 0">
+			<img src="/poster.jpg" alt="" fetchpriority="low" />
+			<div class="panel"></div>
+			<div class="text">
+				<h1>
+					<svg class="logo" role="img" aria-label="REDLINE"><use href="#logo" /></svg>
+				</h1>
+				<p class="creed">DON'T LOOK DOWN.</p>
+				<dl class="keys">
+					<dt>
+						<span class="key">W</span> <span class="key">A</span> <span class="key">S</span> <span class="key">D</span>
+					</dt>
+					<dd>RUN</dd>
+					<dt><span class="key">MOUSE</span></dt>
+					<dd>LOOK</dd>
+					<dt><span class="key">SPACE</span></dt>
+					<dd>JUMP, WALL KICK</dd>
+					<dt><span class="key">SHIFT</span></dt>
+					<dd>SLIDE, ROLL, LET GO</dd>
+				</dl>
+				<dl class="thumbs">
+					<dt><span class="key">LEFT THUMB</span></dt>
+					<dd>RUN</dd>
+					<dt><span class="key">RIGHT THUMB</span></dt>
+					<dd>LOOK, JUMP, SLIDE</dd>
+				</dl>
+				<p id="state" role="status">0</p>
+				<button id="reload" class="slab small" onclick="location.reload()">RELOAD</button>
+				<div id="go">
+					<button id="run" class="slab">RUN</button><button id="full" class="slab small">FULLSCREEN</button>
+				</div>
+				<small>Built with three.js. Set in Barlow Condensed.</small>
+			</div>
+		</div>
+		<noscript
+			><style>
+				#state {
+					display: none;
+				}
+			</style></noscript
+		>
+		<script>
+			// a game file that did not arrive would otherwise leave the page waiting forever
+			addEventListener(
+				'error',
+				e => {
+					if (e.target.tagName === 'SCRIPT') {
+						document.getElementById('cover').classList.add('failed');
+						document.getElementById('state').textContent =
+							'THE GAME DID NOT LOAD. CHECK YOUR CONNECTION AND TRY AGAIN.';
+					}
+				},
+				true,
+			);
+		</script>
+		<script type="module" src="/src/main.ts"></script>
+	</body>
+</html>

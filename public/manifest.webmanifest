@@ -1,0 +1,12 @@
+{
+	"name": "REDLINE",
+	"short_name": "REDLINE",
+	"description": "A first-person parkour game. Don't look down.",
+	"start_url": ".",
+	"display": "fullscreen",
+	"orientation": "landscape",
+	"background_color": "#f4f5f6",
+	"theme_color": "#f4f5f6",
+	"categories": ["games"],
+	"icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

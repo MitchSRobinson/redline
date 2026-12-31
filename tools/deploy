@@ -1,0 +1,4 @@
+#!/bin/sh
+# tools/deploy     checks, builds and publishes to https://redline-parkour.vercel.app, where anyone can play it.
+cd "$(dirname "$0")/.." || exit 1
+tools/check && npx vite build && exec vercel deploy build/web --prod --scope mitch-9727 --project redline-parkour     # the owner's personal account

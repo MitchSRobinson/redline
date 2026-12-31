@@ -1,0 +1,27 @@
+{
+	"name": "redline",
+	"version": "2.0.0",
+	"private": true,
+	"type": "module",
+	"description": "A first-person parkour puzzle game. Don't look down.",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"check": "tools/check",
+		"types": "tsc --noEmit"
+	},
+	"engines": {
+		"node": ">=24"
+	},
+	"dependencies": {
+		"three": "0.188.0"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"@types/three": "^0.188.0",
+		"@webgpu/types": "^0.1.74",
+		"prettier": "^3.10.3",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.6"
+	}
+}

@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// tools/bake             Light every level: sky, bounced sun and red, worked out once and kept in public/light/.
+// tools/bake 3           only level 3 (or "3 8")
+// tools/bake --check     is the light still right? Fails if a level, its sun or its clouds have changed since it was baked.
+//
+// Run it after changing a level's blocks or props, the direction of its sun, or how deep its clouds lie.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
+import { LEVELS, levelId } from '../src/levels/index.ts';
+import { HASH } from '../src/view/lightmap.ts';
+import { fill, pack } from './lib/bake-pack.ts';
+import { openScene } from './lib/bake-scene.ts';
+
+const args = process.argv.slice(2);
+const chosen = args.filter(a => /^\d+$/.test(a)).map(a => Number(a) - 1);
+const levels = chosen.length ? chosen.filter(l => LEVELS[l]) : [...LEVELS.keys()];
+const file = level => new URL(`../public/light/${levelId(level)}.bin`, import.meta.url);
+
+/** The hash a level was baked with. */
+function baked(level) {
+	try {
+		return readFileSync(file(level)).toString('latin1', 0, HASH);
+	} catch {
+		return '';
+	}
+}
+
+if (args.includes('--check')) {
+	const old = levels.filter(l => baked(l) !== openScene(l).hash);
+	for (const l of old) console.log(`the light of level ${l + 1} is out of date: run tools/bake ${l + 1}`);
+	process.exit(old.length ? 1 : 0);
+}
+
+/** Rough number of texels a thread takes on at a time. */
+const PART = 40000;
+const began = performance.now();
+const waiting = [];
+const idle = [];
+const threads = [];
+
+/** Hand a job to the next free thread. */
+const run = job =>
+	new Promise(done => {
+		waiting.push({ job, done });
+		serve();
+	});
+
+function serve() {
+	while (idle.length && waiting.length) {
+		const thread = idle.pop();
+		const { job, done } = waiting.shift();
+		thread.once('message', result => {
+			idle.push(thread);
+			done(result);
+			serve();
+		});
+		thread.postMessage(job);
+	}
+}
+
+for (let i = 0; i < Math.max(1, availableParallelism() - 2); i++) {
+	const thread = new Worker(new URL('./lib/bake-worker.ts', import.meta.url));
+	thread.on('error', e => {
+		throw e;
+	});
+	threads.push(thread);
+	idle.push(thread);
+}
+
+async function bake(level) {
+	const { layout, hash } = openScene(level);
+	const texels = layout.faces.reduce((n, f) => n + f.w * f.h, 0);
+	const cells = await run({ level });
+	const parts = Math.ceil(texels / PART);
+	const all = await Promise.all(
+		Array.from({ length: parts }, (_, part) => run({ level, bake: { cells, part, parts } })),
+	);
+	const light = layout.faces.map((f, i) => {
+		const face = new Float32Array(f.w * f.h * 4);
+		all.forEach((part, k) => {
+			for (let y = (k + i) % parts; y < f.h; y += parts) {
+				const row = y * f.w * 4;
+				face.set(part[i].subarray(row, row + f.w * 4), row);
+			}
+		});
+		fill(f, face);
+		return face;
+	});
+	const data = pack(layout, light, hash);
+	writeFileSync(file(level), data);
+	const size = `${Math.round(texels / 1000)}k texels, ${Math.round(data.length / 1024)} KB`;
+	console.log(`${levelId(level)} ${LEVELS[level].name.padEnd(8)} ${size}`);
+}
+
+mkdirSync(new URL('../public/light/', import.meta.url), { recursive: true });
+await Promise.all(levels.map(bake));
+for (const t of threads) t.terminate();
+console.log(`baked in ${((performance.now() - began) / 1000).toFixed(1)} s`);

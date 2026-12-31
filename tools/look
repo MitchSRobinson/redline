@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// tools/look              What does it look like? The loading page, a level, pause, settings and menu, using real keys.
+// tools/look 3            level 3, played by the autopilot
+// tools/look 3 2,5.5      level 3 at 2 and 5.5 seconds (past the end: the result screen)
+// tools/look --all        every level at 4 seconds, as one sheet for WebGPU and one for WebGL 2
+// Add --webgl for the fallback that browsers without WebGPU get, or --phone for a phone, played with fingers.
+//
+// Builds the game, visits it in a Chrome of its own that runs in the background, and saves to build/look/.
+import fs from 'node:fs';
+import path from 'node:path';
+import { openChrome, sleep } from './lib/chrome.mjs';
+import { ROOT, openSite } from './lib/site.mjs';
+
+const SHOTS = path.join(ROOT, 'build/look');
+const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
+const [level, seconds = '2,6,10'] = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const webgl = '?dev&webgl';
+const query = flags.includes('--webgl') ? webgl : '?dev';
+const phone = flags.includes('--phone');
+
+let failed = false;
+function check(ok, what) {
+	console.log((ok ? '  pass  ' : '  FAIL  ') + what);
+	failed ||= !ok;
+}
+
+const shot = (page, name) => page.shot(path.join(SHOTS, name + '.jpg'));
+
+/** The way through the menus. */
+async function visit(page) {
+	await sleep(700);
+	/** Choose a row of a menu, counted from 0. */
+	const choose = async (row, from = 0) => {
+		if (phone) return page.tapOn(`.row[data-row="${row}"]`);
+		for (let i = from; i < row; i++) await page.tap('ArrowDown');
+		await page.tap('Enter');
+	};
+	await shot(page, '1-loading-page');
+	await (phone ? page.tapOn('#run') : page.tap('Enter'));
+	await page.until(`redline.app.mode === 'play'`, 5000, 'the first level, which a new player gets at once');
+	await (phone ? page.pushStick() : page.key('KeyW', true));
+	await sleep(1500);
+	await shot(page, '2-running');
+	await (phone ? page.fingers('touchEnd') : page.key('KeyW', false));
+	// the second is what Esc does in a real browser
+	await (phone ? page.tapOn('.button.pause') : page.run('document.exitPointerLock()'));
+	await sleep(500);
+	await shot(page, '3-paused');
+	await choose(3);
+	await sleep(400);
+	await shot(page, '4-settings');
+	await (phone ? page.tapOn('.row:last-child') : page.tap('Escape'));
+	await choose(4, 3);
+	await sleep(1800);
+	await shot(page, '5-menu');
+}
+
+/** Moments of one level. */
+async function moments(page) {
+	await page.run('redline.hideCover()');
+	for (const at of seconds.split(',').map(Number)) {
+		const reached = await page.run(`redline.fly(${level}, ${at})`);
+		if (reached < at - 0.1) await page.run('redline.roll()').then(() => sleep(4500));
+		await shot(page, `level${level}-${at.toFixed(1)}s`);
+	}
+}
+
+/** Every level on one sheet, which the browser puts together itself. */
+async function sheet(page, name) {
+	await page.run('redline.hideCover()');
+	const levels = await page.run('redline.levels');
+	let html = '<style>body { margin: 0; display: grid; grid: auto / repeat(3, 640px) } img { width: 640px }</style>';
+	for (let n = 1; n <= levels; n++) {
+		await page.run(`redline.fly(${n}, 4)`);
+		html += `<img src="data:image/jpeg;base64,${await page.picture()}">`;
+	}
+	const size = { width: 1920, height: Math.ceil(levels / 3) * 360, deviceScaleFactor: 1, mobile: false };
+	await page.send('Emulation.setDeviceMetricsOverride', size);
+	await page.run(`document.open(); document.write(${JSON.stringify(html)}); document.close()`);
+	await page.run('Promise.all([...document.images].map(i => i.decode())).then(() => true)');
+	await shot(page, name);
+}
+
+/** Open the game in a browser of its own, take pictures, and see whether it complained. */
+async function open(query, take) {
+	const began = Date.now();
+	const page = await openChrome(phone ? { width: 844, height: 390, scale: 3, touch: true } : {});
+	try {
+		await page.go(site.url + query);
+		await page.until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
+		check(true, `ready after ${((Date.now() - began) / 1000).toFixed(1)} s`);
+		await take(page);
+	} catch (e) {
+		check(false, e.message);
+	}
+	const errors = page.log.filter(l => l.startsWith('ERROR'));
+	check(errors.length === 0, 'no script errors' + errors.map(e => '\n          ' + e.slice(0, 300)).join(''));
+	await page.close();
+}
+
+fs.rmSync(SHOTS, { recursive: true, force: true });
+const site = await openSite();
+const limit = setTimeout(() => {
+	console.log('  FAIL  time limit');
+	process.exit(1);
+}, 60000);
+if (flags.includes('--all'))
+	await Promise.all([open('?dev', p => sheet(p, 'levels')), open(webgl, p => sheet(p, 'levels-webgl'))]);
+else await open(query, level ? moments : visit);
+clearTimeout(limit);
+site.close();
+if (fs.existsSync(SHOTS)) {
+	console.log('pictures:');
+	for (const f of fs.readdirSync(SHOTS)) console.log('  ' + path.join(SHOTS, f));
+}
+process.exit(failed ? 1 : 0);

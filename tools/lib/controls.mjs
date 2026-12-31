@@ -1,0 +1,407 @@
+// Drives the real game with real key, mouse and touch events and a pretend gamepad: four players at once, each in a
+// browser of their own. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
+// The machine may be busy, so wait for what should happen, not for a time.
+import { openChrome, sleep } from './chrome.mjs';
+import { openSite } from './site.mjs';
+
+let passed = 0;
+let failed = 0;
+function ok(yes, what) {
+	if (yes) passed++;
+	else failed++;
+	console.log((yes ? '  pass  ' : '  FAIL  ') + what);
+}
+
+/**
+ * Stands in for a gamepad: window.pad.axes and window.pad.press(i, down). In front of it are pedals, which rest at -1.
+ * Nobody knows what their axes mean, so they must not steer.
+ */
+const PRETEND_PAD = `{
+	const make = (index, mapping, axes) => ({
+		index, id: 'pretend', connected: true, mapping, axes, timestamp: 0,
+		buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+	});
+	const all = [make(0, '', [-1, -1, -1, -1]), make(1, 'standard', [0, 0, 0, 0])];
+	navigator.getGamepads = () => (window.padOn ? all : []);
+	window.plug = on => {
+		window.padOn = on;
+		dispatchEvent(Object.assign(new Event(on ? 'gamepadconnected' : 'gamepaddisconnected'), { gamepad: all[1] }));
+	};
+	const { axes, buttons } = all[1];
+	window.pad = { axes, press: (i, down) => Object.assign(buttons[i], { pressed: down, value: down ? 1 : 0 }) };
+}`;
+
+/** A bad connection: the first level's run and its light arrive only when asked for a second time. */
+const BAD_CONNECTION = `{
+	const { fetch } = window;
+	const asked = new Set();
+	window.fetch = async (url, options) => {
+		if (!/(ghosts|light)\\/01/.test(url) || asked.has(url)) return fetch(url, options);
+		asked.add(url);
+		return new Response('', { status: 503 });
+	};
+}`;
+
+/** Safari and Firefox do not tell what is printed on the keys. */
+const UNKNOWN_KEYS = 'delete Keyboard.prototype.getLayoutMap;';
+
+/** Opens the game as far as its loading page, and adds what looks inside it. `before` runs before the page does. */
+async function openGame(site, { before = '', ...options }) {
+	const page = await openChrome(options);
+	const { run, until } = page;
+	await page.send('Page.addScriptToEvaluateOnNewDocument', { source: PRETEND_PAD + before });
+	await page.go(site.url + '?dev');
+	await until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
+	await run('redline.save.enabled = false');
+	const app = expression => run(`redline.app.${expression}`);
+	// `player` and `level` in an expression to wait for are the ones being played
+	const became = (expression, ms = 4000) =>
+		until(`(({ level, level: { player } }) => ${expression})(redline.app.session)`, ms).then(
+			() => true,
+			() => false,
+		);
+	// keys follow the game from the next frame on
+	const is = mode => `redline.app.mode === '${mode}' && document.documentElement.dataset.mode === '${mode}'`;
+	return {
+		...page,
+		app,
+		became,
+		player: expression => app('session.level.player.' + expression),
+		inMode: (mode, ms) => became(is(mode), ms),
+		playing: number => became(`redline.app.levelIndex === ${number - 1} && ${is('play')}`, 8000),
+		runsAgain: () => became(`${is('play')} && !level.over`),
+		openLevels: () => run('redline.settings.unlocked = redline.levels'),
+		started: mode => became(`!document.querySelector('#cover:not(.gone)') && ${is(mode)}`),
+		selected: () => run(`document.querySelector('.row.on .name')?.textContent`),
+		/** Through the exit, from wherever the runner is. */
+		finish: () => run('(level => level.finish(level.exit.pos, 0))(redline.app.session.level)'),
+		noErrors(who) {
+			const errors = page.log.filter(l => l.startsWith('ERROR'));
+			ok(!errors.length, `no script errors with ${who}` + errors.map(e => '\n    -> ' + e.slice(0, 300)).join(''));
+		},
+	};
+}
+
+/** Running, from the first visit on. */
+async function keys(site) {
+	const page = await openGame(site, { width: 960, height: 540, before: UNKNOWN_KEYS });
+	const { run, tap, key, app, player, inMode, became, started } = page;
+	for (const type of ['keyDown', 'keyUp'])
+		await page.send('Input.dispatchKeyEvent', { type, code: 'KeyW', key: 'z', windowsVirtualKeyCode: 90 });
+	const names = await run(`document.querySelector('#cover dt').textContent.replaceAll(' ', '')`);
+	ok(names === 'ZQSD', `one key tells that this is a French keyboard (it says ${names})`);
+	await tap('Enter');
+	ok(await started('play'), 'whoever has never played starts running at once');
+	await sleep(300);
+	ok((await app('session.level.time')) === 0, 'the clock waits for the first step');
+	const now = () => run('[redline.app.session.level.clock.time, performance.now() / 1000]');
+	const [w0, t0] = await now();
+	await sleep(400);
+	const [w1, t1] = await now();
+	const pace = (w1 - w0) / (t1 - t0);
+	ok(pace < 0.12, `the world is frozen while you stand still (it runs at ${(pace * 100).toFixed(0)} %)`);
+	const moved = await run('redline.stillness()');
+	ok(moved < 0.01, `and so is everything drawn of it (${(moved * 100).toFixed(2)} % of pixels)`);
+
+	await key('KeyW', true);
+	ok(await became('player.pos.z < -4 && player.speed > 8.3'), 'W runs');
+	await key('Space', true);
+	ok(await became('player.state === 1 && player.pos.y > 0.3'), 'space jumps');
+	await key('Space', false);
+	await became('player.state === 0');
+	for (const [code, name] of [
+		['ShiftLeft', 'shift'],
+		['KeyC', 'C'],
+	]) {
+		await became('player.speed > 6');
+		await key(code, true);
+		ok(await became('player.state === 2'), `${name} slides`);
+		await key(code, false);
+		await tap('KeyR');
+	}
+	await became('player.speed > 6');
+	await key('KeyW', false);
+	await became('player.speed < 0.1');
+	const yaw = await player('yaw');
+	await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400, y: 250 });
+	await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 520, y: 250 });
+	ok(await became(`Math.abs(player.yaw - ${yaw}) > 0.05`), 'the mouse turns the view');
+	const before = await player('yaw');
+	await run(
+		`for (const movementX of [2, 180, 330, 260, 60]) dispatchEvent(new MouseEvent('mousemove', { movementX }))`,
+	);
+	const turned = (before - (await player('yaw'))) / (await run('redline.settings.sens'));
+	ok(Math.abs(turned - 832) < 1, `a quick flick of the wrist turns all the way (${turned.toFixed(0)} of 832)`);
+	for (const code of ['KeyQ', 'KeyE']) {
+		await run('redline.app.line.clear()');
+		await tap(code);
+		ok(await app('line.object.visible'), `${code.at(-1)} shows the line`);
+	}
+	await tap('Escape');
+	ok(await inMode('pause'), 'esc pauses');
+	const p0 = await player('pos.toArray().join()');
+	await sleep(200);
+	ok((await player('pos.toArray().join()')) === p0, 'a paused world holds');
+	await tap('KeyP');
+	ok(await inMode('play'), 'P resumes');
+	const d0 = await app('session.level.deaths');
+	await Promise.all([tap('KeyF'), tap('Escape')]); // at once, or on a slow machine you are back before the second
+	ok(await inMode('pause'), 'esc pauses right after a fall');
+	await tap('KeyF');
+	await inMode('play');
+	const back = await became('player.state === 0 && player.pos.distanceTo(level.spawn.pos) < 1');
+	await sleep(500);
+	ok(back && (await app('session.level.deaths')) === d0 + 1, 'F returns to the checkpoint, and counts once');
+	await run(
+		`(level => level.player.pos.copy(level.things.find(t => t.kind === 'check').pos))(redline.app.session.level)`,
+	);
+	ok(await became(`/^[-+]\\d/.test(document.querySelector('.gap').textContent)`), 'a checkpoint shows the gap');
+	for (const n of [2, 3]) {
+		await tap('KeyF');
+		await became(`level.deaths === ${d0 + n} && player.state === 0`);
+	}
+	const hint = await run(`document.querySelector('.hint').textContent`);
+	ok(hint.includes('SHOWS THE WAY'), 'after two falls it says what helps');
+	await tap('KeyR');
+	ok(await became('level.time === 0 && level.deaths === 0'), 'R starts over, clean');
+	await run('redline.app.hitstop(0.06, 0.15)');
+	await sleep(30);
+	await tap('Escape');
+	await sleep(250);
+	await tap('Escape');
+	await inMode('play');
+	ok((await app('slow')) === 1, 'pausing during a hit-stop leaves no slow motion behind');
+	await run('document.exitPointerLock()');
+	ok(await inMode('pause'), 'losing the mouse pauses');
+	page.noErrors('keys');
+	await page.close();
+}
+
+/** From menu to level, through the exit and back. */
+async function menus(site) {
+	const page = await openGame(site, { width: 960, height: 540 });
+	const { run, tap, key, app, inMode, playing, became, started, selected, finish, runsAgain } = page;
+	/** Go to a row of the menu and choose it. */
+	const choose = async name => {
+		for (let i = 0; i < 20 && (await selected()) !== name; i++) await tap('ArrowDown');
+		await tap('Enter');
+	};
+	await page.openLevels();
+	await run(`{
+		window.heard = [];
+		const { audio } = redline.app;
+		const { play } = audio;
+		audio.play = function (name, ...how) {
+			heard.push(name);
+			return play.call(this, name, ...how);
+		};
+	}`);
+	await tap('Enter');
+	ok(await started('menu'), 'whoever has played before gets the menu');
+	await tap('Tab');
+	ok((await selected()) === 'UNDER', 'tab moves through the menu');
+	await tap('ArrowDown');
+	// long enough for its film to be on its way
+	await sleep(200);
+	ok((await run('heard.join()')) === 'ui_move,ui_move', 'each move clicks once');
+	await tap('Enter');
+	ok(await run(`heard.includes('ui_ok')`), 'and so does choosing');
+	await playing(3);
+	await key('KeyW', true);
+	ok(await became('player.pos.z < -2'), 'a level chosen while its film is loading can be played');
+	await finish();
+	ok(await inMode('win'), 'the exit wins');
+	// in the page, because the slow motion lasts only a second
+	const turned = await run(`(async ({ app, frames }) => {
+		const { player } = app.session.level;
+		const { yaw } = player;
+		await frames(1);
+		for (let i = 0; i < 3; i++) dispatchEvent(new MouseEvent('mousemove', { movementX: 40 }));
+		return app.mode === 'win' && player.yaw !== yaw;
+	})(redline)`);
+	ok(turned, 'you can look around in the slow motion');
+	await tap('KeyR');
+	ok(await runsAgain(), 'R cuts it short and runs again');
+	await finish();
+	await inMode('result');
+	await tap('KeyR');
+	ok(await runsAgain(), 'also while it says RED LINE');
+	await finish();
+	await inMode('result');
+	await tap('Enter');
+	const shown = await run(`document.querySelector('.menu').dataset.at === 'result'`);
+	ok(shown && (await app('mode')) === 'result', 'enter skips RED LINE, and chooses nothing');
+	// not a multiple of the three rows, or it would come round to the same one
+	for (let i = 0; i < 10; i++) await key('KeyW', true, true).then(() => sleep(33));
+	ok((await selected()) === 'NEXT LEVEL', 'nor does W, still held from the run');
+	await key('KeyW', false);
+	await tap('Enter');
+	ok(await playing(4), 'the next enter goes to the next level');
+	await tap('Escape');
+	await inMode('pause');
+	await tap('KeyR');
+	ok(await inMode('play'), 'R starts over from the pause menu');
+	await tap('Escape');
+	await inMode('pause');
+	await choose('SETTINGS');
+	ok(await inMode('settings'), 'settings open from the pause menu');
+	const fov = await run('redline.settings.fov');
+	while ((await selected()) !== 'FIELD OF VIEW') await tap('ArrowDown');
+	await tap('ArrowRight');
+	ok((await run('redline.settings.fov')) > fov, 'right raises the field of view');
+	await tap('Escape');
+	ok(await inMode('pause'), 'esc leaves settings');
+	await choose('MENU');
+	ok(await inMode('menu'), 'and the pause menu leads back to the title');
+	await became('!!redline.app.film');
+	// this level is full of glass and cores
+	await run('heard.length = 0; for (let i = 0; i < 400; i++) redline.app.shoot(1 / 20)');
+	ok(!(await run('heard.length')), 'its film makes no sound');
+	// chosen before its film was asked for
+	await Promise.all([tap('ArrowDown'), tap('Enter')]);
+	await playing(5);
+	await tap('Escape');
+	await inMode('pause');
+	await sleep(300);
+	ok(
+		await became('redline.app.levelIndex === 4 && !redline.app.film'),
+		'a level chosen in a hurry stays when you pause',
+	);
+	page.noErrors('menus');
+	await page.close();
+}
+
+async function pad(site) {
+	const page = await openGame(site, { width: 960, height: 540, before: BAD_CONNECTION });
+	const { run, key, app, player, inMode, playing, became, started, selected } = page;
+	const press = async i => {
+		await run(`pad.press(${i}, true)`);
+		await sleep(80);
+		await run(`pad.press(${i}, false)`);
+		await sleep(80);
+	};
+	const complete = await run('redline.app.echoRun.count > 0');
+	ok(complete && !page.log.some(l => l.includes('no baked light')), 'what fails to arrive is asked for again');
+	await page.openLevels();
+	await run('plug(true)');
+	await sleep(100);
+	await press(0);
+	ok(await started('menu'), 'A leaves the loading page');
+	await run('redline.app.play(0)');
+	await inMode('play');
+	await sleep(200);
+	ok((await player('speed')) === 0, 'pedals do not steer');
+	await run('pad.axes[1] = -1');
+	ok(await became('player.pos.z < -3'), 'the left stick runs');
+	const yaw = await player('yaw');
+	await run('pad.axes[2] = 1');
+	ok(await became(`Math.abs(player.yaw - ${yaw}) > 0.1`), 'the right stick looks');
+	await run('pad.axes[2] = 0');
+	await run('pad.press(0, true)');
+	ok(await became('player.state === 1'), 'A jumps');
+	await run('pad.press(0, false)');
+	await press(9);
+	await sleep(500);
+	ok(
+		(await inMode('pause')) && (await selected()) === 'RESUME',
+		'start pauses, and the stick still held chooses nothing',
+	);
+	await press(9);
+	await inMode('play');
+	await page.finish();
+	await press(8);
+	ok(await page.runsAgain(), 'back runs again in the slow motion after the exit');
+	await run('pad.axes[1] = 0; plug(false)');
+
+	// stop on level 9 and it catches you
+	await run('redline.app.play(8)');
+	await playing(9);
+	await key('KeyW', true);
+	await became('level.time > 1');
+	await key('KeyW', false);
+	ok(await became('level.deaths > 0', 8000), 'the hunter catches a runner who stops');
+	const back = await became('player.state === 0 && player.pos.distanceTo(level.spawn.pos) < 1');
+	ok(back && (await app('mode')) === 'play', 'and you are back at the checkpoint');
+	page.noErrors('a pad');
+
+	await run(`window.old = true; redline.app.stage.renderer.onDeviceLost({ api: 'WebGPU', message: 'a test' })`);
+	const again = await page.until('!window.old && !!window.redline', 15000).catch(() => false);
+	ok(again, 'when the graphics card lets go of the page, it opens again');
+	await page.close();
+}
+
+async function touch(site) {
+	// as high as Safari leaves it on a phone
+	const page = await openGame(site, { width: 844, height: 340, scale: 2, touch: true });
+	const { run, app, player, inMode, became, started, fingers, middle, tapOn } = page;
+	const cut = [];
+	/** Is every row of this menu on the screen, on this phone and on a smaller one? */
+	const measure = async () => {
+		for (const [width, height] of [
+			[667, 331],
+			[844, 340],
+		]) {
+			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+			await run('redline.frames(2)');
+			const last = `[...document.querySelectorAll('.row')].at(-1).getBoundingClientRect().bottom`;
+			if (!((await run(last)) <= height)) cut.push(`${await app('mode')} at ${width}x${height}`);
+		}
+	};
+	// RUN is all there is to press on the loading page: also in half a laptop's screen, and on an upright tablet
+	for (const [width, height] of [
+		[756, 860],
+		[768, 954],
+		[844, 340],
+	]) {
+		await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+		await run('redline.frames(2)');
+		const bottom = await run(`document.querySelector('#run').getBoundingClientRect().bottom`);
+		if (!(bottom <= height)) cut.push(`RUN at ${width}x${height}`);
+	}
+	await page.openLevels();
+	await run('Object.assign(redline.settings.best, { 0: 40, 1: 12.2 })'); // the longest result has an old best to beat
+	await tapOn('#run');
+	ok(await started('menu'), 'a tap leaves the loading page');
+	await middle('.row.on');
+	await tapOn('.row.on');
+	ok(await inMode('play'), 'a tap on the chosen level starts it');
+	await run('redline.app.play(0)');
+	await page.pushStick();
+	ok(await became('player.pos.z < -3'), 'the left thumb runs');
+	const jump = await middle('.button.jump');
+	await fingers('touchStart', [150, 220], jump);
+	ok(await became('player.state === 1'), 'JUMP jumps');
+	const yaw = await player('yaw');
+	for (let i = 1; i <= 5; i++)
+		await fingers('touchMove', [150, 220], [jump[0] - i * 12, jump[1]]).then(() => sleep(20));
+	ok(await became(`Math.abs(player.yaw - ${yaw}) > 0.05`), 'and the same thumb looks around');
+	await fingers('touchEnd');
+	await became('player.state === 0');
+	await tapOn('.button.pause');
+	ok(await inMode('pause'), 'the pause button pauses');
+	await measure();
+	await app('openSettings()');
+	await measure();
+	await app('toMenu()');
+	await measure();
+	await run('redline.app.play(0)');
+	await page.finish();
+	await inMode('result');
+	await measure();
+	ok(!cut.length, `every row of the menus is on a small screen ${cut}`.trim());
+	page.noErrors('touch');
+	await page.close();
+}
+
+const site = await openSite();
+const limit = setTimeout(() => {
+	console.log('CONTROLS  FAIL: time limit');
+	process.exit(1);
+}, 55000);
+await Promise.all(
+	[keys, menus, pad, touch].map(part => part(site).catch(e => ok(false, `${part.name}: ${e.message}`))),
+);
+clearTimeout(limit);
+console.log(`CONTROLS          ${failed ? `${failed} FAILED,` : 'ok'}  ${passed + failed} checks`);
+site.close();
+process.exit(failed ? 1 : 0);
