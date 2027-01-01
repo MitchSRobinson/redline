@@ -145,7 +145,7 @@ Not tried: a deployment to Vercel (the region, the version of Node, the cache he
 
 - **Database hours.** The free Neon plan covers about 400 hours awake a month, and any uncached request keeps it awake for five minutes. Public pages attract crawlers, and from phase 4 running out would also stop sign-in. Cache pages until their contents change, and tell the owner if a paid plan looks necessary.
 - **Storage.** The free plan has 1 GB. Keeping the ghost of every best run would take about 670 KB for each player who finishes everything. Keep an eye on what shared runs add, and limit how many can be made.
-- **Changes to a live database.** Tables are now created when they are found missing, which does not cover changing existing ones. Settle on a safe way to do that before phase 2 needs it.
+- **Changes to a live database.** Settled: numbered steps that only add, taken under a lock by whoever finds something missing (`steps()` in `server/store.ts`). Older servers go on using the same tables, so nothing may be renamed or removed.
 - **Merging runners** is the easiest place to lose somebody's times. Test it more than anything else in phase 4.
 - **Abuse.** Shared links and usernames are text from strangers on public pages. Keep the name rules, rate limits and the owner's ability to remove a runner, and extend them to shared runs.
 

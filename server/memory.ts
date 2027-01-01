@@ -1,4 +1,16 @@
-import { type Judged, type Judging, type Place, type Standings, type Store, TAPES } from './store.ts';
+import {
+	type Counting,
+	type Judged,
+	type Judging,
+	type Place,
+	roomIn,
+	SHARES,
+	type Shares,
+	type Standings,
+	type Store,
+	sizeOf,
+	TAPES,
+} from './store.ts';
 
 interface Entry {
 	ms: number;
@@ -25,6 +37,10 @@ export class MemoryStore implements Store {
 	private readonly boards = new Map<string, Kept>();
 	private readonly names = new Map<string, string>();
 	private readonly counts = new Map<string, number>();
+	/** By code, whoever was last shared at the end. */
+	private readonly links = new Map<string, Judging>();
+	readonly room = roomIn('dev');
+	changed: (codes: string[]) => void = () => {};
 	/** Whoever plays on this machine may ask as often as they like. */
 	private readonly patient: boolean;
 
@@ -32,12 +48,32 @@ export class MemoryStore implements Store {
 		this.patient = patient;
 	}
 
-	async allow(address: string, what: string, most: number) {
+	async allow(address: string, what: string, most: number, { minutes = 1, times = 1 }: Counting = {}) {
 		if (this.patient) return true;
-		const key = `${what} ${address} ${Math.floor(Date.now() / 60_000)}`;
-		const count = (this.counts.get(key) ?? 0) + 1;
+		const key = `${what} ${address} ${Math.floor(Date.now() / 60_000 / minutes)}`;
+		const count = (this.counts.get(key) ?? 0) + times;
 		this.counts.set(key, count);
 		return count <= most;
+	}
+
+	/** What a runner shares, the oldest first. */
+	private linksOf = (id: string) => [...this.links].filter(([, r]) => r.id === id).map(([code]) => code);
+
+	private copied = (on: string, run: string, id: string) =>
+		(this.boards.get(on)?.sent.get(run) ?? id) !== id ||
+		[...this.links.values()].some(r => r.on === on && r.run === run && r.id !== id);
+
+	private call(id: string, name: string) {
+		const before = this.names.get(id);
+		this.names.set(id, name);
+		if (before !== undefined && before !== name) this.tell(this.linksOf(id));
+	}
+
+	private bytes = (id = '') =>
+		[...this.links.values()].reduce((n, r) => n + (!id || r.id === id ? sizeOf(r.tapes) : 0), 0);
+
+	private tell(codes: string[]) {
+		if (codes.length) this.changed(codes);
 	}
 
 	private sorted(on: string): [string, Entry][] {
@@ -47,8 +83,7 @@ export class MemoryStore implements Store {
 	async judge({ on, id, ms, run, tapes, splits, name }: Judging): Promise<Judged | 'copied'> {
 		let board = this.boards.get(on);
 		if (!board) this.boards.set(on, (board = { seq: 0, runners: new Map(), sent: new Map() }));
-		const first = board.sent.get(run);
-		if (first && first !== id) return 'copied';
+		if (this.copied(on, run, id)) return 'copied';
 		const old = board.runners.get(id);
 		if (!old || ms < old.ms) {
 			board.sent.set(run, id);
@@ -59,7 +94,7 @@ export class MemoryStore implements Store {
 			if (rank < TAPES) now[rank][1].tapes = tapes;
 			if (now[TAPES]) now[TAPES][1].tapes = null;
 		}
-		this.names.set(id, name);
+		this.call(id, name);
 		return this.rank(on, id);
 	}
 
@@ -84,7 +119,7 @@ export class MemoryStore implements Store {
 	}
 
 	async rename(id: string, name: string) {
-		if (this.names.has(id)) this.names.set(id, name);
+		if (this.names.has(id)) this.call(id, name);
 	}
 
 	async forget(id: string) {
@@ -93,5 +128,43 @@ export class MemoryStore implements Store {
 			for (const run of runners.get(id)?.runs ?? []) sent.delete(run);
 			runners.delete(id);
 		}
+		const codes = this.linksOf(id);
+		for (const code of codes) this.links.delete(code);
+		this.tell(codes);
+	}
+
+	async share(run: Judging, code: string) {
+		const { on, id, name } = run;
+		if (this.copied(on, run.run, id)) return 'copied';
+		const before = this.linksOf(id).find(c => this.links.get(c)?.on === on && this.links.get(c)?.run === run.run);
+		if (!before && this.bytes() + sizeOf(run.tapes) > this.room) return 'full';
+		const kept = before ?? code;
+		this.links.delete(kept);
+		this.links.set(kept, run);
+		this.call(id, name);
+		const [oldest, ...others] = this.linksOf(id);
+		if (others.length >= SHARES) await this.unshare(oldest);
+		return { code: kept };
+	}
+
+	async shared(code: string) {
+		const kept = this.links.get(code);
+		if (!kept) return null;
+		const { run, ...rest } = kept;
+		return { ...rest, name: this.names.get(rest.id) ?? '' };
+	}
+
+	async unshare(code: string) {
+		const there = this.links.delete(code);
+		if (there) this.tell([code]);
+		return there;
+	}
+
+	async shares(id = ''): Promise<Shares> {
+		const all = [...this.links].reverse().filter(([, r]) => !id || r.id === id);
+		const rows = all.map(([code, r]) => {
+			return { code, on: r.on, id: r.id, name: this.names.get(r.id) ?? '', ms: r.ms, bytes: sizeOf(r.tapes) };
+		});
+		return { total: rows.length, bytes: this.bytes(id), rows: rows.slice(0, 100) };
 	}
 }

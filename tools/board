@@ -2,13 +2,15 @@
 // tools/board                    how many runners each board has
 // tools/board wire               the board of a level, or of a series: "series:walls"
 // tools/board show <id>          a runner, by the 16 letters in front of their name, and where they stand
-// tools/board remove <id>        takes a runner off every board, with their tapes and their name
+// tools/board remove <id>        takes a runner off every board, with their tapes, what they share and their name
+// tools/board shared             how much is shared with race links, and the newest hundred
+// tools/board unshare <code>     ends one shared run, by the end of its link: /race/<code>
 // Add --prod or --preview for the boards of the published game. Without either: those of development.
 //
 // It talks to the database that DATABASE_URL in the environment names. To get that, in a folder that "vercel link" knows:
 //   vercel env pull build/boards.env --environment=preview && node --env-file=build/boards.env tools/board --prod
 // Production and preview have the same database, so the file is good for both. Delete it afterwards: it has the password.
-// The boards at the edge follow within six minutes, and a tape that was removed within an hour.
+// The boards at the edge follow within six minutes, and a tape or a shared run that was removed within an hour.
 import { boardKey, boardNames } from '../server/handler.ts';
 import { defaultName } from '../server/names.ts';
 import { storeFrom } from '../server/store.ts';
@@ -27,6 +29,19 @@ if (!store) leave('No database: set DATABASE_URL. The top of this file says how.
 
 const time = ms => (ms / 1000).toFixed(3).padStart(8);
 
+/** Prints shared runs, those of a runner or of everyone, and how much they are. Gives how many. */
+async function shares(runner) {
+	const { total, bytes, rows } = await store.shares(runner);
+	for (const r of rows) {
+		const on = boardNames().find(b => boardKey(b) === r.on) ?? `${r.on.slice(0, r.on.lastIndexOf(':'))} (changed)`;
+		const who = runner ? '' : `  ${r.id}  ${(r.name || defaultName(r.id)).padEnd(16)}`;
+		console.log(`${r.code} ${time(r.ms)}  ${on.padEnd(18)}${who} ${(r.bytes / 1000).toFixed().padStart(5)} KB`);
+	}
+	const most = runner ? '' : ` of ${store.room / 1e6}`;
+	console.log(`shares ${total} runs, ${(bytes / 1e6).toFixed(1)}${most} MB`);
+	return total;
+}
+
 /** Prints where a runner stands. False if nowhere. */
 async function show(runner) {
 	let name = '';
@@ -38,8 +53,9 @@ async function show(runner) {
 		name ||= kept?.name ?? '';
 		lines.push(`${board.padEnd(18)} ${time(best)}  ${rank} of ${total}${kept ? '  tape' : ''}`);
 	}
-	console.log(lines.length ? [name || defaultName(runner), ...lines].join('\n') : 'on no board');
-	return lines.length > 0;
+	name ||= (await store.shares(runner)).rows[0]?.name ?? '';
+	console.log([name || defaultName(runner), ...(lines.length ? lines : ['on no board'])].join('\n'));
+	return (await shares(runner)) > 0 || lines.length > 0;
 }
 
 try {
@@ -51,6 +67,11 @@ try {
 			await store.forget(id);
 			if (there) console.log('REMOVED');
 		}
+	} else if (what === 'shared') {
+		await shares('');
+	} else if (what === 'unshare') {
+		if (!id) leave('Which run? The letters at the end of its link.');
+		console.log((await store.unshare(id)) ? 'ENDED' : 'no run is shared by this code');
 	} else if (what) {
 		if (!boardNames().includes(what)) leave(`No such board. There are: ${boardNames().join(' ')}`);
 		const { total, rows } = await store.board(boardKey(what), 100);

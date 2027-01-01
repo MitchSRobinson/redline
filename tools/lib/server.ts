@@ -2,6 +2,7 @@
 // Everything is tried on the boards in memory, and once more on a Postgres that runs in here.
 // "neon" adds the real thing, and leaves nothing behind there. The top of tools/board says how to get its address:
 //   node --env-file=build/boards.env tools/lib/server.ts neon
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -10,7 +11,7 @@ import { neon } from '@neondatabase/serverless';
 import { boardKey, server } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { tidyName } from '../../server/names.ts';
-import { type Judging, PostgresStore, type Store, storeFrom, TAPES } from '../../server/store.ts';
+import { type Judging, PostgresStore, SHARES, type Store, storeFrom, TAPES } from '../../server/store.ts';
 import { LARGEST } from '../../src/game/api.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../../src/levels/index.ts';
 import { autoplay } from '../../src/sim/autoplay.ts';
@@ -18,7 +19,7 @@ import { silent } from '../../src/sim/host.ts';
 import { Session } from '../../src/sim/session.ts';
 import { playSeries, playTape, revOf, revOfAll } from '../../src/sim/verify.ts';
 import { openPostgres, urlAt } from './postgres.ts';
-import { openSite } from './site.ts';
+import { openSite, ROOT } from './site.ts';
 
 const RED = path.resolve(import.meta.dirname, '../red');
 let failed = 0;
@@ -98,6 +99,23 @@ const on = { b: level.id, rev };
 const query = (what: string, questions: Record<string, string | number>) =>
 	`${what}?${new URLSearchParams(questions as Record<string, string>)}`;
 
+/** A run as a person may start it: the stick a little off the middle, then a long look around. */
+function lateRun() {
+	const session = new Session(level!, silent);
+	const { player } = session.level;
+	for (let n = 0; n < 60; n++) {
+		player.inMove.x = 0.003;
+		session.step();
+	}
+	same(session.level.ticks, 0, 'a stick that has barely moved does not start the clock');
+	player.inMove.y = 0.02;
+	for (let n = 0; n < 8 * 60 * 120; n++) {
+		session.step();
+		player.inMove.x = player.inMove.y = 0;
+	}
+	return autoplay(level!, false, session);
+}
+
 /** Another address for each part, so that they do not use up each other's share. */
 let address = 0;
 const elsewhere = () => ({ from: `10.1.0.${++address}` });
@@ -138,20 +156,7 @@ async function tryRuns(store: Store) {
 	const gone = await ask(handle, query('tape', { ...on, p: ann.id, ms: slow.ms }), undefined, from);
 	same([gone.status, gone.cache], [404, 'no-store'], 'but not that of an older best');
 
-	// a run as a person may start it: the stick a little off the middle, then a long look around
-	const session = new Session(level!, silent);
-	const { player } = session.level;
-	for (let n = 0; n < 60; n++) {
-		player.inMove.x = 0.003;
-		session.step();
-	}
-	same(session.level.ticks, 0, 'a stick that has barely moved does not start the clock');
-	player.inMove.y = 0.02;
-	for (let n = 0; n < 8 * 60 * 120; n++) {
-		session.step();
-		player.inMove.x = player.inMove.y = 0;
-	}
-	const late = autoplay(level!, false, session);
+	const late = lateRun();
 	const { said: judged } = await ask(handle, 'run', sent(bob, late.tape), from);
 	same([late.won, judged.ms], [true, late.ms], 'a run of more than eight minutes is judged too');
 	await ask(handle, 'forget', { token: bob.token }, from);
@@ -293,6 +298,186 @@ async function tryRanks(store: Store) {
 	same((await store.board(two, 100)).rows[0].name, '', 'a name is not kept for someone who is on no board');
 }
 
+/** Runs that are shared with a link. */
+async function tryShares(store: Store) {
+	const handle = server(store);
+	const from = elsewhere();
+	const [ann, bob] = [newRunner(), newRunner()];
+	const sent = (who: typeof ann, tape: Uint8Array, name = '') => {
+		return { token: who.token, name, board: level!.id, rev, tapes: [text(tape)] };
+	};
+	const find = (code: string) => ask(handle, query('shared', { c: code }), undefined, elsewhere());
+	const gone = async (code: string, what: string) => {
+		const a = await find(code);
+		same([a.status, a.said, a.cache], [404, { error: 'gone' }, 'no-store'], what);
+	};
+	// whoever is still there from before has sent the same runs
+	for (const b of [level!.id, `series:${series?.id}`])
+		for (const { id } of (await store.board(boardKey(b), 100)).rows) await store.forget(id);
+	/** The codes whose pages are out of date. */
+	const told: string[] = [];
+	store.changed = codes => void told.push(...codes);
+	const news = (wanted: string[], what: string) => same(told.splice(0).sort(), wanted.toSorted(), what);
+
+	const both = await Promise.all([1, 2].map(() => ask(handle, 'share', sent(ann, slow.tape, 'ann'), from)));
+	const { code } = both[0].said;
+	ok(/^[2-9b-df-hj-km-np-tv-z]{12}$/.test(code), `a run has a code: ${code}`);
+	const wanted = { code, id: ann.id, name: 'ANN', ms: slow.ms };
+	same(
+		both.map(a => [a.said, a.cache]),
+		Array(2).fill([wanted, 'no-store']),
+		'the same one for two who share it at once',
+	);
+	const place = await ask(handle, query('rank', { ...on, p: ann.id }), undefined, from);
+	same([place.said.rank, place.said.total], [0, 0], 'sharing a run puts it on no board');
+	const run = { code, board: level!.id, rev, id: ann.id, name: 'ANN', ms: slow.ms, tapes: [text(slow.tape)] };
+	const got = await find(code);
+	same([got.status, got.said], [200, run], 'whoever has the code gets all that a race needs');
+	ok(got.cache.includes('s-maxage=3600'), 'and the edge keeps it for an hour');
+
+	const stolen = [await ask(handle, 'share', sent(bob, slow.tape), from)];
+	stolen.push(await ask(handle, 'run', sent(bob, slow.tape), from));
+	same(
+		stolen.map(a => [a.status, a.said]),
+		Array(2).fill([409, { error: 'copied' }]),
+		'nobody else can share it, or send it to the board',
+	);
+	const own = await ask(handle, 'run', sent(ann, slow.tape, 'ANN'), from);
+	same([own.said.rank, own.said.ms], [1, slow.ms], 'but its runner can');
+	const again = await ask(handle, 'share', sent(ann, slow.tape, 'ANN'), from);
+	same(again.said, wanted, 'and gets the same code when it is on the board');
+	await ask(handle, 'run', sent(ann, fast, 'ANN'), from);
+	same((await find(code)).said.ms, slow.ms, 'it is still there when its runner is faster');
+	const best = await ask(handle, 'share', sent(ann, fast, 'ANN'), from);
+	same([best.said.ms, best.said.code !== code], [fastest, true], 'and that run has a code of its own');
+	const early = await ask(handle, 'run', sent(bob, lateRun().tape, 'BOB'), from);
+	const other = await ask(handle, 'share', sent(ann, lateRun().tape), from);
+	same([early.status, other.said], [200, { error: 'copied' }], 'a run that somebody has sent is theirs to share');
+
+	news([], 'nothing of this changes what a page says');
+	const pages = [code, best.said.code];
+	await ask(handle, 'name', { token: ann.token, name: 'Dr. No' }, from);
+	same((await find(code)).said.name, 'DR. NO', 'a shared run has the name that its runner has now');
+	news(pages, 'and whoever keeps the page is told');
+	await ask(handle, 'run', sent(ann, slow.tape, 'LATER'), from);
+	same((await find(code)).said.name, 'LATER', 'also if the name came along with a run');
+	news(pages, 'which is told too');
+	await ask(handle, 'share', sent(ann, slow.tape), elsewhere());
+	same((await find(code)).said.name, ann.called, 'or with sharing one');
+	news(pages, 'and that');
+	await ask(handle, 'name', { token: ann.token, name: '' }, from);
+	news([], 'the same name again is no news');
+
+	const all = await store.shares(ann.id);
+	same([all.total, all.rows.map(r => r.code)], [2, [code, best.said.code]], 'the owner sees what a runner shares');
+	same([await store.unshare(best.said.code), await store.unshare('x')], [true, false], 'and can end one of them');
+	await gone(best.said.code, 'which is then gone');
+	news([best.said.code], 'as is told');
+	same((await find(code)).status, 200, 'and the other is not');
+
+	await ask(handle, 'forget', { token: ann.token }, elsewhere());
+	await gone(code, 'of a runner who leaves, no shared run is left');
+	news([code], 'and that is told');
+	const back = await ask(handle, 'share', sent(ann, slow.tape), elsewhere());
+	ok(back.status === 200 && back.said.code !== code, 'if they come back, the same run has another code');
+	await gone(code, 'and the old one stays dead');
+	await ask(handle, 'forget', { token: ann.token }, elsewhere());
+	const freed = await ask(handle, 'share', sent(bob, slow.tape, 'BOB'), elsewhere());
+	same(freed.status, 200, 'a run that nobody has any more may be shared by someone new');
+	await ask(handle, 'forget', { token: bob.token }, elsewhere());
+
+	// leaving and sharing at once: whatever comes of it, leaving once more ends it all
+	const half: unknown[] = [];
+	for (let n = 0; n < 5; n++) {
+		const shared = [slow.tape, fast].map(t => ask(handle, 'share', sent(ann, t), elsewhere()));
+		const [, ...said] = await Promise.all([ask(handle, 'forget', { token: ann.token }, elsewhere()), ...shared]);
+		half.push(...said.filter(a => a.status !== 200).map(a => a.said));
+		await store.forget(ann.id);
+		for (const a of said) if (await store.shared(a.said.code)) half.push('still there');
+	}
+	same(half, [], 'whoever leaves while sharing is in the way of nothing, and can leave for good');
+	told.length = 0;
+
+	if (series) {
+		const tapes = playThrough(series.levels, true)!;
+		const splits = playSeries(series.levels, tapes)!.runs.map(r => r.ms);
+		const about = { board: `series:${series.id}`, rev: revOfAll(series.levels) };
+		const body = { token: bob.token, name: '', ...about, tapes: tapes.map(text) };
+		const { said } = await ask(handle, 'share', body, elsewhere());
+		const ms = splits.reduce((a, b) => a + b, 0);
+		const wanted = { code: said.code, ...about, id: bob.id, name: bob.called, ms, splits, tapes: body.tapes };
+		same((await find(said.code)).said, wanted, 'a series run is shared with what each level took');
+		await store.forget(bob.id);
+	}
+
+	// how many one runner can share. The store does not look at tapes
+	const who = (n: number) => n.toString(16).padStart(16, '5');
+	const put = (n: number, id = who(1), more: Partial<Judging> = {}) => {
+		const run = { on: 'many:1', id, name: '', ms: 1000 + n, run: `many ${id} ${n}`, tapes: ['tape'], splits: [] };
+		return store.share({ ...run, ...more }, `${id} ${n}`);
+	};
+	await put(0, who(2));
+	for (let n = 0; n < SHARES; n++) {
+		await put(n);
+		// PGlite's clock counts milliseconds
+		if (n < 3) await new Promise(done => setTimeout(done, 2));
+	}
+	same(await put(0), { code: `${who(1)} 0` }, 'sharing a run once more keeps its code');
+	told.length = 0;
+	await put(SHARES);
+	const left = await Promise.all([0, 1, 2, SHARES].map(async n => (await store.shared(`${who(1)} ${n}`))?.ms));
+	same(left, [1000, undefined, 1002, 1000 + SHARES], 'after a hundred, the one that was shared longest ago ends');
+	news([`${who(1)} 1`], 'which is told');
+	same((await store.shares(who(1))).total, SHARES, 'so there are a hundred');
+	same((await store.shared(`${who(2)} 0`))?.ms, 1000, 'and nobody else has lost any');
+	await Promise.all([1, 2].map(n => store.forget(who(n))));
+	const alike = { on: 'many:1', run: 'the same' };
+	const crowd = await Promise.all([1, 2, 3, 4, 5].map(n => put(0, who(n), alike)));
+	same(crowd.filter(s => s !== 'copied').length, 1, 'of five who share one run at once, one can');
+	await Promise.all([1, 2, 3, 4, 5].map(n => store.forget(who(n))));
+	store.changed = () => {};
+
+	// a day's worth, which counts on through the minutes
+	const mail = elsewhere();
+	const { now } = Date;
+	const noon = Math.ceil(now() / 86_400_000) * 86_400_000 + 43_200_000;
+	const turns: boolean[] = [];
+	for (const [hours, times] of [
+		[0, 60],
+		[5, 40],
+		[11, 1],
+		[13, 100],
+	]) {
+		Date.now = () => noon + hours * 3_600_000;
+		turns.push(await store.allow(mail.from, 'shared', 100, { minutes: 1440, times }));
+		await store.allow(mail.from, 'read', 1);
+	}
+	Date.now = now;
+	same(turns, [true, true, false, true], 'a limit for a day lasts until the day is over');
+	await store.allow(mail.from, 'shared', 1, { minutes: 1440, times: 5_000_000 });
+	const much = await ask(handle, 'share', sent(ann, slow.tape), mail);
+	same([much.status, much.said], [429, { error: 'busy' }], 'five megabytes a day from one address are enough');
+	same((await store.shares(ann.id)).total, 0, 'and more is not kept');
+}
+
+/** When there is no room for more shared runs. `fill` takes all but a few bytes of it. */
+async function tryFull(store: Store, fill: (left: number) => Promise<unknown>) {
+	const handle = server(store);
+	const [ann, bob] = [newRunner(), newRunner()];
+	const sent = (who: typeof ann) => ({ token: who.token, name: '', board: level!.id, rev, tapes: [text(slow.tape)] });
+	const { code } = (await ask(handle, 'share', sent(ann), elsewhere())).said;
+	await fill(text(fast).length - 1);
+	const full = await ask(handle, 'share', { ...sent(bob), tapes: [text(fast)] }, elsewhere());
+	same([full.status, full.said], [507, { error: 'full' }], 'without room no other run can be shared');
+	same((await store.shares(bob.id)).total, 0, 'nor is anything kept of it');
+	const old = await ask(handle, 'share', sent(ann), elsewhere());
+	same(old.said.code, code, 'one that is there already can, and stays');
+	await fill(text(fast).length);
+	const fits = await ask(handle, 'share', { ...sent(bob), tapes: [text(fast)] }, elsewhere());
+	same(fits.status, 200, 'until there is room again');
+	for (const { id } of [ann, bob]) await store.forget(id);
+}
+
 /** The game's own side of it, src/game/online.ts, with a browser that is only pretended. */
 async function tryClient() {
 	const store = new MemoryStore({ patient: true });
@@ -427,6 +612,18 @@ async function tryNonsense(store: Store) {
 	});
 	await refuse('a run by GET', 405, 'invalid', 'run');
 	await refuse('a board by POST', 405, 'invalid', 'board', {});
+	const share = (what: string, change: object, error = 'invalid', status = 400) =>
+		refuse(`shared: ${what}`, status, error, 'share', { ...good, ...change });
+	await share('an old version of a level', { rev: '0000000000000' }, 'stale', 409);
+	await share('a token that is none', { token: id });
+	await share('a name with a script in it', { name: '<script>' }, 'name');
+	await share('a tape that ends too early', { tapes: [text(fast.subarray(0, fast.length / 2))] });
+	await share('a tape that is too large', { tapes: [text(new Uint8Array(LARGEST + 1))] }, 'invalid', 413);
+	await refuse('a run shared by GET', 405, 'invalid', 'share');
+	await refuse('a code that nobody has', 404, 'gone', query('shared', { c: '2'.repeat(12) }));
+	await refuse('a code that is none', 404, 'gone', query('shared', { c: "' or 1=1" }));
+	await refuse('a shared run without a code', 400, 'invalid', 'shared');
+	await refuse('one with a question to get around the cache', 400, 'invalid', query('shared', { c: '2', x: 1 }));
 	await refuse('something else', 404, 'invalid', 'toString');
 	await refuse('nothing at all', 404, 'invalid', '');
 	await refuse('a board without a version', 400, 'invalid', query('board', { b: level!.id }));
@@ -439,7 +636,7 @@ async function tryNonsense(store: Store) {
 	await refuse('forgetting nobody', 400, 'invalid', 'forget', {});
 	await refuse('forgetting with a large body', 413, 'invalid', 'forget', { token, more: 'x'.repeat(2000) });
 	const { said } = await ask(handle, query('rank', { ...on, p: id }), undefined, elsewhere());
-	same(said.rank, 0, 'none of this has put anyone on a board');
+	same([said.rank, (await store.shares(id)).total], [0, 0], 'none of this has put anyone on a board, or been shared');
 }
 
 async function tryLimits(store: Store) {
@@ -464,7 +661,9 @@ async function tryLimits(store: Store) {
 		same(got, wanted, what);
 	};
 	await limit(12, 'twelve runs a minute from one address', 'run', bad);
+	await limit(6, 'six to share', 'share', bad);
 	await limit(60, 'sixty questions', query('board', on));
+	await limit(60, 'sixty for shared runs', query('shared', { c: '2'.repeat(12) }));
 	await limit(5, 'five changes', 'name', { token, name: 'ANN' });
 }
 
@@ -560,6 +759,11 @@ async function tryWeb() {
 		[1, 'nosniff', 'public, max-age=5, s-maxage=60, stale-while-revalidate=300', null],
 		'a board, which the edge may keep',
 	);
+	const shared = await fetch(`${url}share`, { method: 'POST', headers, body }).then(a => a.json() as any);
+	const called = JSON.stringify({ token, name: 'ANN' });
+	const named = await fetch(`${url}name`, { method: 'POST', headers, body: called });
+	const found = await fetch(url + query('shared', { c: shared.code })).then(a => a.json() as any);
+	same([named.status, found.ms, found.name], [200, fastest, 'ANN'], 'a shared run, whose runner takes a name');
 	const all = { b: `series:${SERIES[0].id}`, rev: revOfAll(SERIES[0].levels) };
 	const both = [query('board', all), query('board', all).replace('%3A', ':')].map(
 		async q => (await fetch(url + q)).status,
@@ -604,14 +808,18 @@ async function tryStore(store: Store) {
 	await tryRuns(store);
 	await trySeries(store);
 	await tryRanks(store);
+	await tryShares(store);
 	await tryNonsense(store);
 	await tryLimits(store);
 }
 
 type Query = (text: string) => Promise<Record<string, any>[]>;
+type Make = (stage: string, kind?: typeof PostgresStore) => PostgresStore;
+
+const FILL = { on: 'fill:1', id: 'f'.repeat(16), name: '', ms: 1, run: 'fill', splits: [] };
 
 /** What only a database can get wrong. `query` looks into it, past the store. */
-async function tryPostgres(make: (stage: string) => Store, stage: string, query: Query) {
+async function tryPostgres(make: Make, stage: string, query: Query) {
 	const store = make(stage);
 	const schema = `redline_${stage}`;
 	const first = await Promise.all(Array.from({ length: 8 }, () => make(stage).rank('first:1', 'a'.repeat(16))));
@@ -627,7 +835,7 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 
 	// three boards, seventy runners who get better, change their names and leave, forty things at a time
 	const crowd = Array.from({ length: 70 }, (_, n) => n);
-	const todo = crowd.flatMap(n => [
+	const todo: (() => Promise<unknown>)[] = crowd.flatMap(n => [
 		...[0, 1, 2].map(b => () => put(`crowd:${b}`, who(n), 2000 + ((n * 37 + b) % 71))),
 		...[2, 1, 0].map(b => () => put(`crowd:${b}`, who(n), 1000 + ((n * 53 + b) % 71), 'LATER')),
 		...(n % 5 === 0 ? [() => store.forget(who(n)), () => store.rename(who(n), 'ANN')] : []),
@@ -668,6 +876,24 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 	const nameless = await query(`select runner from ${schema}.bests where runner not in
 		(select runner from ${schema}.names)`);
 	same(nameless, [], 'and everyone else has their name');
+
+	// the same with shared runs, with a board or without
+	const sharing = crowd.slice(0, 40).flatMap(n => [
+		...[1, 2, 3].map(r => async () => {
+			const run = { on: `crowd:${r % 2}`, id: who(n), name: '', ms: r, run: `${n} ${r}`, tapes: ['t'], splits: [] };
+			await store.share(run, `${n} ${r}`);
+		}),
+		() => store.forget(who(n)),
+		() => put('crowd:0', who(n), 900),
+		() => store.share({ ...FILL, id: who(n), tapes: ['t'] }, `fill ${n}`),
+	]);
+	todo.push(...sharing);
+	await Promise.all(Array.from({ length: 40 }, some));
+	const held = await query(`select count(distinct run)::int as runs, count(*)::int as rows from ${schema}.shared`);
+	ok(held[0].runs === held[0].rows && held[0].rows > 0, 'many who share and leave at once: no run is shared twice');
+	await Promise.all(crowd.slice(0, 40).map(n => store.forget(who(n))));
+	const remains = await query(`select code from ${schema}.shared where runner like 'cccc%'`);
+	same(remains, [], 'and nothing is left of who has left');
 
 	// others send the run of somebody who is leaving at that moment
 	const odd: unknown[] = [];
@@ -737,9 +963,66 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 	const swept = await query(`select board from ${schema}.boards where board = 'old:2'`);
 	same(swept, [], 'a run on one board takes away the others that are too old');
 
+	// shared runs, here in previews
+	const lent = (n: number, name: string) =>
+		store.share({ ...FILL, id: who(n), name, run: `lent ${n}`, tapes: ['tape'] }, `lent ${n}`);
+	for (const [n, name] of [
+		[310, 'KEEPS'],
+		[311, 'ENDS'],
+		[312, 'SHARES'],
+	] as const)
+		await lent(n, name);
+	const since = (table: string, days: number, which: string) =>
+		query(`update ${schema}.${table} set seen = now() - interval '${days} days' where ${which}`);
+	await since('names', 9, `name in ('KEEPS', 'ENDS', 'SHARES')`);
+	await since('shared', 6, `code = 'lent 310'`);
+	await since('shared', 8, `code = 'lent 311'`);
+	same(await store.shared('lent 311'), null, 'in a preview a shared run is gone after a week');
+	await put('old:5', who(304), 700, '', make(stage));
+	const sharers = await query(`select name, code from ${schema}.names left join ${schema}.shared using (runner)
+		where name in ('KEEPS', 'ENDS', 'SHARES') order by name`);
+	same(
+		sharers,
+		[
+			{ name: 'KEEPS', code: 'lent 310' },
+			{ name: 'SHARES', code: 'lent 312' },
+		],
+		'the name of who shares a run is kept without any board, and no longer than that',
+	);
+	await tryFull(store, async left => {
+		await store.forget(FILL.id);
+		const { bytes } = await store.shares();
+		await store.share({ ...FILL, tapes: ['tape'] }, 'fill');
+		await query(`update ${schema}.shared set bytes = ${store.room - bytes - left} where code = 'fill'`);
+	});
+	await store.forget(FILL.id);
+
+	// the next change: a column that is missing, which eight find out at once
+	class Next extends PostgresStore {
+		protected override steps() {
+			return [...super.steps(), [this.sql`alter table ${this.tables.names} add column colour text default 'red'`]];
+		}
+		async colours() {
+			return (await this.ask(this.sql`select distinct colour from ${this.tables.names}`))[0];
+		}
+	}
+	const next = make(stage, Next) as Next;
+	const colours = await Promise.all(Array.from({ length: 8 }, () => next.colours()));
+	same(colours, Array(8).fill([{ colour: 'red' }]), 'eight at once find a column missing, and add it');
+	const taken = await query(`select step from ${schema}.steps order by step`);
+	same(
+		taken.map(t => t.step),
+		[1, 2, 3],
+		'each step has been taken once',
+	);
+	await lent(313, 'BEFORE');
+	await put('old:6', who(313), 700, 'BEFORE');
+	same((await store.shares(who(313))).total, 1, 'and a server from before that goes on as it did');
+	await store.forget(who(313));
+
 	const asked = await query(`select * from ${schema}.asked`);
 	ok(asked.length > 0 && !JSON.stringify(asked).includes('10.1.'), 'no address is kept as it is');
-	await query(`update ${schema}.asked set minute = minute - 2`);
+	await query(`update ${schema}.asked set minute = (extract(epoch from now()) / 60)::int - 3`);
 	await make(stage).allow('10.1.9.9', 'read', 9);
 	same(
 		(await query(`select * from ${schema}.asked`)).length,
@@ -766,17 +1049,143 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 	same(turns, [true, true, false, false, true, false, true, true], 'each minute is counted by itself');
 }
 
+/** The last commit whose server made its tables without counting the steps: what runs for everyone before race links do. */
+const BEFORE = 'd9e81bf';
+
+/** The server from before race links: its database as it left it, and both of them at work on it. */
+async function tryHistory(url: string, query: Query) {
+	const file = path.join(ROOT, `build/store-before-${process.pid}.ts`);
+	let Before: typeof PostgresStore;
+	try {
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, execFileSync('git', ['show', `${BEFORE}:server/store.ts`], { cwd: ROOT }));
+		({ PostgresStore: Before } = await import(file));
+	} finally {
+		fs.rmSync(file, { force: true });
+	}
+	// production, where shared runs stay
+	const schema = 'redline_production';
+	const old = new Before(url, 'production');
+	const who = (n: number) => n.toString(16).padStart(16, 'e');
+	let made = 0;
+	const run = (on: string, n: number, ms: number, name = '') => {
+		return { on, id: who(n), ms, run: `run ${++made}`, name, tapes: [`tape ${ms}`], splits: [ms] };
+	};
+	const first = run('a:1', 1, 500, 'ANN');
+	await old.judge(first);
+	await old.judge(run('a:1', 2, 600, 'BOB'));
+	await old.judge(run('b:1', 2, 700, 'BOB'));
+	await old.allow('10.0.0.1', 'run', 9);
+	const all = () =>
+		Promise.all(
+			['boards', 'names', 'bests', 'sent', 'asked'].map(t => query(`select * from ${schema}.${t} t order by t::text`)),
+		);
+	const before = JSON.stringify(await all());
+	const reading = new PostgresStore(url, 'production');
+	same((await reading.board('a:1', 9)).total, 2, 'the boards of the server from before are read as they are');
+	const tables = async () => (await query(`select tablename from pg_tables where schemaname = '${schema}'`)).length;
+	same(await tables(), 5, 'which changes nothing');
+
+	// eight new servers find out at once that there is more to have, while the old one goes on
+	const news = Array.from({ length: 8 }, () => new PostgresStore(url, 'production'));
+	const missing = await Promise.all([...news.map(s => s.shared('x')), old.rank('a:1', who(2))]);
+	same([missing.slice(0, 8), (missing[8] as any).rank], [Array(8).fill(null), 2], 'eight new ones add what is missing');
+	same(await tables(), 7, 'two tables');
+	same(JSON.stringify(await all()), before, 'and everything that was there is as it was');
+	const [store] = news;
+	same(
+		(await store.judge(first)) !== 'copied' && (await store.rank('a:1', who(1))).best,
+		500,
+		'and goes on from there',
+	);
+
+	// the old one on the new tables
+	const shared = { ...run('a:1', 1, 900, 'ANN'), run: 'shared' };
+	await store.share(shared, 'ann');
+	await store.share(run('a:1', 3, 901, 'CAT'), 'cat');
+	same(await old.judge(run('a:1', 3, 450, 'CATO')), { rank: 1, best: 450, total: 3 }, 'the old one judges');
+	same((await store.shared('cat'))?.name, 'CATO', 'and what it calls a runner counts for what they share');
+	await old.rename(who(1), 'ANNA');
+	same((await store.shared('ann'))?.name, 'ANNA', 'so does what it renames them');
+	same(
+		[(await old.board('a:1', 9)).total, (await old.tapes('a:1', who(3), 450))?.tapes],
+		[3, ['tape 450']],
+		'it reads',
+	);
+	const day = { minutes: 1440, times: 7 };
+	await store.allow('10.0.0.2', 'shared', 9, day);
+	await new Before(url, 'production').allow('10.0.0.2', 'read', 9);
+	same(await store.allow('10.0.0.2', 'shared', 9, day), false, 'it leaves alone what is counted by the day');
+	await old.forget(who(1));
+	same(await store.shared('ann'), null, 'and when it forgets a runner, what they have shared is gone as well');
+
+	// more than a year
+	await query(`update ${schema}.shared set seen = now() - interval '400 days'`);
+	await query(`update ${schema}.names set seen = now() - interval '400 days'`);
+	await query(`update ${schema}.boards set seen = now() - interval '400 days' where board <> 'b:1'`);
+	await new PostgresStore(url, 'production').judge(run('b:1', 4, 800));
+	same((await query(`select board from ${schema}.boards`)).length, 1, 'boards that nobody runs on end');
+	same((await store.shared('cat'))?.name, 'CATO', 'but not a shared run in production, or the name of its runner');
+	await query(`drop schema ${schema} cascade`);
+
+	// and the other way round: a new database that the old one is the first to use, and the new one
+	await new Before(url, 'trial_a').judge(first);
+	await new PostgresStore(url, 'trial_a').share(run('a:1', 1, 900), 'a');
+	await new PostgresStore(url, 'trial_b').judge(first);
+	same((await new Before(url, 'trial_b').board('a:1', 9)).total, 1, 'either may be the first to use a database');
+}
+
+/** tools/board, on the boards of development. */
+async function tryTool(url: string) {
+	const store = new PostgresStore(url, 'dev');
+	const handle = server(store);
+	const { token, id } = newRunner();
+	const body = { token, name: 'ANN', board: level!.id, rev, tapes: [text(slow.tape)] };
+	const { code } = (await ask(handle, 'share', body)).said;
+	const [, board] = [(await ask(handle, 'run', { ...body, tapes: [text(fast)] })).status, level!.id];
+	const other = (await ask(handle, 'share', { ...body, tapes: [text(fast)] })).said.code;
+	// with postgres.ts it finds the database of this process
+	const args = ['--import', path.join(ROOT, 'tools/lib/postgres.ts'), path.join(ROOT, 'tools/board')];
+	const tool = (...what: string[]) =>
+		new Promise<string>(done => {
+			const env = { ...process.env, DATABASE_URL: url };
+			execFile(process.execPath, [...args, ...what], { env }, (_, out, err) => done(out + err));
+		});
+	const says = async (what: string[], wanted: RegExp[], why: string) => {
+		const said = await tool(...what);
+		const missing = wanted.filter(w => !w.test(said));
+		ok(!missing.length, missing.length ? `${why}: no ${missing.join()} in ${said}` : why);
+	};
+	await says([board], [/1 runners/, /ANN/], 'tools/board shows a board');
+	const mine = [/^ANN$/m, /1 of 1 {2}tape/, new RegExp(code), new RegExp(other), /shares 2 runs, 0\.0 MB/];
+	await says(['show', id], mine, 'a runner, with what they share');
+	await says(['shared'], [new RegExp(`${code}.* ${id} {2}ANN`), /shares 2 runs, 0\.0 of 50 MB/], 'all that is shared');
+	await says(['unshare', code], [/ENDED/], 'and ends one shared run');
+	same([await store.shared(code), (await store.shared(other))?.ms], [null, fastest], 'and no other');
+	await says(['unshare', code], [/no run/], 'which it can do once');
+	await says(['remove', id], [/REMOVED/], 'it removes a runner');
+	same([await store.shared(other), (await store.rank(boardKey(board), id)).rank], [null, 0], 'wholly');
+}
+
 const local = await openPostgres();
 try {
 	tryNames();
 	// by itself, because it measures time
 	await tryAway();
 	await tryWeb();
-	await tryStore(new MemoryStore());
+	const memory = new MemoryStore();
+	await tryStore(memory);
+	await tryFull(memory, async left => {
+		await memory.forget(FILL.id);
+		const { bytes } = await memory.shares();
+		await memory.share({ ...FILL, tapes: ['x'.repeat(memory.room - bytes - left)] }, 'fill');
+	});
 	await tryClient();
 	console.log('  on Postgres:');
 	const look: Query = async text => (await local.db.query(text)).rows as Record<string, any>[];
-	await tryPostgres(stage => new PostgresStore(local.url, stage), 'preview', look);
+	await tryPostgres((stage, kind = PostgresStore) => new kind(local.url, stage), 'preview', look);
+	await tryHistory(local.url, look);
+	await tryTool(local.url);
 	if (process.argv.includes('neon')) {
 		const url = process.env.DATABASE_URL;
 		if (!url) throw new Error('neon needs DATABASE_URL');
@@ -790,7 +1199,7 @@ try {
 				throw new Error(`Neon refused: ${e.code ?? 'no answer'}`);
 			});
 		try {
-			await tryPostgres(name => new PostgresStore(url, name), stage, query);
+			await tryPostgres((name, kind = PostgresStore) => new kind(url, name), stage, query);
 		} finally {
 			await query(`drop schema if exists redline_${stage} cascade`);
 			const kept = await query(`select nspname from pg_namespace where nspname = 'redline_${stage}'`);
@@ -801,6 +1210,7 @@ try {
 	failed++;
 	console.log(`  FAIL  ${e instanceof Error ? e.stack : e}`);
 }
+ok(!/[0-9a-f]{16}|RUNNER/.test(logged.join()), `no runner is in the log: ${new Set(logged).size} kinds of lines`);
 await local.close();
 const where = `in memory and on Postgres${process.argv.includes('neon') ? ', here and at Neon' : ''}`;
 console.log(`SERVER            ${failed ? `${failed} FAILED,` : 'ok '} ${passed + failed} checks, ${where}`);
