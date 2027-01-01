@@ -1,5 +1,6 @@
 import type { App, Pilot } from './game/app.ts';
 import { LEVELS, SERIES } from './levels/index.ts';
+import { runOf } from './game/places.ts';
 import { save, settings } from './game/settings.ts';
 import { isRushed, isWorking } from './game/work.ts';
 import { autoplay } from './sim/autoplay.ts';
@@ -9,12 +10,12 @@ import { Session } from './sim/session.ts';
 import { TapeReader } from './sim/tape.ts';
 import { playSeries } from './sim/verify.ts';
 
-/** The autopilot's tapes of some levels, each starting with the flow left from the one before. */
-function record(levels: readonly (typeof LEVELS)[number][]) {
+/** The autopilot's tapes of some levels, each starting with the flow left from the one before, maybe with falls. */
+function record(levels: readonly (typeof LEVELS)[number][], falls = false) {
 	let flow = 0;
 	return levels.map(info => {
 		const session = new Session(info, silent, { flow });
-		const { won, tape } = autoplay(info, false, session);
+		const { won, tape } = autoplay(info, falls, session);
 		if (!won) throw new Error(`the autopilot does not get through ${info.id} with flow ${flow}`);
 		flow = session.flowLeft;
 		return tape;
@@ -44,6 +45,29 @@ export function expose(app: App, heard: Promise<void>) {
 			const next = () => (n-- > 0 ? requestAnimationFrame(next) : done());
 			next();
 		});
+	/** Have the autopilot's tapes of these levels played, as fast as the machine can. `start` chooses them in the game. */
+	const through = async (
+		levels: readonly (typeof LEVELS)[number][],
+		start: () => Promise<void>,
+		falls = false,
+		stop: (game: App) => boolean = () => false,
+	): Promise<number> => {
+		const tapes = record(levels, falls);
+		stage.renderer.setAnimationLoop(null);
+		app.autopilot = false;
+		app.hire = session => follow(session, tapes[app.tour?.at ?? 0]);
+		await start();
+		while (app.mode !== 'result') {
+			app.advance(1 / 60);
+			// the next level of a series is built meanwhile
+			if (app.mode === 'win') await frames(1);
+			if (stop(app)) break;
+		}
+		app.hire = null;
+		if (app.mode === 'result') tools.roll();
+		else tools.draw();
+		return playSeries(levels, tapes)!.ms;
+	};
 	const tools = {
 		app,
 		settings,
@@ -71,24 +95,20 @@ export function expose(app: App, heard: Promise<void>) {
 		 * from its tapes, as fast as the machine can, and the run counts. Unlike fly(), it is kept and sent if
 		 * save.enabled. `stop` holds the picture at a moment on the way. Returns the official time that the tapes should give.
 		 */
-		async replay(board: string, stop: (game: App) => boolean = () => false): Promise<number> {
-			const series = SERIES.findIndex(s => `series:${s.id}` === board);
-			const levels = SERIES[series]?.levels ?? LEVELS.filter(l => l.id === board);
-			const tapes = record(levels);
-			stage.renderer.setAnimationLoop(null);
-			app.autopilot = false;
-			app.hire = session => follow(session, tapes[app.tour?.at ?? 0]);
-			await (series >= 0 ? app.playSeries(series) : app.play(LEVELS.indexOf(levels[0])));
-			while (app.mode !== 'result') {
-				app.advance(1 / 60);
-				// the next level of a series is built meanwhile
-				if (app.mode === 'win') await frames(1);
-				if (stop(app)) break;
-			}
-			app.hire = null;
-			if (app.mode === 'result') tools.roll();
-			else tools.draw();
-			return playSeries(levels, tapes)!.ms;
+		async replay(board: string, stop?: (game: App) => boolean): Promise<number> {
+			const { series, level } = runOf(board)!;
+			const levels = level === undefined ? SERIES[series!].levels : [LEVELS[level]];
+			return through(levels, () => (level === undefined ? app.playSeries(series!) : app.play(level)), false, stop);
+		},
+		/** The same for what is being run now, from its start, against the same runner. `falls`: one at each checkpoint. */
+		async again(falls = false, stop?: (game: App) => boolean): Promise<number> {
+			const { tour, levelIndex } = app;
+			const start = async () => {
+				app.restart();
+				do await frames(2);
+				while (app.mode !== 'play');
+			};
+			return through(tour?.levels ?? [LEVELS[levelIndex]], start, falls, stop);
 		},
 		/** Draw one frame, from the runner's eyes or from a place given relative to the runner. */
 		draw(from?: [number, number, number], to: [number, number, number] = [0, 1, 0]) {

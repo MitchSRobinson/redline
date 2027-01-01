@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phase 1 is built, and waits for a preview deployment, the owner's play test and a yes to a slightly longer loading time. Nothing of the later phases has been started.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 are built. Both wait for a preview deployment and the owner's play test, and phase 1 for a yes to a slightly longer loading time. Nothing of the later phases has been started.
 
 ## Goals
 
@@ -63,7 +63,22 @@ Next.js replaces the Vite page, the development server and the hand-made Vercel 
 
 ### Phase 2: race links
 
-**State:** the addresses inside the game are built. Opening `/play/<level>` or `/series/<series>/run`, also by a reload or with Forward, runs it from its start. Only the title is offered to search engines: the other pages look the same to them. Back was tried in Chrome only, and that fullscreen and the mouse survive it needs a person. Sharing and the page of a race come next.
+**State:** built on the branch `race-links`, which comes after `menu-feel`. The checks cover all of it, the cases below included, in Chrome and with the boards in memory and on a Postgres of their own. Still to do, on a preview deployment and by a person:
+
+- Paste a link into real chat apps. If Vercel protects previews with its own sign-in, they cannot see the page there, and this has to be tried with the protection off.
+- Open one on a real phone: sound with the first press, the share sheet, Back.
+- Whether pages that are kept really go at once on Vercel when a runner takes another name or is forgotten. Here they do.
+- Back was tried in Chrome only, and that fullscreen and the mouse survive it needs a person.
+
+Opening `/play/<level>` or `/series/<series>/run`, also by a reload or with Forward, runs it from its start. Only the title is offered to search engines: the other pages look the same to them.
+
+Different from what was planned, or worth knowing:
+
+- The page of a run that is gone says so with status 200 and not 404. For a 404 Next.js sends a page of its own without the game in it. It is kept out of search engines all the same.
+- A time run through a link on a level that is not open is kept and sent like any other, with its medal. It does not count as finished, so it opens nothing.
+- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. Codes that check themselves, and a limit for each server, keep made-up links from waking the database.
+- The picture of a race is drawn with its own small copy of the font as TTF, and a small cut of the runner, since Next.js reads no WOFF2. It has about 220 KB.
+- The code has grown to 538 KB, and stays below the limit of 545.
 
 - After a run, the player can share it. Use the device's share sheet where there is one, and copy the link otherwise.
 - The link leads to a page that names the runner, the level and the time, and starts the race with one press. This must work for somebody who has never played.

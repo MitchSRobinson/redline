@@ -8,7 +8,7 @@ There is no engine, and the game itself has no UI framework. Next.js serves the 
 |---|---|
 | `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, that V8 and JavaScriptCore play every run alike, and that going through the menus never holds up the picture. A minute or two. |
 | `tools/check 3` | The same for level 3 only, without the controls. 6 s. |
-| `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, in `build/look/`. `--half` for a half-screen window. |
+| `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, and of links to shared runs, in `build/look/`. `--half` for a half-screen window. |
 | `tools/look 3 2,5.5` | Pictures of level 3 at 2 and 5.5 seconds. `--webgl` for the fallback renderer, `--phone` for a phone, played with fingers. |
 | `tools/look --all` | Every level at 4 seconds, as one sheet for each renderer. |
 | `tools/play` | Play it: serves the latest code at http://localhost:8060, with boards that last until you stop it. If that port is taken, the next one. |
@@ -25,7 +25,9 @@ A change is finished when `tools/check` says ALL GOOD and, if it is visible, you
 app/(game)/       the page around the game: layout.tsx (head, picture, interface), cover.tsx (the loading page), early.ts
                   (runs before anything else is here), start.tsx (starts src/main.ts), once.tsx (what React leaves to the
                   game), [[...where]]/page.tsx (a page for each address), about.ts (what a page tells search engines and
-                  chat apps). Pages without the game get a group of their own, with a layout of its own
+                  chat apps), race/ (the page of a shared run and its picture, with the font and the runner for that).
+                  Pages without the game get a group of their own, with a layout of its own
+app/global-error.tsx  for when a page cannot be made: a shared run while the database is away
 app/api/          hands every question to server/
 next.config.ts    one copy of three, and what Next.js should leave alone
 src/main.ts       starts everything behind the loading page
@@ -48,14 +50,15 @@ src/view/         what you see. shading.ts is the look every surface shares; wor
                   seen from outside), replay.ts (films), guide_line.ts (Q), shards.ts, streaks.ts
 src/audio/        audio.ts plays what happens, mixer.ts the music
 src/ui/           DOM and CSS over the canvas. hud.ts and touch.ts in play. menu.ts moves through the screens, which are
-                  levels.ts, board.ts, result.ts, pause.ts and settings_page.ts. The loading page is cover.html,
+                  levels.ts, board.ts, result.ts, pause.ts and settings_page.ts. share.ts gives links away. The loading page is cover.html,
                   cover.css and cover.ts. frame.html is what is always there: the logo, the canvas and the box for all this
 server/           handler.ts (the questions a client may ask), store.ts (Postgres, at Neon), memory.ts (the same for development),
                   boards.ts (chooses between them, and raceOf() reads a shared run for a page), names.ts
 public/           what is downloaded as it is: ghosts, light, models, audio, fonts
 tools/            also make_models.py (Blender) and make_audio.py, which generate public/models and public/audio.
                   lib/ has the parts of tools/check (moves.ts, levels.ts, server.ts, engines.mjs, drawing.mjs, controls.mjs,
-                  menus.mjs) and of tools/bake, and site.ts, which builds and serves the game for all of them
+                  menus.mjs) and of tools/bake, site.ts, which builds and serves the game for all of them, and shared.ts,
+                  the shared runs that each of those servers has from the start
 build/, .next/    output, ignored by git
 ```
 
@@ -63,9 +66,10 @@ build/, .next/    output, ignored by git
 
 - **Two halves:** `src/sim/` runs in fixed steps of 1/120 s and knows nothing of the screen, so Node can play a level in milliseconds. `src/view/` only reads it, once a frame. The simulation reports what happens through `Host` (sounds, debris, words) and `Player.did` (every step, jump and trick); `App`, `RunnerView` and `Audio` react.
 - **The page:** React renders `app/(game)/` once, on the server. The loading page, the canvas and `#ui` are boxes it never looks into again (`once.tsx`), so the game may do there what it likes. Everything the page needs before the game is here is in the page itself. Addresses of files and of the API start with `/`, because a page may lie deeper.
-- **Addresses:** every screen has one, listed in `places.ts`: `/series/air`, `/series/air/run`, `/play/wire`, `/play/wire/board`, `/settings`. The page that somebody arrives on decides where the game opens: `App.arrive()`. From then on the game goes where it likes and calls `moved()`, and `trail.ts` makes the browser's history agree: one entry for each step of the way from the title (`Menu.way`). Back does what BACK on the screen does. Forward and a reload go to the address again, where a level starts from its beginning. Next.js must not hear of any of this, or it would fetch the page of each address: no `<Link>` and no router inside the game.
+- **Addresses:** every screen has one, listed in `places.ts`: `/series/air`, `/series/air/run`, `/play/wire`, `/play/wire/board`, `/settings`, `/race/<code>`. The page that somebody arrives on decides where the game opens: `App.arrive()`. From then on the game goes where it likes and calls `moved()`, and `trail.ts` makes the browser's history agree: one entry for each step of the way from the title (`Menu.way`). Back does what BACK on the screen does. Forward and a reload go to the address again, where a level starts from its beginning. Next.js must not hear of any of this, or it would fetch the page of each address: no `<Link>` and no router inside the game.
 - **The server:** `app/api/` gives a request to `server/handler.ts` and its answer back as it is. `DATABASE_URL` names the boards' Postgres. Without it development has boards in memory, and a published game has none. The tools ask for memory with `REDLINE_BOARDS`, whatever the environment says.
-- **Shared runs:** `/api/share` keeps any finished run under a code made up for it, apart from the boards, until its runner is forgotten. Whatever shows one and is kept has to hear of `store.changed`.
+- **Shared runs:** `/api/share` keeps any finished run under a code made up for it, apart from the boards, until its runner is forgotten. Whatever shows one and is kept has to hear of `store.changed`: that is how a new name or FORGET ME gets to the page.
+- **Race pages:** `/race/<code>` is made when it is first asked for and then kept, an hour at most, so that links do not wake the database. Codes end in letters that follow from the others, so made-up ones never get that far, and `raceOf()` limits the rest. The whole run is in the page as JSON: the game asks for nothing, also with ONLINE off. A name there is text from a stranger: `escaped()` in HTML, `\u003c` in the JSON, `textContent` in the game. `App.answer()` starts the race, also on a level that is not open. What is run there is kept with `visit`, and does not count as finished. Only the page of a run knows the run, so the game loads the page again when Forward leads to another one. `redline.again()` has the autopilot race.
 - **The database** changes in numbered steps, which a server takes when it finds a table or a column missing: `steps()` in `store.ts`. Servers from before go on using it, so a step only adds. The check also lets the old server work on the new tables.
 - **Downloads:** `three` and its parts lead to its source files, which Turbopack trims better than the ready-made ones, and the game comes in one `import()` (`src/game/all.ts`). Both matter: together 40 KB. `tools/deploy --build` has a limit for all of the code. The game must not get into `app/`'s own files, which pages without it would load too.
 - **Time:** the world runs on `level.clock` (`world.wtime` in shaders), which advances only while the runner moves. Whatever moves in the world must be a function of it.

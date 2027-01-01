@@ -1,6 +1,7 @@
 import { LEVELS, SERIES } from '../levels/index.ts';
 import { type Medal, goalsOf, goalsOfSeries, medalFor } from '../levels/medals.ts';
 import { revOf, revOfAll } from '../sim/verify.ts';
+import { runOf } from './places.ts';
 import { save, settings } from './settings.ts';
 
 /**
@@ -16,6 +17,8 @@ export interface RecordOf {
 	splits?: number[];
 	/** The server has judged it. */
 	sent?: boolean;
+	/** It was run through somebody's link while the series was not open. So the level does not count as finished. */
+	visit?: boolean;
 }
 
 /** Levels finished in a series before the next series opens. */
@@ -55,7 +58,8 @@ function read(): Record<string, RecordOf> {
 export function loadRecords() {
 	records = Object.fromEntries(Object.entries(read()).filter(([b, r]) => revs.has(b) && r?.ms > 0));
 	for (const [board, { rev }] of Object.entries(records)) seen.set(board, rev);
-	settings.finished = [...new Set([...settings.finished, ...Object.keys(records)])];
+	const finished = Object.keys(records).filter(b => !records[b].visit);
+	settings.finished = [...new Set([...settings.finished, ...finished])];
 }
 
 /** The best run on a board, if it was run on the level as it is now. */
@@ -68,7 +72,8 @@ export function record(board: string): RecordOf | null {
 export function keep(board: string, ms: number, tapes: readonly Uint8Array[], splits?: number[]): boolean {
 	const old = record(board);
 	if (old && old.ms <= ms) return false;
-	const mine: RecordOf = { ms, rev: revOfBoard(board), ...(splits && { splits }) };
+	const visit = !isOpen(runOf(board)!.series!);
+	const mine: RecordOf = { ms, rev: revOfBoard(board), ...(splits && { splits }), ...(visit && { visit }) };
 	records[board] = mine;
 	const proof: Tapes = { rev: mine.rev, ms, tapes: tapes.map(toText) };
 	fresh.set(board, proof);

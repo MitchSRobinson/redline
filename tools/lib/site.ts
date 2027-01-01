@@ -28,17 +28,25 @@ export function build(folder: string, { alone = false, readable = false } = {}) 
 	if (status !== 0) throw new Error(`the game does not build:\n${stdout}${stderr}`);
 }
 
+/** For a server whose boards in memory are to have shared runs from the start: see there. */
+const SHARED = ['--import', path.join(import.meta.dirname, 'shared.ts')];
+
 /** Serve what is in a folder. `boards` is "memory", or nothing for a server that has none. */
-export const serve = (folder: string, boards = 'memory') =>
-	start([NEXT, 'start', '-H', '127.0.0.1', '-p', '0'], ROOT, { REDLINE_DIST: folder, REDLINE_BOARDS: boards });
+export const serve = (folder: string, boards: Boards = 'memory') =>
+	start([...(boards ? SHARED : []), NEXT, 'start', '-H', '127.0.0.1', '-p', '0'], ROOT, {
+		REDLINE_DIST: folder,
+		REDLINE_BOARDS: boards,
+	});
+type Boards = 'memory' | '';
 
 /** The same far from the project and its node_modules, as it will be up there: what was left behind is missing now. */
-export function serveAlone(folder: string, boards = 'memory') {
+export function serveAlone(folder: string, boards: Boards = 'memory', more: Record<string, string> = {}) {
 	const away = fs.mkdtempSync(path.join(os.tmpdir(), 'redline-'));
 	process.on('exit', () => fs.rmSync(away, { recursive: true, force: true }));
 	fs.cpSync(path.join(ROOT, folder, 'standalone'), away, { recursive: true, verbatimSymlinks: true });
 	fs.cpSync(path.join(ROOT, folder, 'static'), path.join(away, folder, 'static'), { recursive: true });
-	return start(['server.js'], away, { HOSTNAME: '127.0.0.1', PORT: '0', REDLINE_BOARDS: boards });
+	const args = [...(boards ? SHARED : []), 'server.js'];
+	return start(args, away, { HOSTNAME: '127.0.0.1', PORT: '0', REDLINE_BOARDS: boards, ...more });
 }
 
 /** Resolves when the server answers. */

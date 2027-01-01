@@ -3,10 +3,11 @@ import { TIMES } from '../levels/times.ts';
 import type { LevelInfo } from '../levels/series.ts';
 import { Run } from '../sim/run.ts';
 import { playSeries } from '../sim/verify.ts';
-import type { Row } from './api.ts';
+import type { Row, SharedRun } from './api.ts';
 import { get } from './get.ts';
-import { type Standings, boardOf, tapesBehind } from './online.ts';
-import { record, seriesBoard, tapesOf } from './records.ts';
+import { type Standings, boardOf, myId, tapesBehind } from './online.ts';
+import { type Place, runOf } from './places.ts';
+import { fromText, record, revOfBoard, seriesBoard, tapesOf } from './records.ts';
 import { save, settings } from './settings.ts';
 
 /**
@@ -154,11 +155,42 @@ export function bestOfSeries(series: number): Rival[] | null {
 	return mine && play(`${board} ${mine.rev} ${mine.ms}`, 'BEST', SERIES[series].levels, () => tapesOf(board));
 }
 
+/** The levels behind a board. */
+function levelsOf(board: string): readonly LevelInfo[] {
+	const { series, level } = runOf(board)!;
+	return level === undefined ? SERIES[series!].levels : [LEVELS[level]];
+}
+/** What a result says of whom you raced: YOU BEAT YOURSELF. */
+const called = ({ id, name }: { id: string; name: string }) => (id === myId() ? 'YOURSELF' : name);
+
 /** Whoever is behind a row of a board, level by level. Null if their tapes cannot be had. */
 export async function behind(board: string, row: Row): Promise<Rival[] | null> {
 	const tapes = await tapesBehind(board, row);
-	const levels = SERIES.find((_, i) => seriesBoard(i) === board)?.levels ?? LEVELS.filter(l => l.id === board);
-	return tapes && play(`${board} ${row.id} ${row.ms}`, row.name, levels, () => tapes);
+	return tapes && play(`${board} ${row.id} ${row.ms}`, called(row), levelsOf(board), () => tapes);
+}
+
+/** A shared run that somebody came here to race. */
+export interface Challenge {
+	code: string;
+	/** Its address, and the level or series it is about. */
+	place: Place;
+	/** Its runner, level by level. Null if the level has changed since: the run does not work there any more. */
+	rivals: Rival[] | null;
+}
+
+/**
+ * The shared run that this page was made for: it is in the page, so that nothing has to be asked for. Null if it is gone,
+ * and undefined on a page that is about something else.
+ */
+export function challenge(): Challenge | null | undefined {
+	const text = document.getElementById('race')?.textContent;
+	const run = text && (JSON.parse(text) as SharedRun | null);
+	if (!run) return text ? null : undefined;
+	const { code, board, name, tapes } = run;
+	const place: Place = { ...runOf(board), at: 'race', code, name };
+	const same = run.rev === revOfBoard(board);
+	const rivals = same ? play(`${board} ${code}`, called(run), levelsOf(board), () => tapes.map(fromText)) : null;
+	return { code, place, rivals };
 }
 
 function topOf(level: number): Rival | null {

@@ -169,6 +169,45 @@ b {
 	display: flex;
 	flex-direction: column;
 }
+/* whose run it is, on the page of a shared one: in place of the creed */
+#cover .race {
+	margin-top: calc(var(--u) * 2.6);
+	font-size: calc(var(--u) * 4);
+	line-height: 1.1;
+	white-space: nowrap;
+}
+#cover .race .name {
+	font-weight: 900;
+	font-size: calc(var(--u) * min(13, 130 / var(--letters, 4)));
+	line-height: 0.95;
+}
+#cover .race .red {
+	font-size: 1.9em;
+}
+#cover .race .why {
+	max-width: calc(var(--u) * 52);
+	margin-top: 0.4em;
+	font-size: calc(var(--u) * 3);
+	white-space: normal;
+}
+#cover.told .text {
+	top: calc(var(--u) * 6);
+	bottom: calc(var(--u) * 4);
+}
+.told #go {
+	gap: calc(var(--u) * 1.4);
+}
+.told .slab {
+	font-size: calc(var(--u) * 8);
+}
+.told .slab.small {
+	font-size: calc(var(--u) * 4);
+}
+#cover.told dl {
+	font-size: calc(var(--u) * 2.3);
+	gap: calc(var(--u) * 0.8) calc(var(--u) * 2);
+	margin-top: calc(var(--u) * 2.6);
+}
 #cover dl {
 	display: grid;
 	grid-template-columns: max-content max-content;
@@ -292,6 +331,35 @@ b {
 		top: calc(var(--u) * 6);
 		bottom: calc(var(--u) * 4);
 	}
+	#cover.told .text {
+		top: 16px;
+		bottom: 12px;
+	}
+	.told .logo {
+		height: 38px;
+	}
+	#cover .race {
+		margin-top: 12px;
+		font-size: 14px;
+	}
+	#cover .race .name {
+		font-size: min(42px, 62vw / var(--letters, 4));
+	}
+	#cover .race .why {
+		max-width: 38vw;
+		font-size: 13px;
+	}
+	#cover.told dl {
+		margin-top: 12px;
+		font-size: 12px;
+		gap: 5px 10px;
+	}
+	.told .slab {
+		font-size: 36px;
+	}
+	#cover.told small {
+		margin-top: 8px;
+	}
 }
 @media (orientation: portrait) {
 	#cover img {
@@ -315,6 +383,26 @@ b {
 		gap: calc(2.6 * var(--w)) calc(4 * var(--w));
 		margin-top: calc(8 * var(--w));
 	}
+	#cover .race {
+		margin-top: calc(4 * var(--w));
+		font-size: calc(4.6 * var(--w));
+	}
+	#cover .race .name {
+		font-size: calc(var(--w) * min(15, 170 / var(--letters, 4)));
+	}
+	#cover .race .why {
+		max-width: calc(86 * var(--w));
+		font-size: calc(3.9 * var(--w));
+	}
+	#cover.told .text {
+		top: 45dvh;
+		bottom: max(20px, env(safe-area-inset-bottom));
+	}
+	#cover.told dl {
+		margin-top: calc(5 * var(--w));
+		font-size: calc(3.8 * var(--w));
+		gap: calc(1.5 * var(--w)) calc(4 * var(--w));
+	}
 	#state {
 		font-size: calc(30 * var(--w));
 	}
@@ -322,11 +410,29 @@ b {
 		font-size: calc(5 * var(--w));
 		max-width: calc(86 * var(--w));
 	}
-	.slab {
+	.slab,
+	.told .slab {
 		font-size: calc(15 * var(--w));
 	}
 	.slab.small {
 		font-size: calc(7 * var(--w));
+	}
+	/* with a keyboard there is more to say, and a window is less tall than a phone */
+	:root:not([data-device='touch']) .told .logo {
+		height: calc(12 * var(--w));
+	}
+	:root:not([data-device='touch']) #cover .race {
+		margin-top: calc(2.4 * var(--w));
+	}
+	:root:not([data-device='touch']) #cover.told dl {
+		margin-top: calc(3.6 * var(--w));
+		gap: calc(1 * var(--w)) calc(4 * var(--w));
+	}
+	:root:not([data-device='touch']) .told .slab {
+		font-size: calc(9 * var(--w));
+	}
+	:root:not([data-device='touch']) .told .slab.small {
+		font-size: calc(6 * var(--w));
 	}
 }
 @media (prefers-reduced-motion: reduce) {

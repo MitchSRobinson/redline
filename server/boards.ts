@@ -1,5 +1,5 @@
 import { revalidatePath } from 'next/cache';
-import { sharedRun } from './handler.ts';
+import { isCode, sharedRun } from './handler.ts';
 import { MemoryStore } from './memory.ts';
 import { Away, type Store, storeFrom } from './store.ts';
 
@@ -18,18 +18,30 @@ export const store: Store | null =
 		? memory()
 		: (storeFrom(process.env) ?? (process.env.NODE_ENV === 'development' ? memory() : null));
 
-// so the page of a race can be kept until then. tools/board is another program and cannot say so: see its top
+// The page of a race and its picture are kept until then. tools/board is another program and cannot say so: see its top
 if (store) {
 	store.changed = codes => {
-		for (const code of codes) revalidatePath(`/race/${code}`);
+		for (const code of codes) for (const page of ['', '/picture.png']) revalidatePath(`/race/${code}${page}`);
 	};
 }
 
+/** Links to nothing that this server looks up within a minute: pages are not told whose address it is that asks. */
+const MISSES = 60;
+let misses = 0;
+let minute = 0;
+
 /**
  * The shared run behind a race link, for the server to put into its page. Null: nobody shares one by this code, or no
- * longer. Throws if there is no database or it does not answer, which is no reason to remember that there is no run.
+ * longer. Throws if that cannot be said now, which is no reason to remember that there is no run.
  */
 export async function raceOf(code: string) {
+	if (!isCode(code)) return null;
 	if (!store) throw new Away('there is none');
-	return sharedRun(store, code);
+	const now = Math.floor(Date.now() / 60_000);
+	if (now !== minute) misses = 0;
+	minute = now;
+	if (misses >= MISSES) throw new Away('too many ask for runs that are not there');
+	const run = await sharedRun(store, code);
+	if (!run) misses++;
+	return run;
 }

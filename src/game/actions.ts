@@ -49,6 +49,11 @@ export interface Result {
 	deaths: number;
 	topSpeed: number;
 	medal: Medal | null;
+	/** Whom they raced, if they chose someone. */
+	rival: { name: string; ms: number } | null;
+	/** What it takes to share it: the version of the level, and the tape of each. */
+	rev: string;
+	tapes: readonly Uint8Array[];
 	/** What the server says. It arrives later: App changes it here and calls menu.standingChanged(). */
 	standing: Standing;
 }

@@ -10,6 +10,7 @@ import { type Course, levelCourse, seriesCourse } from './course.ts';
 import { Figures, Flash } from './dom.ts';
 import { medalMark } from './medals.ts';
 import { type Around, type Row, type Screen } from './screen.ts';
+import { Share } from './share.ts';
 
 /** RED / LINE / RED / LINE before the result appears: how long, and how long each word. */
 const CHANT_TIME = 1.75;
@@ -27,6 +28,7 @@ export class ResultScreen implements Screen {
 	private page!: HTMLElement;
 	private r!: Result;
 	private course!: Course;
+	private share!: Share;
 	/** The series that this run has opened, or -1. */
 	private opened = -1;
 	/** The series the player knows to be open. */
@@ -46,6 +48,7 @@ export class ResultScreen implements Screen {
 	set(result: Result) {
 		this.r = result;
 		this.course = result.series ? seriesCourse(result.series.index) : levelCourse(result.level);
+		this.share = new Share(result, () => this.r === result && this.menu.refresh());
 		this.t = 0;
 		const known = this.known ?? SERIES.map(() => true);
 		this.opened = settings.allOpen ? -1 : SERIES.findIndex((_, i) => isOpen(i) && !known[i]);
@@ -74,6 +77,12 @@ export class ResultScreen implements Screen {
 		const { actions, r } = this;
 		const rows: Row[] = [
 			{ name: r.series ? 'RUN THEM AGAIN' : 'RUN IT AGAIN', run: () => actions.restart() },
+			{
+				name: r.rival ? 'SHARE BACK' : 'SHARE',
+				value: () => this.share.says,
+				run: () => void this.share.press(),
+				cls: 'share',
+			},
 			// the boards of a new version are not for this page: it has to be loaded again anyway
 			this.stale ? { name: 'RELOAD', run: () => location.reload() } : { name: 'BOARD', run: () => this.toBoard() },
 			{ name: 'MENU', run: () => actions.toMenu() },
@@ -81,7 +90,8 @@ export class ResultScreen implements Screen {
 		const next = r.level + 1;
 		if (next < LEVELS.length && isOpen(placeOf(next).series)) {
 			const same = placeOf(next).series === placeOf(r.level).series;
-			rows.unshift({ name: same ? 'NEXT LEVEL' : 'NEXT SERIES', run: () => actions.play(next) });
+			// whoever came to race somebody wants to go on with that
+			rows.splice(r.rival ? 2 : 0, 0, { name: same ? 'NEXT LEVEL' : 'NEXT SERIES', run: () => actions.play(next) });
 		}
 		return rows;
 	}
@@ -91,7 +101,10 @@ export class ResultScreen implements Screen {
 		const opened = SERIES[this.opened];
 		return `
 			<p class="replay">REPLAY</p>
-			${opened ? `<div class="news"><b class="red">NOW OPEN</b><b class="name">${opened.name}</b></div>` : ''}
+			<div class="news">
+				${r.rival ? '<b class="how red"></b><b class="name rival"></b><b class="by"></b>' : ''}
+				${opened ? `<b class="red">NOW OPEN</b><b class="name">${opened.name}</b>` : ''}
+			</div>
 			<p class="which"><b class="red">${course.parts ? '' : course.number}</b> <b>${course.name}</b>${course.parts ? ' <b class="red">SERIES RUN</b>' : ''}</p>
 			<div class="time ${r.newBest ? 'red' : ''}"></div>
 			${r.newBest ? '<b class="tag best">NEW BEST</b>' : ''}
@@ -113,7 +126,23 @@ export class ResultScreen implements Screen {
 			this.count.set(clock(this.r.ms));
 			page.classList.add('in', 'counted', 'stamped', 'still');
 		}
+		page.querySelector('.share .value')!.role = 'status';
 		this.drawStanding();
+		this.drawRace();
+	}
+
+	/** Who won, and by how much. */
+	private drawRace() {
+		const { rival, ms } = this.r;
+		if (!rival) return;
+		const d = ms - rival.ms;
+		const put = (cls: string, text: string) =>
+			(this.page.querySelector<HTMLElement>(`.news .${cls}`)!.textContent = text);
+		put('how', d < 0 ? 'YOU BEAT' : d > 0 ? 'YOU LOST TO' : 'A TIE WITH');
+		put('rival', rival.name);
+		put('by', d ? `BY ${seconds(Math.abs(d))}` : '');
+		const letters = rival.name.replaceAll(/[WM]/g, '$&.').length;
+		this.page.querySelector<HTMLElement>('.news')!.style.setProperty('--letters', String(letters));
 	}
 
 	private stats(): string {

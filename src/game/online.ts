@@ -1,4 +1,16 @@
-import type { Board, ForgetSent, NameKept, NameSent, Rank, Refusal, Row, RunJudged, RunSent, TapeSent } from './api.ts';
+import type {
+	Board,
+	ForgetSent,
+	NameKept,
+	NameSent,
+	Rank,
+	Refusal,
+	Row,
+	RunJudged,
+	RunSent,
+	RunShared,
+	TapeSent,
+} from './api.ts';
 import { forgetSent, fromText, markSent, record, revOfBoard, tapesOf, toText, unsent } from './records.ts';
 import { catchUp, save, settings, storeSettings } from './settings.ts';
 
@@ -42,7 +54,7 @@ let stored = false;
 /** FORGET ME is on its way: nothing else may leave until it has been answered. */
 let leaving = false;
 /** Runs on their way. */
-const sending = new Set<Promise<Standing>>();
+const sending = new Set<Promise<unknown>>();
 
 async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
 	// OFF means that nothing is sent, not even a question. Except this one
@@ -179,12 +191,15 @@ export async function tapesBehind(board: string, row: Row): Promise<Uint8Array[]
 const alone = <T>(mode: LockMode, what: () => Promise<T>): Promise<T> =>
 	navigator.locks ? navigator.locks.request('redline.runs', { mode }, what) : what();
 
-/** Send the best run on a board, if it has not been sent. */
-export function send(board: string): Promise<Standing> {
-	const run = alone('shared', () => deliver(board));
+/** Something of this runner's leaves, unless they are being forgotten. */
+function leave<T>(what: () => Promise<T>): Promise<T> {
+	const run = alone('shared', what);
 	sending.add(run);
 	return run.finally(() => sending.delete(run));
 }
+
+/** Send the best run on a board, if it has not been sent. */
+export const send = (board: string): Promise<Standing> => leave(() => deliver(board));
 
 async function deliver(board: string): Promise<Standing> {
 	catchUp();
@@ -197,11 +212,7 @@ async function deliver(board: string): Promise<Standing> {
 	if (!stored) return { state: 'off' };
 	const run: RunSent = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText) };
 	const a = await ask<RunJudged>('run', run);
-	if (forgotten()) {
-		// in another tab, while this was on its way
-		await ask('forget', { token } satisfies ForgetSent);
-		return { state: 'off' };
-	}
+	if (await tooLate(token)) return { state: 'off' };
 	if (!a) return { state: 'waiting' };
 	if (refused(a)) {
 		// these will not change by asking again
@@ -213,6 +224,32 @@ async function deliver(board: string): Promise<Standing> {
 	boards.delete(board);
 	return { state: 'judged', judged: a, first: !runner?.met };
 }
+
+/** They were forgotten in another tab, while something of theirs was on its way: then that has to go as well. */
+async function tooLate(token: string): Promise<boolean> {
+	if (!forgotten()) return false;
+	await ask('forget', { token } satisfies ForgetSent);
+	return true;
+}
+
+/** Why a run has no link. silent: the player wants nothing sent. waiting: no connection. */
+export type Unshared = Refusal['error'] | 'silent' | 'waiting';
+
+/** Have the server keep a run, whatever it is worth, for whoever has its link. The code of that, or why there is none. */
+export const share = (run: Pick<RunSent, 'board' | 'rev'> & { tapes: readonly Uint8Array[] }) =>
+	leave(async (): Promise<{ code: string } | { error: Unshared }> => {
+		catchUp();
+		if (!settings.online) return { error: 'silent' };
+		if (!save.enabled) return { error: 'off' };
+		const { token } = await me();
+		// as with the boards: it could never be taken back
+		if (!stored) return { error: 'off' };
+		const { board, rev, tapes } = run;
+		const sent: RunSent = { token, name: settings.name, board, rev, tapes: tapes.map(toText) };
+		const a = await ask<RunShared>('share', sent);
+		if (await tooLate(token)) return { error: 'silent' };
+		return a ?? { error: 'waiting' };
+	});
 
 /** Send every best run that is still waiting. Call when the game opens, and when the player turns ONLINE on. */
 export async function sendAll() {

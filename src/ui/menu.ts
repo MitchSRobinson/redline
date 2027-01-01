@@ -91,8 +91,8 @@ export class Menu implements Around {
 		controls.onChange(() => (this.stale = true));
 	}
 
-	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there. */
-	show(mode: Mode, data: { level?: number; result?: Result; leg?: number } = {}) {
+	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there, `race` a shared run. */
+	show(mode: Mode, data: { level?: number; result?: Result; leg?: number; race?: Place } = {}) {
 		const from = this.screen;
 		const { level = 0 } = data;
 		this.result.hide();
@@ -109,7 +109,7 @@ export class Menu implements Around {
 		} else if (mode === 'menu') this.showLevels(from === this.settings ? this.before : from, from, level);
 		else {
 			const { series } = placeOf(level);
-			this.running = data.leg ? { at: 'play', series } : { at: 'play', series, level };
+			this.running = data.race ?? (data.leg ? { at: 'play', series } : { at: 'play', series, level });
 			this.stopTyping(true);
 			this.screen = null;
 			this.place();
@@ -125,7 +125,7 @@ export class Menu implements Around {
 		if (was === this.series) return this.go(this.series, this.series.at);
 		if (was === this.title) return this.go(this.title, this.here.series);
 		this.here.at(level, this.running.level === undefined);
-		if (this.beenHere) this.go(this.series, this.series.at);
+		if (this.beenHere && isOpen(this.here.series)) this.go(this.series, this.series.at);
 		else this.go(this.title, this.here.series);
 		this.beenHere = true;
 	}
@@ -154,7 +154,8 @@ export class Menu implements Around {
 		}
 		const { series } = here;
 		if (screen === this.series) return [title, { at: 'series', series, row: this.series.at }];
-		return [title, { at: 'series', series: running.series }, running];
+		// somebody's link may lead to a series that is not open
+		return isOpen(running.series!) ? [title, { at: 'series', series: running.series }, running] : [title, running];
 	}
 
 	/** To the screen that this one was opened from, as with BACK. */

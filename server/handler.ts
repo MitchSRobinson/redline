@@ -28,9 +28,16 @@ const FOR_AN_HOUR = 'public, max-age=60, s-maxage=3600';
 
 /** What a shared run is named with: no letters that look alike, and no vowels, so that none of it is a word. */
 const LETTERS = '23456789bcdfghjkmnpqrstvwxyz';
-const CODE = new RegExp(`^[${LETTERS}]{12}$`);
+/**
+ * The last three letters follow from the others. So a link with a slip in it, or one that somebody has tried at random, is
+ * known to be wrong without asking the database.
+ */
+export const withTail = (code: string) =>
+	code +
+	Array.from(createHash('sha256').update(code).digest().subarray(0, 3), n => LETTERS[n % LETTERS.length]).join('');
 /** Made up, so that nobody can tell who or what is behind it, or find others. */
-const newCode = () => Array.from({ length: 12 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
+export const newCode = () => withTail(Array.from({ length: 9 }, () => LETTERS[randomInt(LETTERS.length)]).join(''));
+export const isCode = (code: string) => code.length === 12 && withTail(code.slice(0, 9)) === code;
 
 /** What there is to be the best at, and the version of it that counts. */
 const BOARDS = new Map<string, { rev: string; levels: readonly LevelInfo[] }>([
@@ -206,7 +213,7 @@ async function share(store: Store, request: Request): Promise<Response> {
 
 /** A shared run, for the page of a race as well. Null if there is none by this code, or no longer. */
 export async function sharedRun(store: Store, code: string): Promise<SharedRun | null> {
-	const kept = CODE.test(code) ? await store.shared(code) : null;
+	const kept = isCode(code) ? await store.shared(code) : null;
 	if (!kept) return null;
 	const { on, id, name, ms, splits, tapes } = kept;
 	const at = on.lastIndexOf(':');
@@ -217,7 +224,7 @@ export async function sharedRun(store: Store, code: string): Promise<SharedRun |
 async function shared(store: Store, request: Request, url: URL): Promise<Response> {
 	const [code] = questions(url, 'c');
 	// no need to ask the database about something that is no code
-	if (CODE.test(code)) await count(store, request, 'read');
+	if (isCode(code)) await count(store, request, 'read');
 	const run = await sharedRun(store, code);
 	if (!run) throw new Refused(404, 'gone');
 	return json(run, FOR_AN_HOUR);

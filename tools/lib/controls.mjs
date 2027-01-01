@@ -1,7 +1,9 @@
-// Drives the real game with real key, mouse and touch events and a pretend gamepad: seven players, each in a browser
-// of their own, two at a time, and one who has trouble getting the game at all. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
+// Drives the real game with real key, mouse and touch events and a pretend gamepad: nine players, each in a browser
+// of their own, two at a time, and one who has trouble getting the game at all. tools/check runs this. Mouse look is only
+// checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
+import { shared } from './shared.ts';
 import { openSite } from './site.ts';
 import { PLACES, pathOf, titleOf } from '../../src/game/places.ts';
 import { LEVELS } from '../../src/levels/index.ts';
@@ -270,8 +272,8 @@ async function menus(site) {
 	await tap('Enter');
 	const shown = await run(`document.querySelector('.menu').dataset.at === 'result'`);
 	ok(shown && (await app('mode')) === 'result', 'enter skips RED LINE, and chooses nothing');
-	// not a multiple of the four rows, or it would come round to the same one
-	for (let i = 0; i < 10; i++) await key('KeyW', true, true).then(() => sleep(33));
+	// not a multiple of the five rows, or it would come round to the same one
+	for (let i = 0; i < 12; i++) await key('KeyW', true, true).then(() => sleep(33));
 	ok(/^NEXT/.test(await selected()), 'nor does W, still held from the run');
 	await key('KeyW', false);
 	const rank = await run(`{
@@ -539,6 +541,31 @@ async function touch(site) {
 	await inMode('result');
 	await measure();
 	ok(!cut.length, `every row of the menus can be reached on a small screen ${cut}`.trim());
+
+	// the page that says most, on phones both ways and in half a screen
+	await run('window.old = true');
+	await page.go(`${site.url}race/${shared.changed.code}?dev`);
+	await became('!window.old', 8000);
+	await page.loaded();
+	const tight = [];
+	for (const [width, height] of [
+		[390, 844],
+		[360, 640],
+		[756, 860],
+		[667, 331],
+		[844, 340],
+	]) {
+		await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+		await run('redline.frames(2)');
+		const fits = await run(`{
+			const at = what => document.querySelector('#cover ' + what).getBoundingClientRect();
+			at('.thumbs').bottom <= at('#run').top && at('#run').bottom <= ${height} && at('.why').right <= ${width};
+		}`);
+		if (!fits) tight.push(`${width}x${height}`);
+	}
+	ok(!tight.length, `the page of a shared run fits on phones ${tight}`.trim());
+	await tapOn('#run');
+	ok((await inMode('play')) && (await run('location.pathname.startsWith("/race/")')), 'and one tap starts it');
 	page.noErrors('touch');
 	await page.close();
 }
@@ -658,7 +685,7 @@ async function boards(site) {
 		await run(`redline.app.race('${board}', ${JSON.stringify(row)})`);
 		await inMode('play');
 		const name = await app('rival.name');
-		ok(name === row.name && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
+		ok(name === 'YOURSELF' && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
 	}
 	// at the edge a board may be older than the run
 	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) => String(a[0]).startsWith('/api/board')
@@ -932,6 +959,254 @@ async function addresses(site) {
 	await fresh.close();
 }
 
+/** What the tests of shared runs have in common. */
+async function openLink(site, which, save) {
+	const before = `localStorage.redline ??= '${JSON.stringify(save)}';`;
+	const page = await openGame(site, { width: 960, height: 540, path: `race/${shared[which].code}`, before });
+	const { run, tap, became, inMode, selected, loaded } = page;
+	const wire = () =>
+		run(`performance.getEntriesByType('resource').filter(r => r.name.includes('/api/')).map(r => r.name).join()`);
+	const cover = () => run(`document.querySelector('#cover .race').innerText.replaceAll(/\\s+/g, ' ')`);
+	/** Is the one who shared it in the race? */
+	const against = async ({ name, ms }) =>
+		(await inMode('play')) &&
+		(await became(`redline.app.rival.name === ${JSON.stringify(name)}`)) &&
+		(!ms || (await page.app('rival.ms')) === ms);
+	/** Have the autopilot race to the end, and read what the result says of the race. */
+	const race = async falls => {
+		await run(`redline.again(${falls})`);
+		await inMode('result');
+		await run('redline.app.menu.result.hush()');
+		await became(`document.querySelector('.page.counted')`);
+		const [ms, old] = JSON.parse(await run('JSON.stringify([redline.app.result.ms, redline.app.result.rival?.ms])'));
+		const says = await run(`document.querySelector('.news').innerText.replaceAll(/\\s+/g, ' ').trim()`);
+		return { says, by: (Math.abs(ms - old) / 1000).toFixed(3) };
+	};
+	const choose = async name => {
+		for (let i = 0; i < 20 && (await selected()) !== name; i++) await tap('ArrowDown');
+		if ((await selected()) !== name) throw new Error(`there is no row ${name}`);
+		await tap('Enter');
+	};
+	const answer = text => became(`document.querySelector('.share .value').textContent === ${JSON.stringify(text)}`);
+	/** Load a page of this site, as somebody who has been here. */
+	const go = async url => {
+		await run('window.old = true');
+		await page.go(`${url}?dev`);
+		await became('!window.old', 8000);
+		await loaded();
+	};
+	return { ...page, wire, cover, against, race, choose, answer, go, to: code => go(`${site.url}race/${code}`) };
+}
+
+/** Somebody who has never played, and wants nothing sent, follows links to shared runs. */
+async function links(site) {
+	// GHOST off says nothing of a race that was asked for
+	const page = await openLink(site, 'fast', { ghost: 'off', online: false });
+	const { run, tap, key, app, became, inMode, wire, cover, against, race, answer, choose, to } = page;
+	const path = `/race/${shared.fast.code}`;
+	const told = await cover();
+	ok(
+		told === `CAN YOU BEAT ${shared.fast.name} 0:13.925 ON 11 WIRE` &&
+			(await run(`document.querySelector('#run').innerText`)) === 'RACE',
+		`the page of a shared run says whom you race (${told})`,
+	);
+	ok((await wire()) === '', 'and asks the server for nothing');
+	await run('redline.save.enabled = true');
+	await tap('Enter');
+	ok(await against(shared.fast), 'one press, and somebody new races them on a level that is not open');
+	await key('KeyW', true);
+	ok(await became('level.time > 0.5 && redline.app.echo.visible'), 'with their ghost ahead, whatever GHOST says');
+	await key('KeyW', false);
+	const lost = await race(false);
+	ok(lost.says === `YOU LOST TO ${shared.fast.name} BY ${lost.by}`, `the result says who won (${lost.says})`);
+	await choose('SHARE BACK');
+	ok(await answer('ONLINE IS OFF. SEE SETTINGS'), 'SHARE says why not when ONLINE is off');
+	ok((await wire()) === '', 'and nothing has been sent or asked for all this time');
+	const closed = async () => {
+		const open = await run(
+			`[...document.querySelectorAll('.page.title .row')].map(r => +!r.classList.contains('locked')).join('')`,
+		);
+		const finished = await run('redline.settings.finished.length');
+		return open === '1000001' && finished === 0;
+	};
+	const names = await run(`[...document.querySelectorAll('.row .name')].map(e => e.textContent).join()`);
+	ok(names === 'RUN IT AGAIN,SHARE BACK,BOARD,MENU', `no other level of it is offered (${names})`);
+	await choose('RUN IT AGAIN');
+	ok(await against(shared.fast), 'RUN IT AGAIN is against the same runner');
+	await tap('Escape');
+	await inMode('pause');
+	await choose('MENU');
+	const title = await became(`document.querySelector('.menu').dataset.at === 'title'`);
+	ok(title && (await closed()), 'the menu after it is the title, and its series is as closed as before');
+	ok((await run('location.pathname')) === '/', 'which has its own address');
+	await run('history.forward()');
+	ok((await against(shared.fast)) && (await run('location.pathname')) === path, 'Forward is the race again');
+	await run('history.back()');
+	await inMode('menu');
+	await run('history.forward()');
+	await inMode('play');
+	await run('window.old = true; location.reload()');
+	await became('!window.old', 8000);
+	await page.loaded();
+	const again = await cover();
+	await tap('Enter');
+	ok(again === told && (await against(shared.fast)), 'and a reload brings back the page, and the race');
+	await run('redline.app.toMenu()');
+	await inMode('menu');
+	const kept = await run(`JSON.parse(localStorage['redline.records']).wire.visit`);
+	ok((await closed()) && kept, 'after which the series is still closed, although the time was kept');
+
+	await to(shared.tie.code);
+	await tap('Enter');
+	await against(shared.tie);
+	const tie = await race(false);
+	ok(tie.says === `A TIE WITH ${shared.tie.name}`, `as fast to the millisecond is a tie (${tie.says})`);
+	const fell = await race(true);
+	ok(
+		fell.says === `YOU LOST TO ${shared.tie.name} BY ${fell.by}` && (await app('result.deaths')) > 0,
+		`and falls lose it (${fell.says})`,
+	);
+
+	await to(shared.rude.code);
+	const rude = await cover();
+	await run('window.hacked = () => (window.wasHacked = true)');
+	await tap('Enter');
+	const raced = await against(shared.rude);
+	const { says } = await race(true);
+	const safe = !(await run('window.wasHacked')) && !page.log.some(l => l.includes('hacked'));
+	ok(
+		raced && safe && rude.includes(shared.rude.name) && says.includes(shared.rude.name),
+		'a name is only ever text, on the page and in the game',
+	);
+
+	await to(shared.changed.code);
+	const changed = await cover();
+	ok(/^THE RUN OF KESTREL 0:13.427 ON 03 UNDER IT HAS CHANGED SINCE/.test(changed), `a changed level is (${changed})`);
+	await tap('Enter');
+	ok((await against({ name: 'ECHO' })) && (await app('levelIndex')) === 2, 'and can be run as it is now');
+
+	await to('nobodyknows1');
+	const gone = await cover();
+	await run('redline.settings.finished = ["run"]');
+	await tap('Enter');
+	const game = await became(`document.querySelector('.menu').dataset.at === 'title'`);
+	ok(
+		gone.startsWith('GONE') && game && (await run('location.pathname')) === '/',
+		'a link to nothing leads to the game',
+	);
+	page.noErrors('links');
+	await page.close();
+}
+
+/** Somebody who has played before wins a race, gives the link to their own run away, and follows it. */
+async function sharing(site) {
+	const page = await openLink(site, 'slow', { finished: ['run', 'hurdle', 'under'] });
+	const { run, tap, app, became, playing, inMode, against, race, answer, choose, go, to, cover } = page;
+	await run('redline.save.enabled = true');
+	// stands in for what the browser does with a link, and for the connection
+	await run(`{
+		window.given = [];
+		window.how = 'refuse';
+		const refused = () => Promise.reject(new DOMException('a test', 'NotAllowedError'));
+		const give = what => (how === 'refuse' ? refused() : (given.push(what), how === 'close'
+			? Promise.reject(new DOMException('a test', 'AbortError')) : Promise.resolve()));
+		Object.defineProperties(navigator, {
+			canShare: { configurable: true, get: () => (how === 'close' || how === 'sheet' ? () => true : undefined) },
+			share: { value: give },
+			clipboard: { value: { writeText: give } },
+		});
+		const real = fetch;
+		window.line = 'slow';
+		window.letGo = [];
+		window.fetch = async (url, options) => {
+			if (!String(url).endsWith('/api/share')) return real(url, options);
+			if (line === 'cut') throw new TypeError('a test');
+			if (line === 'slow') await new Promise(done => letGo.push(done));
+			return real(url, options);
+		};
+	}`);
+	await tap('Enter');
+	await against(shared.slow);
+	const won = await race(false);
+	ok(won.says === `YOU BEAT ${shared.slow.name} BY ${won.by}`, `a race can be won (${won.says})`);
+	await choose('SHARE BACK');
+	ok(await answer('ONE MOMENT'), 'SHARE says when the server takes its time');
+	await tap('Enter');
+	await run(`letGo.forEach(go => go()); line = 'good'`);
+	ok(await answer('READY. PRESS AGAIN'), 'a browser that wants a fresh press gets one');
+	ok((await run('letGo.length')) === 1, 'and pressing twice asks once');
+	await tap('Enter');
+	await became(`document.querySelector('.share .value').textContent.includes('/race/')`);
+	const link = await run(`document.querySelector('.share .value').textContent`);
+	ok(
+		/^http:\/\/[^/]+\/race\/[2-9a-z]{12}$/.test(link),
+		`one that refuses for good leaves the link to be read (${link})`,
+	);
+	await run(`how = 'copy'`);
+	await tap('Enter');
+	ok((await answer('LINK COPIED')) && (await run('given.at(-1)')) === link, 'otherwise it is copied');
+	await run(`how = 'sheet'`);
+	await tap('Enter');
+	ok(await answer(''), 'or goes to the share sheet, which speaks for itself');
+	const sheet = JSON.parse(await run('JSON.stringify(given.at(-1))'));
+	ok(
+		sheet.url === link && /^0:\d\d\.\d{3} on 02 HURDLE\. Can you beat it\?$/.test(sheet.text),
+		`with the time and the level (${sheet.text})`,
+	);
+	await run(`how = 'close'`);
+	await tap('Enter');
+	await sleep(200);
+	ok(await answer(''), 'and closing it is no reason to complain');
+
+	await run(`line = 'cut'; how = 'copy'`);
+	await race(true);
+	await choose('SHARE BACK');
+	ok(await answer('NO CONNECTION. TRY AGAIN'), 'without a connection it says so');
+	await run(`line = 'good'`);
+	await tap('Enter');
+	ok(
+		(await answer('LINK COPIED')) && (await run('given.at(-1)')) !== link,
+		'and the next press works, also for a run that was not a best',
+	);
+
+	await choose('NEXT LEVEL');
+	await playing(3);
+	ok(
+		(await app('rival.name')) === 'ECHO' &&
+			!(await app('racing')) &&
+			(await run('location.pathname')) === '/play/under',
+		'the next level is an ordinary one again',
+	);
+	await run('redline.app.playSeries(0)');
+	await playing(1);
+	ok((await app('rival.name')) === 'ECHO', 'and so is a series run');
+
+	await go(link);
+	const mine = await cover();
+	await tap('Enter');
+	ok(
+		/^CAN YOU BEAT RUNNER \w{4} 0:/.test(mine) && (await against({ name: 'YOURSELF' })),
+		`the link leads to your own run, and to racing yourself (${mine})`,
+	);
+
+	await to(shared.series.code);
+	await tap('Enter');
+	await playing(11);
+	await run(`redline.again(false, ({ levelIndex, rival, mode }) => {
+		(window.legs ??= {})[levelIndex] ??= rival.name;
+		return false;
+	})`);
+	await inMode('result');
+	const names = await run('Object.values(legs).join()');
+	const { rival, ms } = JSON.parse(await run('JSON.stringify(redline.app.result)'));
+	ok(
+		names === Array(5).fill(shared.series.name).join() && rival.ms === shared.series.ms && ms === rival.ms,
+		`a shared series run is raced on each of its levels (${names})`,
+	);
+	page.noErrors('a shared run');
+	await page.close();
+}
+
 /** Scripts that arrive only when asked for again, or not at all. */
 async function downloads(site) {
 	const page = await openChrome({ width: 960, height: 540 });
@@ -984,13 +1259,15 @@ async function downloads(site) {
 	await page.close();
 }
 
+// each browser wants to hear of the end
+process.setMaxListeners(20);
 const site = await openSite();
 const limit = setTimeout(() => {
 	console.log('CONTROLS  FAIL: time limit');
 	process.exit(1);
 }, 150000);
 // two browsers at a time: more of them only hold each other up, and everything else on the machine
-const parts = [menus, addresses, keys, races, boards, pad, touch, downloads];
+const parts = [menus, addresses, links, keys, sharing, races, boards, pad, touch, downloads];
 const player = async () => {
 	for (let part; (part = parts.shift());) await part(site).catch(e => ok(false, `${part.name}: ${e.message}`));
 };

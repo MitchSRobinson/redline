@@ -28,5 +28,7 @@ export default {
 		agentUpgrade: false,
 		// a build takes 3 s without it, and 5 s when it has one to fill
 		turbopackFileSystemCacheForBuild: false,
+		// several servers of the tools share one build, and each has shared runs of its own
+		isrFlushToDisk: false,
 	},
 } satisfies NextConfig;

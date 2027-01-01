@@ -8,17 +8,18 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
-import { boardKey, server } from '../../server/handler.ts';
+import { boardKey, isCode, newCode, server, withTail } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { tidyName } from '../../server/names.ts';
 import { type Judging, PostgresStore, SHARES, type Store, storeFrom, TAPES } from '../../server/store.ts';
 import { LARGEST } from '../../src/game/api.ts';
-import { LEVELS, type LevelInfo, SERIES } from '../../src/levels/index.ts';
+import { LEVELS, SERIES } from '../../src/levels/index.ts';
 import { autoplay } from '../../src/sim/autoplay.ts';
 import { silent } from '../../src/sim/host.ts';
 import { Session } from '../../src/sim/session.ts';
 import { playSeries, playTape, revOf, revOfAll } from '../../src/sim/verify.ts';
 import { openPostgres, urlAt } from './postgres.ts';
+import { playThrough, shared as ready } from './shared.ts';
 import { openSite, ROOT } from './site.ts';
 
 const RED = path.resolve(import.meta.dirname, '../red');
@@ -58,19 +59,6 @@ const fast = new Uint8Array(fs.readFileSync(path.join(RED, `${level.id}.tape`)))
 const fastest = playTape(level, fast)!.ms;
 const slow = autoplay(level, true);
 
-/** The autopilot plays a series, with flow from one level to the next or without. Null if it falls. */
-function playThrough(levels: readonly LevelInfo[], carry: boolean): Uint8Array[] | null {
-	const tapes: Uint8Array[] = [];
-	let flow = 0;
-	for (const info of levels) {
-		const session = new Session(info, silent, { flow });
-		const run = autoplay(info, false, session);
-		if (!run.won) return null;
-		tapes.push(run.tape);
-		flow = carry ? session.flowLeft : 0;
-	}
-	return tapes;
-}
 const series = SERIES.find(s => s.levels.length > 1 && playThrough(s.levels, true) && playThrough(s.levels, false));
 
 // --- asking ------------------------------------------------------------------------
@@ -497,7 +485,9 @@ async function tryClient() {
 	let edge: Response | null = null;
 	/** A kind of request whose answers get lost on the way back. */
 	let lost = '';
+	const asked: string[] = [];
 	page.fetch = async (what: string, init: RequestInit) => {
+		asked.push(what);
 		if (edge && what.startsWith('/api/board')) return edge.clone();
 		const answer = await handle(new Request(`http://x${what}`, { ...init, signal: null }));
 		if (slowly && what.startsWith(slowly)) await new Promise<void>(done => (letGo = done));
@@ -556,6 +546,29 @@ async function tryClient() {
 		'a board from before somebody faster came still says the right rank',
 	);
 	edge = null;
+
+	// a run is being shared while another tab asks to be forgotten
+	const mine = { board: a.l.id, rev: revOf(a.l), tapes: [a.run.tape] };
+	slowly = '/api/share';
+	const sharing = online.share(mine);
+	await new Promise(done => setTimeout(done, 50));
+	const going = other.forgetMe();
+	await new Promise(done => setTimeout(done, 50));
+	letGo();
+	await Promise.all([sharing, going]);
+	slowly = '';
+	asked.length = 0;
+	same(
+		[(await store.shares()).total, await online.share(mine), asked],
+		[0, { error: 'silent' }, []],
+		'a run that is shared meanwhile goes too, and with ONLINE off none is sent',
+	);
+	settings.online = true;
+	lost = '/api/share';
+	const nothing = await online.share(mine);
+	lost = '';
+	const once = (await online.share(mine)) as { code: string };
+	same([nothing, isCode(once.code)], [{ error: 'waiting' }, true], 'without an answer it says so, and then it works');
 
 	// a page from before the last deployment is still open
 	const newer = { ms: 5, rev: 'newer' };
@@ -620,7 +633,7 @@ async function tryNonsense(store: Store) {
 	await share('a tape that ends too early', { tapes: [text(fast.subarray(0, fast.length / 2))] });
 	await share('a tape that is too large', { tapes: [text(new Uint8Array(LARGEST + 1))] }, 'invalid', 413);
 	await refuse('a run shared by GET', 405, 'invalid', 'share');
-	await refuse('a code that nobody has', 404, 'gone', query('shared', { c: '2'.repeat(12) }));
+	await refuse('a code that nobody has', 404, 'gone', query('shared', { c: newCode() }));
 	await refuse('a code that is none', 404, 'gone', query('shared', { c: "' or 1=1" }));
 	await refuse('a shared run without a code', 400, 'invalid', 'shared');
 	await refuse('one with a question to get around the cache', 400, 'invalid', query('shared', { c: '2', x: 1 }));
@@ -663,7 +676,7 @@ async function tryLimits(store: Store) {
 	await limit(12, 'twelve runs a minute from one address', 'run', bad);
 	await limit(6, 'six to share', 'share', bad);
 	await limit(60, 'sixty questions', query('board', on));
-	await limit(60, 'sixty for shared runs', query('shared', { c: '2'.repeat(12) }));
+	await limit(60, 'sixty for shared runs', query('shared', { c: withTail('2'.repeat(9)) }));
 	await limit(5, 'five changes', 'name', { token, name: 'ANN' });
 }
 
@@ -764,6 +777,9 @@ async function tryWeb() {
 	const named = await fetch(`${url}name`, { method: 'POST', headers, body: called });
 	const found = await fetch(url + query('shared', { c: shared.code })).then(a => a.json() as any);
 	same([named.status, found.ms, found.name], [200, fastest, 'ANN'], 'a shared run, whose runner takes a name');
+	await tryPages(site.url, shared.code, (what, more) =>
+		fetch(url + what, { method: 'POST', headers, body: JSON.stringify({ token, ...more }) }),
+	);
 	const all = { b: `series:${SERIES[0].id}`, rev: revOfAll(SERIES[0].levels) };
 	const both = [query('board', all), query('board', all).replace('%3A', ':')].map(
 		async q => (await fetch(url + q)).status,
@@ -802,6 +818,70 @@ async function tryWeb() {
 	ok(refused === 413 || refused === 'cut off', `a flood is refused: ${refused}`);
 	ok(sent < 150, `long before it is over: after ${sent} of 200 pieces`);
 	site.close();
+}
+
+/** The pages of shared runs, and their pictures. `tell` the server something as the one who shares the run with this code. */
+async function tryPages(url: string, code: string, tell: (what: string, more?: object) => Promise<Response>) {
+	const open = async (code: string) => {
+		const a = await fetch(`${url}race/${code}`);
+		const html = await a.text();
+		const [, run = ''] = html.match(/<script id="race" type="application\/json">(.*?)<\/script>/s) ?? [];
+		const [, words = ''] = html.match(/<div class="race".*?>(.*?)<\/div>/s) ?? [];
+		return { status: a.status, kept: a.headers.get('x-nextjs-cache'), html, words, run: run && JSON.parse(run) };
+	};
+	const draw = async (code: string) => {
+		const a = await fetch(`${url}race/${code}/picture.png`);
+		const bytes = Buffer.from(await a.arrayBuffer());
+		const is = a.status === 200 && [a.headers.get('content-type'), bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+		return { status: a.status, kept: a.headers.get('x-nextjs-cache'), is, bytes };
+	};
+	const first = await open(code);
+	const [, picture] = first.html.match(/<meta property="og:image" content="(.*?)"/) ?? [];
+	same(
+		[first.status, first.words.includes('>ANN<'), first.run.tapes, first.html.includes('content="noindex"')],
+		[200, true, [text(fast)], true],
+		'a shared run has a page with all of it, which is not to be listed',
+	);
+	same(picture, `https://redline-parkour.vercel.app/race/${code}/picture.png`, 'that says where its picture is');
+	const drawn = await draw(code);
+	same([drawn.status, drawn.is], [200, ['image/png', 1200, 630]], 'and there it is');
+	same([(await open(code)).kept, (await draw(code)).kept], ['HIT', 'HIT'], 'both are kept');
+	await tell('name', { name: 'ANNABEL' });
+	const [renamed, redrawn] = [await open(code), await draw(code)];
+	ok(
+		renamed.words.includes('>ANNABEL<') && renamed.run.name === 'ANNABEL' && !redrawn.bytes.equals(drawn.bytes),
+		'until the runner takes another name',
+	);
+	await tell('forget');
+	const gone = await open(code);
+	same(
+		[gone.status, gone.words.includes('GONE'), gone.run, (await draw(code)).status, gone.html.includes('ANNABEL')],
+		[200, true, null, 404, false],
+		'or is forgotten: then the page says that it is gone',
+	);
+
+	const rude = await open(ready.rude.code);
+	ok(!/<img src=x/.test(rude.html) && rude.run.name === ready.rude.name, 'a name is never a piece of the page');
+	const changed = await open(ready.changed.code);
+	ok(changed.words.includes('IT HAS CHANGED') && changed.words.includes('0:13.427'), 'a changed level says so');
+	const whole = await open(ready.series.code);
+	same([whole.run.tapes.length, whole.run.splits.length], [5, 5], 'a series has five tapes, and five times');
+
+	// whoever makes codes up: most are seen through at once, and the others are few
+	const made = Array.from({ length: 100 }, () => newCode().slice(0, 9) + '222');
+	const odd = await Promise.all([...made, 'x', '%3Cscript%3E', code.toUpperCase()].map(open));
+	ok(
+		odd.every(a => a.status === 200 && a.words.includes('GONE')),
+		'a hundred codes that are none lead to the same page',
+	);
+	let until = 0;
+	while (until < 200 && (await open(newCode())).status === 200) until++;
+	const other = await open(newCode());
+	ok(
+		until <= 120 && other.status === 500,
+		`after ${until} that could be one, it asks the database no more for a while`,
+	);
+	same((await open(ready.changed.code)).kept, 'HIT', 'which pages that are kept do not notice');
 }
 
 async function tryStore(store: Store) {
