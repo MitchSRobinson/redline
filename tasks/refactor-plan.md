@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 and the smoother menus are built and tried on preview deployments, and wait for the owner's play test. Phase 3 is built, and has yet to be tried on a preview.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 to 3 and the smoother menus are built and tried on preview deployments, and wait for the owner's play test.
 
 ## Goals
 
@@ -91,9 +91,9 @@ Different from what was planned, or worth knowing:
 
 ### Phase 3: public pages
 
-**State:** built on the branch `public-pages`, which comes after `race-links`. The checks cover the pages and count what reaches the database, with boards of 20,000 runners. It has not been tried on Vercel or Neon. Still to do:
+**State:** built on the branch `public-pages`, which comes after `race-links`. The checks cover the pages and count what reaches the database, with boards of 20,000 runners. On a preview deployment a new best, another name and FORGET ME were on every page at the next visit, within half a second. Still to do:
 
-- On a preview: that a new best, another name and FORGET ME reach the pages within seconds, that `tools/board` can tell the site, and that Neon falls asleep while the pages are visited.
+- Once published: that `tools/board` can tell the site, which Vercel's sign-in keeps it from on a preview, and that Neon falls asleep while the pages are visited.
 - Once published: a link to a board and to a runner in real chat apps, and the sitemap in Google's Search Console, if the boards are to be found soon.
 - By a person, on a real phone: how the pages read, and Back from one of them into the game.
 
@@ -107,7 +107,7 @@ Different from what was planned, or worth knowing:
 - A page that only finds out on the way that it has nothing to show, for an unknown runner or a page after the last, is answered with 404 as well, but Next.js writes its words with a script. Unknown boards are caught before, and need none.
 - The code of the game is counted by itself now: 535 KB, and its limit is still 545. The public pages have a limit of their own.
 - Going back to a version from before the public pages needs `tools/board tell --prod` once the newer one is public again: the older one changes the boards and tells nobody.
-- Addresses in capitals are turned away by a pattern with `(?-i:` in it, which Next.js takes here. Vercel matches such patterns by itself, so look at `/boards/WIRE` on a preview: it has to be the 404 page, and `/boards/wire` a board.
+- Addresses in capitals are turned away by a pattern with `(?-i:` in it, which Next.js takes here. Vercel matches such patterns by itself, and on a preview it does the same.
 - RUN IT on the board of a level that is not open leads to the title, which says what opens it, as any address of such a level does. RACE works for everybody.
 
 - A page for each board, showing all runners and not only the first 100, with search by name.
