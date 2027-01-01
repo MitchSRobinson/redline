@@ -1,0 +1,41 @@
+<div id="cover" style="--k: 0">
+	<img src="/poster.jpg" alt="" fetchpriority="low" />
+	<div class="panel"></div>
+	<div class="text">
+		<h1>
+			<svg class="logo" role="img" aria-label="REDLINE"><use href="#logo" /></svg>
+		</h1>
+		<p class="creed">DON'T LOOK DOWN.</p>
+		<dl class="keys">
+			<dt>
+				<span class="key">W</span> <span class="key">A</span> <span class="key">S</span> <span class="key">D</span>
+			</dt>
+			<dd>RUN</dd>
+			<dt><span class="key">MOUSE</span></dt>
+			<dd>LOOK</dd>
+			<dt><span class="key">SPACE</span></dt>
+			<dd>JUMP, WALL KICK</dd>
+			<dt><span class="key">SHIFT</span></dt>
+			<dd>SLIDE, ROLL, LET GO</dd>
+		</dl>
+		<dl class="thumbs">
+			<dt><span class="key">LEFT THUMB</span></dt>
+			<dd>RUN</dd>
+			<dt><span class="key">RIGHT THUMB</span></dt>
+			<dd>LOOK, JUMP, SLIDE</dd>
+		</dl>
+		<p id="state" role="status">0</p>
+		<button id="reload" class="slab small" onclick="location.reload()">RELOAD</button>
+		<div id="go">
+			<button id="run" class="slab">RUN</button><button id="full" class="slab small">FULLSCREEN</button>
+		</div>
+		<small>Built with three.js. Set in Barlow Condensed.</small>
+	</div>
+</div>
+<noscript
+	><style>
+		#state {
+			display: none;
+		}
+	</style></noscript
+>

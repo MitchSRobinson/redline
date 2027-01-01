@@ -1,6 +1,10 @@
 build/
 node_modules/
+.next/
+next-env.d.ts
 *.tmp
 .DS_Store
 .vercel/
 .claude/
+.env*
+*.env

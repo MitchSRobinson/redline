@@ -1,8 +1,8 @@
 // Drives the real game with real key, mouse and touch events and a pretend gamepad: six players, each in a browser
-// of their own, two at a time. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
+// of their own, two at a time, and one who has trouble getting the game at all. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
-import { openSite } from './site.mjs';
+import { openSite } from './site.ts';
 import { LEVELS } from '../../src/levels/index.ts';
 
 const HUNTED = LEVELS.findIndex(l => l.id === 'hunted');
@@ -622,10 +622,8 @@ async function races(site) {
 	await page.close();
 }
 
-/** From the exit to the board and back as somebody's ghost. Only where the site has a server. */
+/** From the exit to the board and back as somebody's ghost. */
 async function boards(site) {
-	if ((await fetch(site.url + 'api/board')).status === 404)
-		return console.log('  skip  the boards: there is no /api here');
 	const page = await openGame(site, { width: 960, height: 540 });
 	const { run, app, became, inMode } = page;
 	await page.openLevels();
@@ -641,7 +639,7 @@ async function boards(site) {
 		if (board === 'run') ok(said.first === true, 'and says who you are, the first time');
 		const kept = await run(`JSON.parse(localStorage['redline.records'])['${board}'].sent`);
 		ok(kept === true, 'it is not sent again');
-		const row = await run(`fetch('api/board?' + new URLSearchParams({
+		const row = await run(`fetch('/api/board?' + new URLSearchParams({
 			b: '${board}', rev: JSON.parse(localStorage['redline.records'])['${board}'].rev,
 		})).then(a => a.json()).then(b => b.rows.find(r => r.ms === ${ms}))`);
 		ok(row?.tape, 'it is on the board, with its tape');
@@ -652,7 +650,7 @@ async function boards(site) {
 		ok(name === row.name && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
 	}
 	// at the edge a board may be older than the run
-	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) => String(a[0]).startsWith('api/board')
+	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) => String(a[0]).startsWith('/api/board')
 		? Promise.resolve(Response.json({ total: 2, rows: [
 			{ id: 'aaaaaaaaaaaaaaaa', name: 'ZOE', ms: 13000, tape: false },
 			{ id: 'bbbbbbbbbbbbbbbb', name: 'BOB', ms: 99000, tape: false }] }))
@@ -688,7 +686,7 @@ async function boards(site) {
 	await run(`redline.replay('wire')`);
 	await became(`redline.app.result.standing.state !== 'sending'`, 10000);
 	const off = await app('result.standing.state');
-	const { length } = JSON.parse(await run(`JSON.stringify(asked.filter(a => a.startsWith('api/')))`));
+	const { length } = JSON.parse(await run(`JSON.stringify(asked.filter(a => a.startsWith('/api/')))`));
 	const back = await run(`localStorage['redline.runner'] ?? ''`);
 	ok(
 		off === 'off' && !length && !back,
@@ -698,13 +696,65 @@ async function boards(site) {
 	await page.close();
 }
 
+/** Scripts that arrive only when asked for again, or not at all. */
+async function downloads(site) {
+	const page = await openChrome({ width: 960, height: 540 });
+	const { run, until, send } = page;
+	const html = await (await fetch(site.url)).text();
+	// of the page itself, or asked for by the game while it loads
+	const own = url => html.includes(new URL(url).pathname);
+	let fails;
+	const asked = new Map();
+	page.on('Fetch.requestPaused', ({ requestId, request: { url } }) => {
+		const times = (asked.get(url) ?? 0) + 1;
+		asked.set(url, times);
+		const call = fails(url, times)
+			? ['Fetch.failRequest', { errorReason: 'ConnectionReset' }]
+			: ['Fetch.continueRequest'];
+		void send(call[0], { requestId, ...call[1] });
+	});
+	await send('Fetch.enable', { patterns: [{ urlPattern: '*/_next/static/chunks/*.js' }] });
+	await send('Network.enable');
+	await send('Network.setCacheDisabled', { cacheDisabled: true });
+	// everything the page has ever called itself
+	await send('Page.addScriptToEvaluateOnNewDocument', {
+		source: `window.was = new Set();
+			new MutationObserver(() => was.add(document.getElementById('cover')?.className))
+				.observe(document, { subtree: true, childList: true, attributeFilter: ['class'] });`,
+	});
+	const open = async how => {
+		asked.clear();
+		fails = how;
+		await page.go(site.url);
+	};
+	const says = () => run(`document.getElementById('state').textContent`);
+
+	await open((url, times) => !own(url) && times === 1);
+	await until(`document.querySelector('#cover.ready')`, 30000, 'the loading page');
+	const again = [...asked].filter(([url, times]) => !own(url) && times === 2).length;
+	const was = await run('[...was].join()');
+	ok(
+		again > 1 && !was.includes('failed'),
+		`a script that arrives the second time is not missed (${again} did; ${was})`,
+	);
+
+	await open(url => !own(url));
+	await until(`document.querySelector('#cover.failed')`, 15000, 'word of what is missing');
+	ok(/RELOAD/.test(await says()), `one that never arrives is (${await says()})`);
+
+	await open(own);
+	await until(`document.querySelector('#cover.failed')`, 15000, 'word of what is missing');
+	ok(/CONNECTION/.test(await says()), `and so is one of the page itself (${await says()})`);
+	await page.close();
+}
+
 const site = await openSite();
 const limit = setTimeout(() => {
 	console.log('CONTROLS  FAIL: time limit');
 	process.exit(1);
 }, 150000);
 // two browsers at a time: more of them only hold each other up, and everything else on the machine
-const parts = [menus, keys, races, boards, pad, touch];
+const parts = [menus, keys, races, boards, pad, touch, downloads];
 const player = async () => {
 	for (let part; (part = parts.shift());) await part(site).catch(e => ok(false, `${part.name}: ${e.message}`));
 };

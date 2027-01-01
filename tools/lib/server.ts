@@ -5,13 +5,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
 import { boardKey, server } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { tidyName } from '../../server/names.ts';
-import { listener } from '../../server/node.ts';
 import { type Judging, PostgresStore, type Store, storeFrom, TAPES } from '../../server/store.ts';
 import { LARGEST } from '../../src/game/api.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../../src/levels/index.ts';
@@ -20,6 +18,7 @@ import { silent } from '../../src/sim/host.ts';
 import { Session } from '../../src/sim/session.ts';
 import { playSeries, playTape, revOf, revOfAll } from '../../src/sim/verify.ts';
 import { openPostgres, urlAt } from './postgres.ts';
+import { openSite } from './site.ts';
 
 const RED = path.resolve(import.meta.dirname, '../red');
 let failed = 0;
@@ -314,8 +313,8 @@ async function tryClient() {
 	/** A kind of request whose answers get lost on the way back. */
 	let lost = '';
 	page.fetch = async (what: string, init: RequestInit) => {
-		if (edge && what.startsWith('api/board')) return edge.clone();
-		const answer = await handle(new Request(`http://x/${what}`, { ...init, signal: null }));
+		if (edge && what.startsWith('/api/board')) return edge.clone();
+		const answer = await handle(new Request(`http://x${what}`, { ...init, signal: null }));
 		if (slowly && what.startsWith(slowly)) await new Promise<void>(done => (letGo = done));
 		if (lost && what.startsWith(lost)) throw new Error('lost');
 		return answer;
@@ -334,7 +333,7 @@ async function tryClient() {
 
 	// one more best run turns up while the server is asked to forget
 	keep(c.l.id, c.run.ms, [c.run.tape]);
-	slowly = 'api/forget';
+	slowly = '/api/forget';
 	const leaving = online.forgetMe();
 	await new Promise(done => setTimeout(done, 50));
 	const others = [online.sendAll(), other.sendAll()];
@@ -358,7 +357,7 @@ async function tryClient() {
 
 	// a run arrives, but the answer to it does not. Somebody else is faster before it is sent again
 	keep(d.l.id, d.run.ms, [d.run.tape]);
-	lost = 'api/run';
+	lost = '/api/run';
 	await online.send(d.l.id);
 	lost = '';
 	edge = await handle(new Request(`http://x/api/${query('board', { b: d.l.id, rev: revOf(d.l) })}`));
@@ -545,18 +544,46 @@ async function tryAway() {
 	for (const s of all) s.close();
 }
 
-/** Over a real connection, as in tools/play and on Vercel. */
-async function tryListener() {
-	const web = http.createServer(listener(server(new MemoryStore())));
-	await new Promise<void>(done => web.listen(0, '127.0.0.1', done));
-	const url = `http://127.0.0.1:${(web.address() as AddressInfo).port}/api/`;
+/** Over a real connection: the server as it is published, with Next.js in front of it. */
+async function tryWeb() {
+	const site = await openSite();
+	const url = `${site.url}api/`;
 	const { token } = newRunner();
 	const body = JSON.stringify({ token, name: '', board: level!.id, rev, tapes: [text(fast)] });
 	const headers = { 'content-type': 'application/json' };
 	const run = await fetch(`${url}run`, { method: 'POST', headers, body });
 	same(((await run.json()) as any).ms, fastest, 'a run over HTTP');
 	const board = await fetch(url + query('board', on));
-	same([((await board.json()) as any).total, board.headers.get('x-content-type-options')], [1, 'nosniff'], 'a board');
+	const marks = ['x-content-type-options', 'cache-control', 'x-powered-by'].map(h => board.headers.get(h));
+	same(
+		[((await board.json()) as any).total, ...marks],
+		[1, 'nosniff', 'public, max-age=5, s-maxage=60, stale-while-revalidate=300', null],
+		'a board, which the edge may keep',
+	);
+	const all = { b: `series:${SERIES[0].id}`, rev: revOfAll(SERIES[0].levels) };
+	const both = [query('board', all), query('board', all).replace('%3A', ':')].map(
+		async q => (await fetch(url + q)).status,
+	);
+	same(await Promise.all(both), [200, 200], 'the board of a series, however its address is written');
+	const nonsense: [string, string, number][] = [
+		['GET', '', 404],
+		['GET', 'board/', 404],
+		['GET', 'board/more', 404],
+		['POST', 'nothing', 404],
+		['GET', `${query('board', on)}&_rsc=1`, 400],
+		['HEAD', query('board', on), 405],
+		['PUT', 'run', 405],
+		['OPTIONS', 'run', 405],
+	];
+	for (const [method, what, status] of nonsense) {
+		const a = await fetch(url + what, { method });
+		const said = method === 'HEAD' ? '' : '{"error":"invalid"}';
+		same(
+			[a.status, a.headers.get('cache-control'), await a.text()],
+			[status, 'no-store', said],
+			`${method} /api/${what}`,
+		);
+	}
 	// 20 MB that do not say how many they are
 	let sent = 0;
 	const flood = new ReadableStream({
@@ -570,8 +597,7 @@ async function tryListener() {
 		.catch(() => 'cut off');
 	ok(refused === 413 || refused === 'cut off', `a flood is refused: ${refused}`);
 	ok(sent < 150, `long before it is over: after ${sent} of 200 pieces`);
-	web.closeAllConnections();
-	web.close();
+	site.close();
 }
 
 async function tryStore(store: Store) {
@@ -745,7 +771,7 @@ try {
 	tryNames();
 	// by itself, because it measures time
 	await tryAway();
-	await tryListener();
+	await tryWeb();
 	await tryStore(new MemoryStore());
 	await tryClient();
 	console.log('  on Postgres:');

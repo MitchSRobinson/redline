@@ -1,14 +1,15 @@
 #!/bin/sh
-# tools/deploy             checks, builds and publishes a preview: an address of its own, with boards of its own
+# tools/deploy             checks, and publishes a preview: an address of its own, with boards of its own
 # tools/deploy --prod      the same to https://redline-parkour.vercel.app, where anyone can play it
-# tools/deploy --build     only builds what would be published, in build/deploy/.vercel/output, and tries the server in it
+# tools/deploy --build     only builds what would be published, and tries the server in it
+# Vercel builds it, from the files here, as it does after a push.
 cd "$(dirname "$0")/.." || exit 1
 [ -d node_modules ] || pnpm install || exit 1
 case "$1" in
-	--build) exec node tools/lib/output.mjs ;;
+	--build) exec node tools/lib/published.mjs ;;
 	--prod) PROD=--prod ;;
 	'') PROD= ;;
 	*) sed -n 's/^# //p' "$0"; exit 1 ;;
 esac
-tools/check && node tools/lib/output.mjs && cd build/deploy || exit 1
-exec vercel deploy --prebuilt $PROD --scope mitchsrobinsons-projects --project redline-parkour     # the owner's personal account
+tools/check && node tools/lib/published.mjs || exit 1
+exec vercel deploy $PROD --scope mitchsrobinsons-projects --project redline-parkour     # the owner's personal account

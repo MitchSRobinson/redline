@@ -72,6 +72,7 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 
 	const log = [];
 	const waiting = new Map();
+	const heard = new Map();
 	let id = 0;
 	socket.onmessage = e => {
 		const m = JSON.parse(e.data);
@@ -89,12 +90,15 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 		} else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
 			log.push(`ERROR ${m.params.entry.text} ${m.params.entry.url ?? ''}`);
 		}
+		heard.get(m.method)?.(m.params);
 	};
 	const send = (method, params = {}) =>
 		new Promise((ok, no) => {
 			waiting.set(++id, [ok, no]);
 			socket.send(JSON.stringify({ id, method, params }));
 		});
+	/** Have something done whenever Chrome tells of this. */
+	const on = (method, act) => heard.set(method, act);
 	/** Evaluate an expression in the page. */
 	const run = async expression => {
 		const r = await send('Runtime.evaluate', {
@@ -192,5 +196,5 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 	await send('Emulation.setFocusEmulationEnabled', { enabled: true }); // the game pauses without focus
 	await send('Page.addScriptToEvaluateOnNewDocument', { source: PRETEND_MOUSE });
 	const go = url => send('Page.navigate', { url });
-	return { send, run, until, key, tap, click, fingers, middle, tapOn, pushStick, picture, shot, close, go, log };
+	return { send, on, run, until, key, tap, click, fingers, middle, tapOn, pushStick, picture, shot, close, go, log };
 }
