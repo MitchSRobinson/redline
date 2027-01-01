@@ -594,9 +594,9 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 
 	const who = (n: number) => n.toString(16).padStart(16, 'c');
 	let made = 0;
-	const put = (on: string, id: string, ms: number, name = '') => {
+	const put = (on: string, id: string, ms: number, name = '', by = store) => {
 		const run = (++made).toString(16).padStart(16, 'd');
-		return store.judge({ on, id, ms, run, name, tapes: [`tape ${ms}`], splits: [1, 2] });
+		return by.judge({ on, id, ms, run, name, tapes: [`tape ${ms}`], splits: [1, 2] });
 	};
 
 	// three boards, seventy runners who get better, change their names and leave, forty things at a time
@@ -656,6 +656,19 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 	}
 	same(odd, [], 'and are told that it is copied, or where they are with it');
 
+	// two boards at once that are too old, each run on by someone who was only on the other
+	for (let n = 0; n < 5; n++) {
+		const [x, y] = [`cross:${n}x`, `cross:${n}y`];
+		await Promise.all([put(x, who(501), 500, 'X'), put(y, who(502), 500, 'Y'), put(x, who(503), 600, 'Z')]);
+		await put(y, who(503), 600, 'Z');
+		await query(`update ${schema}.names set seen = now() - interval '9 days' where name in ('X', 'Y', 'Z')`);
+		await query(`update ${schema}.boards set seen = now() - interval '9 days' where board in ('${x}', '${y}')`);
+		await Promise.all([put(x, who(502), 500, 'Y', make(stage)), put(y, who(501), 500, 'X', make(stage))]);
+	}
+	await put('cross:end', who(504), 500, '', make(stage));
+	const crossed = await query(`select name from ${schema}.names where name in ('X', 'Y', 'Z') order by name`);
+	same(crossed, [{ name: 'X' }, { name: 'Y' }], 'two old boards that start afresh at once leave no name behind');
+
 	// time passes
 	const age = (on: string, days: number) =>
 		query(`update ${schema}.boards set seen = now() - interval '${days} days' where board = '${on}'`);
@@ -684,13 +697,17 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 		'and then no longer',
 	);
 	same(await store.tapes('old:1', who(300), 500), null, 'nor are its tapes');
-	same(await put('old:1', who(302), 700), { rank: 1, best: 700, total: 1 }, 'the next run on it starts it afresh');
+	same(
+		await put('old:1', who(302), 700, '', make(stage)),
+		{ rank: 1, best: 700, total: 1 },
+		'the next run on it starts it afresh',
+	);
 	const rest = await query(`select name from ${schema}.names where name in ('OLD', 'BOTH')`);
 	same(rest, [{ name: 'BOTH' }], 'and only names that are still on a board are kept');
 	const bits = await query(`select board from ${schema}.sent where runner = '${who(300)}'`);
 	same(bits, [], 'with nothing left of the old runs');
 	await age('old:2', 8);
-	await put('old:3', who(303), 700);
+	await put('old:3', who(303), 700, '', make(stage));
 	const swept = await query(`select board from ${schema}.boards where board = 'old:2'`);
 	same(swept, [], 'a run on one board takes away the others that are too old');
 
@@ -706,15 +723,16 @@ async function tryPostgres(make: (stage: string) => Store, stage: string, query:
 
 	// two minutes at once: requests overtake each other
 	const { now } = Date;
+	const start = now();
 	const turns = [];
 	for (const minute of [0, 1, 0, 1, 2]) {
-		Date.now = () => now() + minute * 60_000;
+		Date.now = () => start + minute * 60_000;
 		turns.push(await store.allow('10.1.9.8', 'read', 1));
 	}
 	// and one is refused while the next minute begins
 	const answers = [];
 	for (const minute of [2, 3]) {
-		Date.now = () => now() + minute * 60_000;
+		Date.now = () => start + minute * 60_000;
 		answers.push(store.allow(`10.1.9.${8 - (minute - 2)}`, 'read', 1));
 	}
 	turns.push(...(await Promise.all(answers)), await store.allow('10.1.9.8', 'read', 1));
@@ -740,7 +758,11 @@ try {
 		// next to the real boards, in a schema of its own, and gone afterwards
 		const stage = `trial_${Date.now()}`;
 		const sql = neon(url);
-		const query: Query = text => sql.query(text);
+		// what the driver says may have the password in it
+		const query: Query = text =>
+			sql.query(text).catch(e => {
+				throw new Error(`Neon refused: ${e.code ?? 'no answer'}`);
+			});
 		try {
 			await tryPostgres(name => new PostgresStore(url, name), stage, query);
 		} finally {

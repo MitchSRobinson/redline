@@ -57,6 +57,8 @@ type Rows = Record<string, any>[];
 
 /** What Postgres says when a table, or the schema it belongs in, is not there. */
 const MISSING = ['42P01', '3F000'];
+/** When one that is to be made is there already. */
+const MADE = ['23505', '42P06', '42P07'];
 /** And when it has ended one of two transactions that were waiting for each other. */
 const DEADLOCK = '40P01';
 
@@ -79,6 +81,8 @@ export class PostgresStore implements Store {
 	/** Counters that are full, so that whoever goes on asking costs nothing. */
 	private readonly full = new Set<string>();
 	private minute = 0;
+	/** The day of the month on which this server last looked for what is too old. */
+	private swept = 0;
 
 	/** `stage`: production, preview or dev, so that they never mix. */
 	constructor(url: string, stage: string) {
@@ -136,7 +140,7 @@ export class PostgresStore implements Store {
 		}
 	}
 
-	private async make() {
+	private async make(again = true): Promise<void> {
 		const { sql } = this;
 		const { boards, names, bests, sent, asked } = this.tables;
 		await this.once([
@@ -164,7 +168,10 @@ export class PostgresStore implements Store {
 			sql`create unlogged table if not exists ${asked} (
 				who text primary key, minute int not null, times int not null)`,
 		]).catch(e => {
-			throw new Away(`cannot make the tables: ${(e as { code?: string }).code ?? 'no answer'}`);
+			const { code } = e as Partial<NeonDbError>;
+			// somebody else made them just now, which a transaction that had begun before may not know, lock or no lock
+			if (again && code && MADE.includes(code)) return this.make(false);
+			throw new Away(`cannot make the tables: ${code ?? 'no answer'}`);
 		});
 	}
 
@@ -189,28 +196,29 @@ export class PostgresStore implements Store {
 		return false;
 	}
 
-	/** Takes away boards that nobody runs on any more, and the names of whoever was on no other. */
-	private sweep(which: Statement): Statement {
+	/**
+	 * Takes away boards that nobody runs on any more, then the names of whoever is on none. Only what nobody else holds,
+	 * so that this waits for nobody.
+	 */
+	private sweep(): Statement[] {
+		const { sql, expired } = this;
 		const { boards, names, bests } = this.tables;
-		return this.sql`with gone as (
-				delete from ${boards} where board in
-					(select board from ${boards} where seen < ${this.expired} ${which})
-				returning board
-			)
-			delete from ${names} where runner in
-				(select n.runner from ${names} n where n.seen < ${this.expired}
-					and n.runner in (select runner from ${bests} where board in (select board from gone))
-					and not exists (select from ${bests} b where b.runner = n.runner
-						and b.board not in (select board from gone))
-				for update skip locked)`;
+		return [
+			sql`delete from ${boards} where board in
+				(select board from ${boards} where seen < ${expired} for update skip locked)`,
+			sql`delete from ${names} where runner in
+				(select runner from ${names} n where seen < ${expired}
+					and not exists (select from ${bests} b where b.runner = n.runner) for update skip locked)`,
+		];
 	}
 
 	async judge({ on, id, ms, run, tapes, splits, name }: Judging): Promise<Judged | 'copied'> {
 		const { sql } = this;
 		const { boards, names, bests, sent } = this.tables;
+		const today = new Date().getUTCDate();
 		const said = await this.ask(
 			this.lock(id),
-			this.sweep(sql`and board = ${on} for update`),
+			sql`delete from ${boards} where board = ${on} and seen < ${this.expired}`,
 			// locks it: from here on nobody else is judged on this board, and nobody on it is forgotten
 			sql`insert into ${boards} as o values (${on}, now(), 0) on conflict (board) do update set runs = o.runs`,
 			sql`with fair as (
@@ -240,9 +248,9 @@ export class PostgresStore implements Store {
 			sql`update ${bests} set tapes = null where board = ${on} and tapes is not null and runner =
 				(select runner from ${bests} where board = ${on} order by ms, seq offset ${TAPES} limit 1)`,
 			this.place(on, id),
-			// last, and only what nobody else holds, so that this waits for nobody
-			this.sweep(sql`for update skip locked`),
+			...(today === this.swept ? [] : this.sweep()),
 		);
+		this.swept = today;
 		const [[{ fair }], , [{ rank, best, total }]] = said.slice(3);
 		return fair ? { rank, best, total } : 'copied';
 	}
