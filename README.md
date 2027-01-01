@@ -67,15 +67,15 @@ Vercel follows the repository: every pushed branch gets a preview, and what is m
 
 ### The leaderboard's database
 
-`redline-boards`, a free Upstash Redis from the Vercel Marketplace in London, next to the server (`regions` in `tools/lib/output.mjs`), connected to production and preview, each with boards of its own. Without a database the game plays the same and simply shows no boards. It was made like this:
+`redline-scores`, a free Neon Postgres from the Vercel Marketplace in London, next to the server (`regions` in `tools/lib/output.mjs`), connected to production and preview, each with boards of its own. Without a database the game plays the same and simply shows no boards. It was made like this:
 
 ```sh
-vercel integration accept-terms upstash --scope mitchsrobinsons-projects
-vercel integration add upstash/upstash-kv --name redline-boards --billing-plan free --meta primaryRegion=lhr1 --meta autoUpgrade=false --no-connect --scope mitchsrobinsons-projects
-vercel integration resource connect redline-boards redline-parkour -e production -e preview --yes --scope mitchsrobinsons-projects
+vercel integration accept-terms neon --scope mitchsrobinsons-projects
+vercel integration add neon --name redline-scores --billing-plan free_v3 --meta region=lhr1 --meta auth=false --no-connect --scope mitchsrobinsons-projects
+vercel integration resource connect redline-scores redline-parkour -e production -e preview --yes --scope mitchsrobinsons-projects
 ```
 
-Upstash may delete a free database that nobody has used for about 30 days.
+The server makes its tables by itself. A free database sleeps when nobody asks it anything and keeps what it has. Once it has used up its 100 compute hours or 5 GB of traffic, the boards are away until the next month.
 
 Typeface: Barlow Condensed, SIL Open Font License (`public/fonts/OFL.txt`).
 

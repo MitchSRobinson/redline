@@ -34,7 +34,7 @@ The simulation already runs in fixed 1/120 s ticks without a screen. So a run is
 - Requirements: (1) no engine-dependent maths in the sim: own sin, cos, atan2, exp, pow, acos from + - * / sqrt, since Safari, Firefox and Node differ in the last bits; a check forbids `Math.sin` and friends in `src/sim` and `src/levels`; (2) nothing is simulated until the first move or jump, so waiting at the start changes nothing and hazards always start in the same phase; (3) death and respawn happen inside the sim, in ticks; (4) a restarted session equals a fresh one, checked field by field.
 - Finish time is interpolated within the last tick, at the edge of the exit's doorway: ms resolution instead of 8.3 ms, so fewer ties. Ties go to whoever was first.
 - A tape is also a ghost: fetch a runner's tape, simulate, and there is the recording to race.
-- What this does not stop: a bot or slowed-down game producing real inputs. Acceptable while validating; the tape of every top 100 run is kept, so suspicious ones can be looked at and removed.
+- What this does not stop: a bot or slowed-down game producing real inputs. Acceptable while validating; the tapes of the top 50 are kept, so suspicious ones can be looked at and removed.
 
 Each level has a `rev`: a hash of its geometry plus `SIM_VERSION`. Boards are keyed by it, so changing a level starts its board afresh instead of mixing incomparable times.
 
@@ -43,12 +43,12 @@ Each level has a `rev`: a hash of its geometry plus `SIM_VERSION`. Boards are ke
 `src/game/api.ts` is the contract.
 
 - **Vercel Functions (Hobby)**, deployed with the site through the Build Output API (`vercel deploy --prebuilt`). Same origin.
-- **Redis (Upstash, free plan) from the Vercel Marketplace**, over REST with `fetch`. 500k commands and 10 GB a month, 250 MB; calls inside a Lua script count too.
-- One Lua script judges a submission atomically: refuse a copied tape, compare with the runner's best, update the board, keep the tape if it is in the top 50, drop the one that fell out, answer rank and total.
-- Score = ms × 10^9 + a sequence number, so that ties go to whoever was first.
-- Boards are read through the edge cache (a minute, stale for five more), so readers cost almost nothing. A runner's own rank comes with their submission.
+- **Postgres (Neon, free plan) from the Vercel Marketplace**, over HTTP with Neon's own driver. A month has 100 compute hours, about 400 hours awake at the smallest size, and 5 GB of traffic; 1 GB is kept. It sleeps after five minutes without a question, and took 1.8 s to wake when we tried. It was Redis (Upstash) at first, but a free database there may be deleted after 30 quiet days.
+- Production and preview share the database, each in a schema of its own. The first request makes the tables (`make()` in `server/store.ts`).
+- One transaction judges a submission: refuse a copied tape, compare with the runner's best, update the board, keep the tape if it is in the top 50, drop the one that fell out, answer rank and total. It locks the runner, then the board, so runs on a board are judged one after another, and ties go to whoever was first.
+- Boards are read through the edge cache (a minute, stale for five more), so a busy board costs little. But whoever looks at one after a quiet minute wakes the database, which then stays awake for five: the hours awake are what will run out first. `FOR_A_MOMENT` in `server/handler.ts` is where to save some. A runner's own rank comes with their submission.
 - Identity: the browser makes a random token; the public id is a hash of it. Nothing else is stored. `POST /api/forget` takes a runner off everything, boards of older versions too, and other tabs notice. ONLINE off sends nothing, not even what was waiting, and asks for no boards.
-- Limits: bytes and ticks per tape, boards and versions that exist, submissions per address per minute. Tapes are kept for the top 50. Boards of old versions expire after 90 days without a run, preview boards after 7.
+- Limits: bytes and ticks per tape, boards and versions that exist, submissions per address per minute. Tapes are kept for the top 50. Boards of old versions expire after 90 days without a run, preview boards after 7: they are not shown any more, and the next run on any board deletes them.
 - When the free tier is used up or there is no database, the game plays on and says that the boards are away.
 - What replay does not prove is who, or what, played: a bot can send real inputs, and a tape can be changed a little and sent again. Fine while validating; the tapes of the top 50 are there to be looked at, and `tools/board` can remove a runner.
 

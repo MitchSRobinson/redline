@@ -1,24 +1,25 @@
 // Does the server judge as it should? node tools/lib/server.ts. tools/check runs this.
-// Everything is tried on the boards in memory, and once more on a real Redis if this machine has a redis-server.
-// "upstash" adds the real thing, and leaves nothing behind there. The top of tools/board says how to get its keys:
-//   node --env-file=build/boards.env tools/lib/server.ts upstash
+// Everything is tried on the boards in memory, and once more on a Postgres that runs in here.
+// "neon" adds the real thing, and leaves nothing behind there. The top of tools/board says how to get its address:
+//   node --env-file=build/boards.env tools/lib/server.ts neon
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { neon } from '@neondatabase/serverless';
 import { boardKey, server } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { tidyName } from '../../server/names.ts';
 import { listener } from '../../server/node.ts';
-import { type Judging, RedisStore, type Store, TAPES } from '../../server/store.ts';
+import { type Judging, PostgresStore, type Store, storeFrom, TAPES } from '../../server/store.ts';
 import { LARGEST } from '../../src/game/api.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../../src/levels/index.ts';
 import { autoplay } from '../../src/sim/autoplay.ts';
 import { silent } from '../../src/sim/host.ts';
 import { Session } from '../../src/sim/session.ts';
 import { playSeries, playTape, revOf, revOfAll } from '../../src/sim/verify.ts';
-import { openRedis } from './redis.ts';
+import { openPostgres, urlAt } from './postgres.ts';
 
 const RED = path.resolve(import.meta.dirname, '../red');
 let failed = 0;
@@ -504,29 +505,35 @@ function tryNames() {
 /** Without a database the game must hear so at once. */
 async function tryAway() {
 	const quiet = http.createServer(() => {}).listen(0, '127.0.0.1');
-	const spent = http.createServer((_, r) => r.writeHead(400).end('{"error":"ERR max requests limit exceeded"}'));
+	const spent = http.createServer((_, r) => r.writeHead(402).end('the quota of compute time is used up'));
 	const broken = http.createServer((_, r) => r.end('<html>'));
-	await Promise.all(
-		[quiet, spent, broken].map(s => new Promise<void>(done => s.listen(0, '127.0.0.1', done).unref())).slice(1),
-	);
-	const at = (s: http.Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+	// which repeats what it was asked, as an error of Postgres may
+	const chatty = http.createServer((q, r) => {
+		const message = `no such thing: ${q.headers['neon-connection-string']}`;
+		r.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ message, code: '42601' }));
+	});
+	const all = [quiet, spent, broken, chatty];
+	await Promise.all(all.slice(1).map(s => new Promise<void>(done => s.listen(0, '127.0.0.1', done).unref())));
 	const secret = 'the-secret-of-the-database';
 	const { token } = newRunner();
 	const run = { token, name: '', board: level!.id, rev, tapes: [text(fast)] };
 	const stores: [string, Store | null][] = [
 		['no database', null],
-		['one that cannot be reached', new RedisStore('http://127.0.0.1:1', secret, 'dev')],
-		['one that never answers', new RedisStore(at(quiet), secret, 'dev')],
-		['one that has had enough for this month', new RedisStore(at(spent), secret, 'dev')],
-		['one that says something else', new RedisStore(at(broken), secret, 'dev')],
+		['one that cannot be reached', new PostgresStore(`postgresql://runner:${secret}@127.0.0.1:1/boards`, 'dev')],
+		['one that never answers', new PostgresStore(urlAt(quiet, secret), 'dev')],
+		['one that has had enough for this month', new PostgresStore(urlAt(spent, secret), 'dev')],
+		['one that says something else', new PostgresStore(urlAt(broken, secret), 'dev')],
+		['one that says too much', new PostgresStore(urlAt(chatty, secret), 'dev')],
+		['the same by its other name', new PostgresStore(urlAt(chatty, secret).replace('ql:', ':'), 'dev')],
+		['one whose address is none', storeFrom({ DATABASE_URL: `postgresql//${secret}` })],
 	];
 	await Promise.all(
 		stores.map(async ([what, store]) => {
 			const from = performance.now();
 			const handle = server(store);
-			const all = await Promise.all([ask(handle, 'run', run), ask(handle, query('board', on))]);
-			const quick = performance.now() - from < 4000;
-			const got = all.map(a => [a.status, a.said, a.cache]);
+			const both = await Promise.all([ask(handle, 'run', run), ask(handle, query('board', on))]);
+			const quick = performance.now() - from < 7000;
+			const got = both.map(a => [a.status, a.said, a.cache]);
 			same([...got, quick], [...Array(2).fill([503, { error: 'off' }, 'no-store']), true], what);
 		}),
 	);
@@ -534,8 +541,8 @@ async function tryAway() {
 	const bug = await ask(server(boom), 'run', run);
 	same([bug.status, bug.said], [500, { error: 'off' }], 'a bug says nothing about itself');
 	ok(!logged.some(l => l.includes(token) || l.includes(secret)), 'and no secret is in the log');
-	for (const s of [quiet, spent, broken]) s.closeAllConnections();
-	for (const s of [quiet, spent, broken]) s.close();
+	for (const s of all) s.closeAllConnections();
+	for (const s of all) s.close();
 }
 
 /** Over a real connection, as in tools/play and on Vercel. */
@@ -575,7 +582,147 @@ async function tryStore(store: Store) {
 	await tryLimits(store);
 }
 
-const redis = await openRedis();
+type Query = (text: string) => Promise<Record<string, any>[]>;
+
+/** What only a database can get wrong. `query` looks into it, past the store. */
+async function tryPostgres(make: (stage: string) => Store, stage: string, query: Query) {
+	const store = make(stage);
+	const schema = `redline_${stage}`;
+	const first = await Promise.all(Array.from({ length: 8 }, () => make(stage).rank('first:1', 'a'.repeat(16))));
+	same(first, Array(8).fill({ rank: 0, best: 0, total: 0 }), 'eight at once find no tables, and make them');
+	await tryStore(store);
+
+	const who = (n: number) => n.toString(16).padStart(16, 'c');
+	let made = 0;
+	const put = (on: string, id: string, ms: number, name = '') => {
+		const run = (++made).toString(16).padStart(16, 'd');
+		return store.judge({ on, id, ms, run, name, tapes: [`tape ${ms}`], splits: [1, 2] });
+	};
+
+	// three boards, seventy runners who get better, change their names and leave, forty things at a time
+	const crowd = Array.from({ length: 70 }, (_, n) => n);
+	const todo = crowd.flatMap(n => [
+		...[0, 1, 2].map(b => () => put(`crowd:${b}`, who(n), 2000 + ((n * 37 + b) % 71))),
+		...[2, 1, 0].map(b => () => put(`crowd:${b}`, who(n), 1000 + ((n * 53 + b) % 71), 'LATER')),
+		...(n % 5 === 0 ? [() => store.forget(who(n)), () => store.rename(who(n), 'ANN')] : []),
+	]);
+	const some = async () => {
+		for (let next = todo.shift(); next; next = todo.shift()) await next();
+	};
+	await Promise.all(Array.from({ length: 40 }, some));
+	const halves =
+		await query(`select runner from ${schema}.bests where runner not in (select runner from ${schema}.names)
+		union all select runner from ${schema}.names where runner not in (select runner from ${schema}.bests)
+		union all select runner from ${schema}.sent s where not exists
+			(select from ${schema}.bests b where b.board = s.board and b.runner = s.runner)`);
+	same(halves, [], 'whoever left in the middle of it has left altogether, or is wholly back');
+	const gone = crowd.filter(n => n % 5 === 0);
+	await Promise.all(gone.map(n => store.forget(who(n))));
+	const boards = await Promise.all([0, 1, 2].map(b => store.board(`crowd:${b}`, 100)));
+	same(
+		boards.map(({ total, rows }) => [total, rows.length, rows.every(r => r.ms < 2000 && r.splits.length === 2)]),
+		Array(3).fill([56, 56, true]),
+		'of many who come, get better and leave at once, the right ones are left',
+	);
+	ok(
+		boards.every(({ rows }) => rows.every((r, i) => (i < TAPES ? true : !r.tape)) && rows.some(r => r.tape)),
+		'only the first fifty have their tapes',
+	);
+	const ranks = await Promise.all(boards[0].rows.map(r => store.rank('crowd:0', r.id)));
+	same(
+		ranks.map(r => r.rank),
+		boards[0].rows.map((_, i) => i + 1),
+		'and every rank is the place on the board',
+	);
+	const left = `(${gone.map(n => `'${who(n)}'`).join()})`;
+	const traces = await query(`select runner from ${schema}.bests where runner in ${left}
+		union all select runner from ${schema}.sent where runner in ${left}
+		union all select runner from ${schema}.names where runner in ${left}`);
+	same(traces, [], 'there is nothing anywhere of those who left');
+	const nameless = await query(`select runner from ${schema}.bests where runner not in
+		(select runner from ${schema}.names)`);
+	same(nameless, [], 'and everyone else has their name');
+
+	// others send the run of somebody who is leaving at that moment
+	const odd: unknown[] = [];
+	for (let n = 0; n < 8; n++) {
+		const run = (++made).toString(16).padStart(16, 'd');
+		const copy = { on: 'leave:1', ms: 900, run, name: '', tapes: ['tape'], splits: [] };
+		await store.judge({ ...copy, id: who(400) });
+		const copies = [1, 2, 3, 4].map(i => store.judge({ ...copy, id: who(400 + i) }));
+		const [, ...said] = await Promise.all([store.forget(who(400)), ...copies]);
+		odd.push(...said.filter(j => j !== 'copied' && !(j.rank > 0 && j.best === 900)));
+		await Promise.all([1, 2, 3, 4].map(i => store.forget(who(400 + i))));
+	}
+	same(odd, [], 'and are told that it is copied, or where they are with it');
+
+	// time passes
+	const age = (on: string, days: number) =>
+		query(`update ${schema}.boards set seen = now() - interval '${days} days' where board = '${on}'`);
+	await put('old:1', who(300), 500, 'OLD');
+	await put('old:1', who(301), 600, 'BOTH');
+	await put('old:2', who(301), 600, 'BOTH');
+	await query(`update ${schema}.names set seen = now() - interval '8 days' where name in ('OLD', 'BOTH')`);
+	await age('old:1', 6);
+	same((await store.board('old:1', 9)).total, 2, 'a board is there for a week after its last run');
+	const late = { on: 'old:1', ms: 400, run: '9'.repeat(16), name: '', tapes: ['tape'], splits: [] };
+	await put('old:4', who(304), 400);
+	await store.judge({ ...late, on: 'old:4', id: who(304), ms: 300 });
+	await age('old:4', 6);
+	same(await store.judge({ ...late, on: 'old:4', id: who(305), ms: 300 }), 'copied', 'a copy is refused');
+	const [{ days }] = await query(`select extract(day from now() - seen)::int as days from ${schema}.boards
+		where board = 'old:4'`);
+	same(days, 6, 'and does not count as a run on the board');
+	await age('old:1', 8);
+	const empty = [await store.board('old:1', 9), await store.rank('old:1', who(300))];
+	same(
+		empty,
+		[
+			{ total: 0, rows: [] },
+			{ rank: 0, best: 0, total: 0 },
+		],
+		'and then no longer',
+	);
+	same(await store.tapes('old:1', who(300), 500), null, 'nor are its tapes');
+	same(await put('old:1', who(302), 700), { rank: 1, best: 700, total: 1 }, 'the next run on it starts it afresh');
+	const rest = await query(`select name from ${schema}.names where name in ('OLD', 'BOTH')`);
+	same(rest, [{ name: 'BOTH' }], 'and only names that are still on a board are kept');
+	const bits = await query(`select board from ${schema}.sent where runner = '${who(300)}'`);
+	same(bits, [], 'with nothing left of the old runs');
+	await age('old:2', 8);
+	await put('old:3', who(303), 700);
+	const swept = await query(`select board from ${schema}.boards where board = 'old:2'`);
+	same(swept, [], 'a run on one board takes away the others that are too old');
+
+	const asked = await query(`select * from ${schema}.asked`);
+	ok(asked.length > 0 && !JSON.stringify(asked).includes('10.1.'), 'no address is kept as it is');
+	await query(`update ${schema}.asked set minute = minute - 2`);
+	await make(stage).allow('10.1.9.9', 'read', 9);
+	same(
+		(await query(`select * from ${schema}.asked`)).length,
+		1,
+		'nor how often it has asked, for more than two minutes',
+	);
+
+	// two minutes at once: requests overtake each other
+	const { now } = Date;
+	const turns = [];
+	for (const minute of [0, 1, 0, 1, 2]) {
+		Date.now = () => now() + minute * 60_000;
+		turns.push(await store.allow('10.1.9.8', 'read', 1));
+	}
+	// and one is refused while the next minute begins
+	const answers = [];
+	for (const minute of [2, 3]) {
+		Date.now = () => now() + minute * 60_000;
+		answers.push(store.allow(`10.1.9.${8 - (minute - 2)}`, 'read', 1));
+	}
+	turns.push(...(await Promise.all(answers)), await store.allow('10.1.9.8', 'read', 1));
+	Date.now = now;
+	same(turns, [true, true, false, false, true, false, true, true], 'each minute is counted by itself');
+}
+
+const local = await openPostgres();
 try {
 	tryNames();
 	// by itself, because it measures time
@@ -583,44 +730,30 @@ try {
 	await tryListener();
 	await tryStore(new MemoryStore());
 	await tryClient();
-	if (redis) {
-		console.log('  on Redis:');
-		await tryStore(new RedisStore(redis.url, 'secret', 'preview'));
-		const keys = (await redis.ask(['KEYS', '*'])) as string[];
-		const ttls = await Promise.all(keys.map(async k => [k, Number(await redis.ask(['TTL', k]))] as const));
-		const wrong = ttls.filter(([k, ttl]) => ttl <= 0 || ttl > (k.includes(':limit:') ? 60 : 7 * 86400));
-		same(wrong, [], `all ${keys.length} keys expire in time`);
-		ok(
-			keys.every(k => k.startsWith('redline:preview:')),
-			'and say which boards they belong to',
-		);
-		ok(!keys.some(k => k.includes('10.1.')), 'and none of them has an address in it');
-	}
-	const { KV_REST_API_URL: url, KV_REST_API_TOKEN: token } = process.env;
-	if (process.argv.includes('upstash')) {
-		if (!url || !token) throw new Error('upstash needs KV_REST_API_URL and KV_REST_API_TOKEN');
-		console.log('  on Upstash:');
-		// next to the real boards, under a name of its own, and gone afterwards
-		const stage = `trial-${Date.now()}`;
-		const ask = async (...command: string[]) => {
-			const headers = { authorization: `Bearer ${token}` };
-			const a = await fetch(url, { method: 'POST', headers, body: JSON.stringify(command) });
-			return ((await a.json()) as { result: unknown }).result;
-		};
-		const kept = async () => (await ask('KEYS', `redline:${stage}:*`)) as string[];
+	console.log('  on Postgres:');
+	const look: Query = async text => (await local.db.query(text)).rows as Record<string, any>[];
+	await tryPostgres(stage => new PostgresStore(local.url, stage), 'preview', look);
+	if (process.argv.includes('neon')) {
+		const url = process.env.DATABASE_URL;
+		if (!url) throw new Error('neon needs DATABASE_URL');
+		console.log('  on Neon:');
+		// next to the real boards, in a schema of its own, and gone afterwards
+		const stage = `trial_${Date.now()}`;
+		const sql = neon(url);
+		const query: Query = text => sql.query(text);
 		try {
-			await tryStore(new RedisStore(url, token, stage));
+			await tryPostgres(name => new PostgresStore(url, name), stage, query);
 		} finally {
-			const keys = await kept();
-			if (keys.length) await ask('DEL', ...keys);
-			same(await kept(), [], `the ${keys.length} keys of this trial are gone again`);
+			await query(`drop schema if exists redline_${stage} cascade`);
+			const kept = await query(`select nspname from pg_namespace where nspname = 'redline_${stage}'`);
+			same(kept, [], 'nothing of this trial is left');
 		}
 	}
 } catch (e) {
 	failed++;
 	console.log(`  FAIL  ${e instanceof Error ? e.stack : e}`);
 }
-redis?.close();
-const where = redis ? 'in memory and on Redis' : 'in memory; there is no redis-server here';
+await local.close();
+const where = `in memory and on Postgres${process.argv.includes('neon') ? ', here and at Neon' : ''}`;
 console.log(`SERVER            ${failed ? `${failed} FAILED,` : 'ok '} ${passed + failed} checks, ${where}`);
 process.exit(failed ? 1 : 0);

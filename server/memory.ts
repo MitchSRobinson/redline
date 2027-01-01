@@ -18,7 +18,7 @@ interface Kept {
 }
 
 /**
- * The boards in memory, gone when the program ends: for development and for the checks. It does what RedisStore does, and
+ * The boards in memory, gone when the program ends: for development and for the checks. It does what PostgresStore does, and
  * tools/lib/server.ts puts both to the same test.
  */
 export class MemoryStore implements Store {

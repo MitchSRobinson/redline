@@ -42,7 +42,7 @@ src/view/         what you see. shading.ts is the look every surface shares; wor
 src/audio/        audio.ts plays what happens, mixer.ts the music
 src/ui/           DOM and CSS over the canvas. hud.ts and touch.ts in play. menu.ts moves through the screens, which are
                   levels.ts, board.ts, result.ts, pause.ts and settings_page.ts. cover.ts is the loading page
-server/           handler.ts (the six questions a client may ask), store.ts (Redis), memory.ts (the same for development),
+server/           handler.ts (the six questions a client may ask), store.ts (Postgres, at Neon), memory.ts (the same for development),
                   names.ts, vercel.ts (the function that is deployed)
 public/           what is downloaded as it is: ghosts, light, models, audio, fonts
 tools/            also make_models.py (Blender) and make_audio.py, which generate public/models and public/audio.
