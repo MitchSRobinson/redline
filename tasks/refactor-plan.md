@@ -49,7 +49,7 @@ Make each phase its own pull request. Each should be releasable without the next
 
 ### Phase 1: the port
 
-**State:** built on the branch `nextjs`. The checks pass, the pictures match and all level versions are unchanged. Still to do: a preview deployment with its database, the owner's play test, and the owner's word on the longer loading time.
+**State:** built on the branch `nextjs`. The checks pass, the pictures match and all level versions are unchanged. It works on a preview deployment with its database, and the owner has accepted the longer loading time. Still to do: the owner's play test.
 
 Next.js replaces the Vite page, the development server and the hand-made Vercel build. Players should notice nothing, but see below for the loading time.
 
@@ -63,11 +63,10 @@ Next.js replaces the Vite page, the development server and the hand-made Vercel 
 
 ### Phase 2: race links
 
-**State:** built on the branch `race-links`, which comes after `menu-feel`. The checks cover all of it, the cases below included, in Chrome and with the boards in memory and on a Postgres of their own. Still to do, on a preview deployment and by a person:
+**State:** built on the branch `race-links`, which comes after `menu-feel`. The checks cover all of it, the cases below included, in Chrome and with the boards in memory and on a Postgres of their own. On a preview deployment a run was shared, and its page and picture followed at once when the runner took another name and was forgotten. Still to do, by a person:
 
-- Paste a link into real chat apps. If Vercel protects previews with its own sign-in, they cannot see the page there, and this has to be tried with the protection off.
+- Paste a link into real chat apps. Vercel protects previews with its own sign-in, so they cannot see the page there: this can be tried once it is published, or with the protection off.
 - Open one on a real phone: sound with the first press, the share sheet, Back.
-- Whether pages that are kept really go at once on Vercel when a runner takes another name or is forgotten. Here they do.
 - Back was tried in Chrome only, and that fullscreen and the mouse survive it needs a person.
 
 Opening `/play/<level>` or `/series/<series>/run`, also by a reload or with Forward, runs it from its start. Only the title is offered to search engines: the other pages look the same to them.
@@ -151,12 +150,12 @@ Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
   | 1.6 Mbit, 150 ms away | 6.9 to 7.0 s | 7.6 to 7.7 s |
   | The same, on a processor four times slower | 8.2 to 8.3 s | 9.2 to 9.9 s |
 
-  The loading page appears as soon as before. What is added is the framework: more to download, and the game's first file waits for it, so the models are asked for later. Asking for them in the page did not clearly help. This is the one thing in phase 1 that a player could notice, and it is for the owner to accept.
+  The loading page appears as soon as before. What is added is the framework: more to download, and the game's first file waits for it, so the models are asked for later. Asking for them in the page did not clearly help. This is the one thing in phase 1 that a player could notice. The owner has accepted it.
 - Next.js answers a few things by itself, before the game's server sees them: an unknown page gets its plain 404 page, which was empty before, a method HTTP does not know gets its error, without JSON, and so does an API address that cannot be decoded, such as `/api/%ff`: 500 instead of 404. Nothing in the game sends these.
-- Next.js adds a `Vary` header of its own to what the API answers. See on the preview whether boards are still served from the edge cache.
+- Next.js adds a `Vary` header of its own to what the API answers. Boards are still served from the edge cache all the same.
 - From the trial port: Next.js can make the preview pictures, but it does not read the font format in the repo (WOFF2), and limits the size of what goes into a picture.
 
-Not tried: a deployment to Vercel (the region, the version of Node, the cache headers, the database), and the sign-in library with the Neon database.
+Not tried: the sign-in library with the Neon database.
 
 ## Risks
 
