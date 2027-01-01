@@ -5,7 +5,7 @@ import { type Race, raceAt } from '../race.ts';
 
 /**
  * The page of a shared run. It is made when somebody first asks for it, and then kept, so that the next ones do not wake
- * the database. If that is away when it is time for a new one, the old one stays.
+ * the database. If that is away when it is time for a new one, the old one stays, until it is too old: see next.config.ts.
  */
 export const revalidate = 3600;
 export const generateStaticParams = () => [];

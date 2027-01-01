@@ -21,7 +21,8 @@ export interface Actions {
 	moved(): void;
 	/** Film this level behind the title menu. */
 	preview(level: number): void;
-	openSettings(): void;
+	/** With the row of this name selected, or the first. */
+	openSettings(row?: string): void;
 	closeSettings(): void;
 	/** Call after changing settings: stores them and applies volume, field of view, detail. */
 	settingsChanged(): void;

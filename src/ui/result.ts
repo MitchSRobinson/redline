@@ -48,7 +48,7 @@ export class ResultScreen implements Screen {
 	set(result: Result) {
 		this.r = result;
 		this.course = result.series ? seriesCourse(result.series.index) : levelCourse(result.level);
-		this.share = new Share(result, () => this.r === result && this.menu.refresh());
+		this.share = new Share(result, this.actions, () => this.r === result && this.menu.refresh());
 		this.t = 0;
 		const known = this.known ?? SERIES.map(() => true);
 		this.opened = settings.allOpen ? -1 : SERIES.findIndex((_, i) => isOpen(i) && !known[i]);
@@ -64,6 +64,11 @@ export class ResultScreen implements Screen {
 	/** Leave the chant. */
 	hide() {
 		this.chant.hide();
+	}
+
+	/** The row to come back to from the settings: only sharing leads there. */
+	get settingsRow(): number {
+		return this.rows().findIndex(r => r.cls === 'share');
 	}
 
 	// --- what is on it -------------------------------------------------------------

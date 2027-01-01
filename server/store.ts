@@ -29,6 +29,8 @@ export interface Store {
 	shares(id?: string): Promise<Shares>;
 	/** Bytes that all shared runs may take. */
 	readonly room: number;
+	/** What nobody outside knows, to tell the codes made here from made-up ones. '' if there is none. */
+	readonly secret: string;
 	/** Called with the codes of shared runs that have just ended, or whose runner is called something else from now on. */
 	changed: (codes: string[]) => void;
 }
@@ -110,7 +112,7 @@ const DEADLOCK = '40P01';
  */
 export class PostgresStore implements Store {
 	protected readonly sql: Sql;
-	private readonly secret: string;
+	readonly secret: string;
 	private readonly schema: string;
 	/** Days that a board is kept after the last run on it. */
 	private readonly keep: number;
@@ -187,19 +189,20 @@ export class PostgresStore implements Store {
 	}
 
 	/**
-	 * What has made the tables what they are, in order. A database knows which of these it has had, and has the rest as soon
-	 * as something is found missing. Never change a step that has been published: add one behind it.
+	 * What has made the tables what they are, in order. A database knows which of these it has had, by name, and has the rest
+	 * as soon as something is found missing. Never change a step that has been published, or that a preview has taken: add
+	 * one behind it. All previews share their tables, so each branch may have steps that the others have never heard of.
 	 *
 	 * Servers from before a step go on using the same tables, while a new one is published or when the old one comes back.
 	 * So a step may only add: tables, indexes, and columns that may be left out. Whatever a new table says about a runner
 	 * has to go when their row in `names` does, as old servers forget nothing else.
 	 */
-	protected steps(): Statement[][] {
+	protected steps(): Record<string, Statement[]> {
 		const { sql } = this;
 		const { boards, names, bests, sent, asked, shared } = this.tables;
-		return [
-			// these were there before the steps were counted
-			[
+		return {
+			// these were there before the steps were written down
+			boards: [
 				// a board is <board>:<rev>. 'runs' counts up, so that ties go to whoever was first
 				sql`create table if not exists ${boards} (
 					board text primary key, seen timestamptz not null, runs int not null)`,
@@ -222,7 +225,7 @@ export class PostgresStore implements Store {
 				sql`create unlogged table if not exists ${asked} (
 					who text primary key, minute int not null, times int not null)`,
 			],
-			[
+			'shared runs': [
 				// runs that anyone with the code may race. They outlive their board, and 'seen' is when they were last shared
 				sql`create table ${shared} (
 					code text primary key, board text not null, run text not null,
@@ -231,18 +234,16 @@ export class PostgresStore implements Store {
 					seen timestamptz not null, unique (board, run))`,
 				sql`create index shared_by_runner on ${shared} (runner, seen)`,
 			],
-		];
+		};
 	}
 
-	/** How many of the steps this database has had. */
-	private async version(): Promise<number> {
+	/** The steps this database has had. */
+	private async taken(): Promise<string[]> {
 		try {
-			const [[{ version }]] = await this.once([
-				this.sql`select coalesce(max(step), 0) as version from ${this.tables.steps}`,
-			]);
-			return version;
+			const [rows] = await this.once([this.sql`select step from ${this.tables.steps}`]);
+			return rows.map(r => r.step);
 		} catch (e) {
-			if (MISSING.includes((e as Partial<NeonDbError>).code ?? '')) return 0;
+			if (MISSING.includes((e as Partial<NeonDbError>).code ?? '')) return [];
 			throw e;
 		}
 	}
@@ -253,16 +254,16 @@ export class PostgresStore implements Store {
 		const { steps } = this.tables;
 		for (let n = 1; ; n++) {
 			try {
-				const version = await this.version();
-				const left = this.steps().slice(version);
+				const taken = await this.taken();
+				const left = Object.entries(this.steps()).filter(([name]) => !taken.includes(name));
 				// somebody else has taken them just now
 				if (!left.length) return;
 				await this.once([
 					this.lock('tables'),
 					sql`create schema if not exists ${sql.unsafe(this.schema)}`,
-					sql`create table if not exists ${steps} (step int primary key, taken timestamptz not null)`,
+					sql`create table if not exists ${steps} (step text primary key, taken timestamptz not null)`,
 					// a step can be written down only once, so whoever comes second takes none of them again
-					...left.flatMap((step, i) => [sql`insert into ${steps} values (${version + i + 1}, now())`, ...step]),
+					...left.flatMap(([name, step]) => [sql`insert into ${steps} values (${name}, now())`, ...step]),
 				]);
 				return;
 			} catch (e) {
@@ -423,28 +424,37 @@ export class PostgresStore implements Store {
 		return kept ? { name: kept.name as string, tapes: kept.tapes as string[] } : null;
 	}
 
+	// The answer may come too late, or get lost, after all has been done. Asking once more would then find nothing to change,
+	// so for these two it is known beforehand whom to tell, and they are told whatever comes of it.
+
 	async rename(id: string, name: string) {
 		const { names } = this.tables;
-		const [[{ renamed }]] = await this.ask(
-			this.sql`with called as (update ${names} set name = ${name} where runner = ${id})
-				select ${this.renamed(id, name)} as renamed`,
-		);
-		this.tell(renamed);
+		const [[{ renamed }]] = await this.ask(this.sql`select ${this.renamed(id, name)} as renamed`);
+		try {
+			await this.ask(this.sql`update ${names} set name = ${name} where runner = ${id}`);
+		} finally {
+			this.tell(renamed);
+		}
 	}
 
 	async forget(id: string) {
 		const { boards, names, bests, sent, shared } = this.tables;
-		const said = await this.ask(
-			this.lock(id),
-			// whoever is being judged on one of these gets an answer that still holds
-			this.sql`select from ${boards} where board in (select board from ${bests} where runner = ${id})
-				order by board for update`,
-			this.sql`delete from ${bests} where runner = ${id}`,
-			this.sql`delete from ${sent} where runner = ${id}`,
-			this.sql`delete from ${shared} where runner = ${id} returning code`,
-			this.sql`delete from ${names} where runner = ${id}`,
-		);
-		this.tell(said[4].map(r => r.code));
+		let [ended] = await this.ask(this.sql`select code from ${shared} where runner = ${id}`);
+		try {
+			const said = await this.ask(
+				this.lock(id),
+				// whoever is being judged on one of these gets an answer that still holds
+				this.sql`select from ${boards} where board in (select board from ${bests} where runner = ${id})
+					order by board for update`,
+				this.sql`delete from ${bests} where runner = ${id}`,
+				this.sql`delete from ${sent} where runner = ${id}`,
+				this.sql`delete from ${shared} where runner = ${id} returning code`,
+				this.sql`delete from ${names} where runner = ${id}`,
+			);
+			ended = said[4];
+		} finally {
+			this.tell(ended.map(r => r.code));
+		}
 	}
 
 	async share({ on, id, ms, run, tapes, splits, name }: Judging, code: string) {

@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomInt } from 'node:crypto';
 import type { Board, NameKept, Rank, Refusal, RunJudged, RunShared, SharedRun, TapeSent } from '../src/game/api.ts';
 import { LARGEST, LONGEST } from '../src/game/api.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../src/levels/index.ts';
@@ -15,7 +15,7 @@ import { Away, type Judging, type Store, sizeOf } from './store.ts';
 const ROWS = 100;
 /** Requests a minute from one address, by kind. */
 const MOST = { run: 12, read: 60, change: 5, share: 6 };
-/** Letters of tapes that one address may share in a day: some four hundred runs, or ninety series. */
+/** Letters of tapes that may be shared from one address in a day: some four hundred runs, or ninety series. */
 const A_DAY = 5_000_000;
 /** Bytes of a request: five tapes in base64 and what is around them, or a token and a name. */
 const LARGEST_RUN = Math.ceil(LARGEST / 3) * 4 * 5 + 1000;
@@ -28,16 +28,18 @@ const FOR_AN_HOUR = 'public, max-age=60, s-maxage=3600';
 
 /** What a shared run is named with: no letters that look alike, and no vowels, so that none of it is a word. */
 const LETTERS = '23456789bcdfghjkmnpqrstvwxyz';
-/**
- * The last three letters follow from the others. So a link with a slip in it, or one that somebody has tried at random, is
- * known to be wrong without asking the database.
- */
-export const withTail = (code: string) =>
-	code +
-	Array.from(createHash('sha256').update(code).digest().subarray(0, 3), n => LETTERS[n % LETTERS.length]).join('');
+/** The last three letters follow from the others and the secret of the store, so nobody else can make them up. */
+export function withTail(code: string, secret = ''): string {
+	const tail = createHmac('sha256', secret).update(code).digest().subarray(0, 3);
+	return code + Array.from(tail, n => LETTERS[n % LETTERS.length]).join('');
+}
 /** Made up, so that nobody can tell who or what is behind it, or find others. */
-export const newCode = () => withTail(Array.from({ length: 9 }, () => LETTERS[randomInt(LETTERS.length)]).join(''));
-export const isCode = (code: string) => code.length === 12 && withTail(code.slice(0, 9)) === code;
+export const newCode = (secret = '') =>
+	withTail(Array.from({ length: 9 }, () => LETTERS[randomInt(LETTERS.length)]).join(''), secret);
+/** It could be a code. */
+export const isCode = (code: string) => /^[a-z0-9]{12}$/.test(code);
+/** It was made here. Those from before the secret was another one were too, so this is no reason to refuse a code. */
+export const isOurs = (code: string, secret: string) => isCode(code) && withTail(code.slice(0, 9), secret) === code;
 
 /** What there is to be the best at, and the version of it that counts. */
 const BOARDS = new Map<string, { rev: string; levels: readonly LevelInfo[] }>([
@@ -154,11 +156,18 @@ function runName(runs: readonly Played[]): string {
 	return hash.digest('hex').slice(0, 16);
 }
 
-/** The visitor's address. On Vercel nobody can make these up. A home has many addresses of the longer kind. */
-function addressOf(request: Request): string {
+/**
+ * The visitor's address. On Vercel nobody can make these up. Of the longer kind a home has many, which begin with the same
+ * four groups, and whoever rents a server may have all that begin with the same three.
+ */
+function addressOf(request: Request, groups = 4): string {
 	const { headers } = request;
 	const address = headers.get('x-real-ip') || (headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
-	return address.includes('.') ? address : address.split(':').slice(0, 4).join(':');
+	if (address.includes('.')) return address;
+	// :: stands for as many groups of 0 as are missing
+	const [front, back] = address.split('::').map(part => part.split(':').filter(Boolean));
+	const zeros = back ? Array(Math.max(8 - front.length - back.length, 0)).fill('0') : [];
+	return [...front, ...zeros, ...(back ?? [])].slice(0, groups).join(':');
 }
 
 /** Refuses whoever asks too often. */
@@ -199,8 +208,8 @@ async function run(store: Store, request: Request): Promise<Response> {
 async function share(store: Store, request: Request): Promise<Response> {
 	const run = await played(store, request, 'share');
 	const day = { minutes: 24 * 60, times: sizeOf(run.tapes) };
-	if (!(await store.allow(addressOf(request), 'shared', A_DAY, day))) throw new Refused(429, 'busy');
-	const shared = await store.share(run, newCode());
+	if (!(await store.allow(addressOf(request, 3), 'shared', A_DAY, day))) throw new Refused(429, 'busy');
+	const shared = await store.share(run, newCode(store.secret));
 	if (shared === 'copied') throw new Refused(409, 'copied');
 	if (shared === 'full') {
 		// for the owner: tools/board shared says whose they are

@@ -1011,6 +1011,21 @@ async function links(site) {
 		`the page of a shared run says whom you race (${told})`,
 	);
 	ok((await wire()) === '', 'and asks the server for nothing');
+	// just before the red line there is nothing but paper, whatever the runner is called
+	const over = [];
+	for (const { code, name } of [shared.fast, shared.series, shared.slow, shared.tie]) {
+		const ink =
+			await run(`fetch('/race/${code}/picture.png').then(a => a.blob()).then(createImageBitmap).then(picture => {
+			const canvas = new OffscreenCanvas(1200, 630).getContext('2d');
+			canvas.drawImage(picture, 0, 0);
+			return Array.from({ length: 480 }, (_, i) => i + 150).filter(y => {
+				const [r, g, b] = canvas.getImageData(Math.round(689 - 0.1763 * (y - 315)), y, 1, 1).data;
+				return Math.min(r, g, b) < 235;
+			}).length;
+		})`);
+		if (ink) over.push(name);
+	}
+	ok(!over.length, `in the picture for chats every name fits ${over}`.trim());
 	await run('redline.save.enabled = true');
 	await tap('Enter');
 	ok(await against(shared.fast), 'one press, and somebody new races them on a level that is not open');
@@ -1020,7 +1035,22 @@ async function links(site) {
 	const lost = await race(false);
 	ok(lost.says === `YOU LOST TO ${shared.fast.name} BY ${lost.by}`, `the result says who won (${lost.says})`);
 	await choose('SHARE BACK');
-	ok(await answer('ONLINE IS OFF. SEE SETTINGS'), 'SHARE says why not when ONLINE is off');
+	ok(await answer('ONLINE IS OFF. CHANGE IT?'), 'SHARE says why not when ONLINE is off');
+	await tap('Enter');
+	const there = await became(`document.querySelector('.menu').dataset.at === 'settings'`);
+	ok(there && (await page.selected()) === 'ONLINE', 'and leads to that setting');
+	ok((await run('location.pathname')) === '/settings', 'which has its own address');
+	await run('history.back()');
+	await inMode('result');
+	ok(
+		(await page.selected()) === 'SHARE BACK' &&
+			(await run(`document.querySelector('.news').innerText.replaceAll(/\\s+/g, ' ').trim()`)) === lost.says,
+		'from which Back leads to the same result',
+	);
+	await run('history.forward()');
+	ok(await became(`document.querySelector('.menu').dataset.at === 'settings'`), 'and Forward to the setting');
+	await tap('Escape');
+	await inMode('result');
 	ok((await wire()) === '', 'and nothing has been sent or asked for all this time');
 	const closed = async () => {
 		const open = await run(
@@ -1051,10 +1081,40 @@ async function links(site) {
 	const again = await cover();
 	await tap('Enter');
 	ok(again === told && (await against(shared.fast)), 'and a reload brings back the page, and the race');
+	await run('window.old = true; location.reload()');
+	await became('!window.old', 8000);
+	await page.loaded();
+	await run('history.back()');
+	await became(`location.pathname === '/'`);
+	await tap('Enter');
+	ok(
+		(await against(shared.fast)) && (await became(`location.pathname === '${path}' && history.state.depth === 1`)),
+		'RACE on the loading page starts it also when Back has changed the address',
+	);
+	await run('redline.app.toMenu()');
+	await inMode('menu');
+	// from a page that knows nothing of the race
+	await run('window.old = true; location.reload()');
+	await became('!window.old', 8000);
+	await page.loaded();
+	await run('redline.settings.finished = ["run"]');
+	await tap('Enter');
+	await became(`document.querySelector('.menu').dataset.at === 'title'`);
+	await run('window.old = true; history.forward()');
+	const loaded = await became('!window.old', 8000);
+	if (loaded) await page.loaded();
+	ok(loaded && (await cover()) === told, 'Forward to a race fetches its page, if this one is about something else');
+	await tap('Enter');
+	await against(shared.fast);
 	await run('redline.app.toMenu()');
 	await inMode('menu');
 	const kept = await run(`JSON.parse(localStorage['redline.records']).wire.visit`);
 	ok((await closed()) && kept, 'after which the series is still closed, although the time was kept');
+	// the series has been opened as usual since
+	await run(`redline.settings.opened = ['shatter']; redline.app.menu.goTo({ at: 'series', series: 2, row: 0 })`);
+	const wire11 = await run(`document.querySelector('.chosen .best').textContent`);
+	ok(/FROM A LINK \/ RUN IT AGAIN TO FINISH IT$/.test(wire11), `and its level says what is missing (${wire11})`);
+	await run(`redline.settings.opened = []; redline.app.toMenu()`);
 
 	await to(shared.tie.code);
 	await tap('Enter');

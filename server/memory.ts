@@ -40,6 +40,7 @@ export class MemoryStore implements Store {
 	/** By code, whoever was last shared at the end. */
 	private readonly links = new Map<string, Judging>();
 	readonly room = roomIn('dev');
+	readonly secret = '';
 	changed: (codes: string[]) => void = () => {};
 	/** Whoever plays on this machine may ask as often as they like. */
 	private readonly patient: boolean;

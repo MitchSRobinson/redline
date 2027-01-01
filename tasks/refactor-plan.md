@@ -76,7 +76,7 @@ Different from what was planned, or worth knowing:
 
 - The page of a run that is gone says so with status 200 and not 404. For a 404 Next.js sends a page of its own without the game in it. It is kept out of search engines all the same.
 - A time run through a link on a level that is not open is kept and sent like any other, with its medal. It does not count as finished, so it opens nothing.
-- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. Codes that check themselves, and a limit for each server, keep made-up links from waking the database.
+- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. Codes that only the server can make up, and a limit for each server on all others, keep made-up links from waking the database.
 - The picture of a race is drawn with its own small copy of the font as TTF, and a small cut of the runner, since Next.js reads no WOFF2. It has about 220 KB.
 - The code has grown to 538 KB, and stays below the limit of 545.
 
@@ -162,7 +162,7 @@ Not tried: a deployment to Vercel (the region, the version of Node, the cache he
 
 - **Database hours.** The free Neon plan covers about 400 hours awake a month, and any uncached request keeps it awake for five minutes. Public pages attract crawlers, and from phase 4 running out would also stop sign-in. Cache pages until their contents change, and tell the owner if a paid plan looks necessary.
 - **Storage.** The free plan has 1 GB. Keeping the ghost of every best run would take about 670 KB for each player who finishes everything. Keep an eye on what shared runs add, and limit how many can be made.
-- **Changes to a live database.** Settled: numbered steps that only add, taken under a lock by whoever finds something missing (`steps()` in `server/store.ts`). Older servers go on using the same tables, so nothing may be renamed or removed.
+- **Changes to a live database.** Settled: steps with names that only add, taken under a lock by whoever finds something missing (`steps()` in `server/store.ts`). Older servers go on using the same tables, so nothing may be renamed or removed.
 - **Merging runners** is the easiest place to lose somebody's times. Test it more than anything else in phase 4.
 - **Abuse.** Shared links and usernames are text from strangers on public pages. Keep the name rules, rate limits and the owner's ability to remove a runner, and extend them to shared runs.
 

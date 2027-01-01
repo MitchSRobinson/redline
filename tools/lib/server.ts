@@ -20,7 +20,7 @@ import { Session } from '../../src/sim/session.ts';
 import { playSeries, playTape, revOf, revOfAll } from '../../src/sim/verify.ts';
 import { openPostgres, urlAt } from './postgres.ts';
 import { playThrough, shared as ready } from './shared.ts';
-import { openSite, ROOT } from './site.ts';
+import { built, openSite, ROOT, serveWith } from './site.ts';
 
 const RED = path.resolve(import.meta.dirname, '../red');
 let failed = 0;
@@ -446,6 +446,12 @@ async function tryShares(store: Store) {
 	const much = await ask(handle, 'share', sent(ann, slow.tape), mail);
 	same([much.status, much.said], [429, { error: 'busy' }], 'five megabytes a day from one address are enough');
 	same((await store.shares(ann.id)).total, 0, 'and more is not kept');
+	const near = await ask(handle, 'share', sent(ann, slow.tape), { from: '2001:db8:1:1::9' });
+	same(near.status, 200, 'anywhere else there is room');
+	await store.forget(ann.id);
+	await store.allow('2001:db8:1', 'shared', 1, { minutes: 1440, times: 5_000_000 });
+	const wide = await ask(handle, 'share', sent(ann, slow.tape), { from: '2001:db8:1:2::9' });
+	same(wide.status, 429, 'but not at another address of the same network');
 }
 
 /** When there is no room for more shared runs. `fill` takes all but a few bytes of it. */
@@ -678,6 +684,15 @@ async function tryLimits(store: Store) {
 	await limit(60, 'sixty questions', query('board', on));
 	await limit(60, 'sixty for shared runs', query('shared', { c: withTail('2'.repeat(9)) }));
 	await limit(5, 'five changes', 'name', { token, name: 'ANN' });
+
+	// the same home, whether its zeros are written out or not
+	const asks = async (address: (n: number) => string) => {
+		const all = [];
+		for (let n = 1; n <= 20; n++) all.push(await ask(handle, 'share', bad, { from: address(n) }));
+		return all.filter(a => a.status !== 429).length;
+	};
+	for (const home of ['2001:db8:5:6:', '2001:db8:', '2001:db8:7:'])
+		ok((await asks(n => `${home}:${n}`)) <= 12, `all addresses of ${home}:/64 count as one`);
 }
 
 function tryNames() {
@@ -867,21 +882,100 @@ async function tryPages(url: string, code: string, tell: (what: string, more?: o
 	const whole = await open(ready.series.code);
 	same([whole.run.tapes.length, whole.run.splits.length], [5, 5], 'a series has five tapes, and five times');
 
-	// whoever makes codes up: most are seen through at once, and the others are few
-	const made = Array.from({ length: 100 }, () => newCode().slice(0, 9) + '222');
-	const odd = await Promise.all([...made, 'x', '%3Cscript%3E', code.toUpperCase()].map(open));
+	const odd = await Promise.all(['x', '%3Cscript%3E', code.toUpperCase()].map(open));
 	ok(
 		odd.every(a => a.status === 200 && a.words.includes('GONE')),
-		'a hundred codes that are none lead to the same page',
+		'what is no code leads to the same page',
 	);
-	let until = 0;
-	while (until < 200 && (await open(newCode())).status === 200) until++;
-	const other = await open(newCode());
-	ok(
-		until <= 120 && other.status === 500,
-		`after ${until} that could be one, it asks the database no more for a while`,
+}
+
+/**
+ * The same with a database behind the published server, which may be slow, and is used by others too. `query` looks into
+ * it, and `late` holds an answer back.
+ */
+async function tryKept({ url, late }: Awaited<ReturnType<typeof openPostgres>>, query: Query) {
+	const site = await serveWith(built(), url);
+	const post = async (what: string, body: object) => {
+		const headers = { 'content-type': 'application/json', 'x-real-ip': elsewhere().from };
+		const a = await fetch(`${site.url}api/${what}`, { method: 'POST', headers, body: JSON.stringify(body) });
+		return { status: a.status, said: (await a.json()) as any };
+	};
+	/** Somebody of this name shares a run. Each needs one of their own. */
+	const runs = LEVELS.filter(l => fs.existsSync(path.join(RED, `${l.id}.tape`)));
+	const share = async (name: string) => {
+		const { token, id } = newRunner();
+		const l = runs.shift()!;
+		const tapes = [text(fs.readFileSync(path.join(RED, `${l.id}.tape`)))];
+		const { said } = await post('share', { token, name, board: l.id, rev: revOf(l), tapes });
+		const open = async () => {
+			const a = await fetch(`${site.url}race/${said.code}`);
+			const html = await a.text();
+			return html.includes(name) ? name : html.includes('GONE') ? 'GONE' : a.status;
+		};
+		const picture = () => fetch(`${site.url}race/${said.code}/picture.png`).then(a => a.status);
+		return { token, id, code: said.code as string, open, picture };
+	};
+
+	const ann = await share('ANN');
+	same([await ann.open(), await ann.open()], ['ANN', 'ANN'], 'a race page with a database behind it');
+	const bob = await share('BOB');
+	const cat = await share('CAT');
+	const dan = await share('DAN');
+	await Promise.all([ann, bob, cat, dan].map(r => r.open()));
+
+	await Promise.all([
+		(async () => {
+			late.push({ words: 'for update', about: bob.id, ms: 5600 });
+			const first = await post('forget', { token: bob.token });
+			same([first.status, await bob.open()], [503, 'GONE'], 'a page goes although the answer of the database got lost');
+		})(),
+		(async () => {
+			late.push({ words: 'set name = ', about: cat.id, ms: 5600 });
+			const first = await post('name', { token: cat.token, name: 'KIM' });
+			const now = await fetch(`${site.url}race/${cat.code}`).then(a => a.text());
+			same([first.status, now.includes('KIM'), now.includes('>CAT<')], [503, true, false], 'so does an old name');
+		})(),
+		(async () => {
+			const ivy = await share('IVY');
+			late.push({ words: 'select board as on', about: ivy.code, ms: 1500 });
+			const opening = ivy.open();
+			await new Promise(done => setTimeout(done, 400));
+			const left = await post('forget', { token: ivy.token });
+			same([left.status, await opening], [200, 'IVY'], 'a runner leaves while their page is being made');
+			let now;
+			for (let n = 0; n < 20 && (now = await ivy.open()) !== 'GONE'; n++)
+				await new Promise(done => setTimeout(done, 500));
+			same(now, 'GONE', 'which then does not stay');
+		})(),
+	]);
+
+	// whoever makes codes up is in nobody's way
+	const made = await Promise.all(
+		Array.from({ length: 100 }, () => fetch(`${site.url}race/${newCode()}`).then(a => a.status)),
 	);
-	same((await open(ready.changed.code)).kept, 'HIT', 'which pages that are kept do not notice');
+	same(
+		[...new Set(made)].sort(),
+		[200, 500],
+		`of a hundred codes that are made up, ${made.filter(s => s === 200).length} are looked up`,
+	);
+	const fay = await share('FAY');
+	same([await fay.open(), await fay.picture()], ['FAY', 200], 'and a link that was made here still works');
+
+	// tools/board is another program, and the page does not hear of it
+	same(await dan.picture(), 200, 'a picture is kept too');
+	await query(`delete from redline_dev.shared where code = '${dan.code}'`);
+	same(await dan.open(), 'DAN', 'a run that the owner takes away is there for a while');
+	site.later();
+	await new Promise(done => setTimeout(done, 300));
+	same([await dan.open(), await dan.picture()], ['GONE', 404], 'but hours later nobody gets to see it');
+	// its secret was another one then: a new password for the database
+	const old = withTail('b'.repeat(9), 'an older secret');
+	await query(`update redline_dev.shared set code = '${old}' where code = '${fay.code}'`);
+	await new Promise(done => setTimeout(done, 100));
+	const html = await fetch(`${site.url}race/${old}`).then(a => a.text());
+	ok(html.includes('FAY'), 'a code from before the secret was another one works as well');
+	await query('drop schema redline_dev cascade');
+	site.close();
 }
 
 async function tryStore(store: Store) {
@@ -967,7 +1061,15 @@ async function tryPostgres(make: Make, stage: string, query: Query) {
 		() => put('crowd:0', who(n), 900),
 		() => store.share({ ...FILL, id: who(n), tapes: ['t'] }, `fill ${n}`),
 	]);
-	todo.push(...sharing);
+	// some come back at the end
+	const back = [1, 2, 3].map(n => async () => {
+		await store.forget(who(n));
+		await store.share(
+			{ on: 'crowd:0', id: who(n), name: '', ms: 1, run: `back ${n}`, tapes: ['t'], splits: [] },
+			`back ${n}`,
+		);
+	});
+	todo.push(...sharing, ...back);
 	await Promise.all(Array.from({ length: 40 }, some));
 	const held = await query(`select count(distinct run)::int as runs, count(*)::int as rows from ${schema}.shared`);
 	ok(held[0].runs === held[0].rows && held[0].rows > 0, 'many who share and leave at once: no run is shared twice');
@@ -1080,19 +1182,35 @@ async function tryPostgres(make: Make, stage: string, query: Query) {
 	// the next change: a column that is missing, which eight find out at once
 	class Next extends PostgresStore {
 		protected override steps() {
-			return [...super.steps(), [this.sql`alter table ${this.tables.names} add column colour text default 'red'`]];
+			return {
+				...super.steps(),
+				colour: [this.sql`alter table ${this.tables.names} add column colour text default 'red'`],
+			};
 		}
 		async colours() {
 			return (await this.ask(this.sql`select distinct colour from ${this.tables.names}`))[0];
 		}
 	}
+	/** Another branch, whose previews use the same tables and know nothing of colours. */
+	class Other extends PostgresStore {
+		protected override steps() {
+			return {
+				...super.steps(),
+				size: [this.sql`alter table ${this.tables.names} add column size text default 'small'`],
+			};
+		}
+		async sizes() {
+			return (await this.ask(this.sql`select distinct size from ${this.tables.names}`))[0];
+		}
+	}
 	const next = make(stage, Next) as Next;
 	const colours = await Promise.all(Array.from({ length: 8 }, () => next.colours()));
 	same(colours, Array(8).fill([{ colour: 'red' }]), 'eight at once find a column missing, and add it');
+	same(await (make(stage, Other) as Other).sizes(), [{ size: 'small' }], 'another branch still gets a step of its own');
 	const taken = await query(`select step from ${schema}.steps order by step`);
 	same(
 		taken.map(t => t.step),
-		[1, 2, 3],
+		['boards', 'colour', 'shared runs', 'size'],
 		'each step has been taken once',
 	);
 	await lent(313, 'BEFORE');
@@ -1266,6 +1384,7 @@ try {
 	await tryPostgres((stage, kind = PostgresStore) => new kind(local.url, stage), 'preview', look);
 	await tryHistory(local.url, look);
 	await tryTool(local.url);
+	await tryKept(local, look);
 	if (process.argv.includes('neon')) {
 		const url = process.env.DATABASE_URL;
 		if (!url) throw new Error('neon needs DATABASE_URL');

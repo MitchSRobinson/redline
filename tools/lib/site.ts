@@ -33,11 +33,17 @@ const SHARED = ['--import', path.join(import.meta.dirname, 'shared.ts')];
 
 /** Serve what is in a folder. `boards` is "memory", or nothing for a server that has none. */
 export const serve = (folder: string, boards: Boards = 'memory') =>
-	start([...(boards ? SHARED : []), NEXT, 'start', '-H', '127.0.0.1', '-p', '0'], ROOT, {
-		REDLINE_DIST: folder,
-		REDLINE_BOARDS: boards,
-	});
+	start([...(boards ? SHARED : []), ...SERVE], ROOT, { REDLINE_DIST: folder, REDLINE_BOARDS: boards });
 type Boards = 'memory' | '';
+const SERVE = [NEXT, 'start', '-H', '127.0.0.1', '-p', '0'];
+
+/** The same with the database of postgres.ts behind it, at this address. */
+export const serveWith = (folder: string, database: string) =>
+	start(['--import', path.join(import.meta.dirname, 'postgres.ts'), ...SERVE], ROOT, {
+		REDLINE_DIST: folder,
+		REDLINE_BOARDS: '',
+		DATABASE_URL: database,
+	});
 
 /** The same far from the project and its node_modules, as it will be up there: what was left behind is missing now. */
 export function serveAlone(folder: string, boards: Boards = 'memory', more: Record<string, string> = {}) {
@@ -52,7 +58,7 @@ export function serveAlone(folder: string, boards: Boards = 'memory', more: Reco
 /** Resolves when the server answers. */
 async function start(args: string[], cwd: string, more: Record<string, string>) {
 	// whatever database this machine knows of, no tool may touch it
-	const server = spawn(process.execPath, args, { cwd, env: env({ ...more, DATABASE_URL: '' }) });
+	const server = spawn(process.execPath, args, { cwd, env: env({ DATABASE_URL: '', ...more }) });
 	process.on('exit', () => server.kill('SIGKILL'));
 	const url = await new Promise<string>((ok, no) => {
 		let said = '';
@@ -65,21 +71,22 @@ async function start(args: string[], cwd: string, more: Record<string, string>) 
 		server.stderr.on('data', listen);
 		server.on('exit', () => no(new Error(`the server did not start:\n${said}`)));
 	});
-	return { url, close: () => server.kill() };
+	return { url, close: () => server.kill(), later: () => server.kill('SIGUSR2') };
 }
 
-/**
- * Serve the game as it is now. The tools run side by side, so each builds its own, unless one was built for all of them.
- * That one is not `readable`.
- */
-export async function openSite({ readable = false } = {}) {
+/** Where the game is built as it is now. The tools run side by side, so each builds its own, unless there is one for all. */
+export function built({ readable = false } = {}): string {
 	const shared = !readable && process.env.REDLINE_DIST;
-	if (shared) return serve(shared);
+	if (shared) return shared;
 	const own = `build/site-${process.pid}`;
+	if (fs.existsSync(path.join(ROOT, own))) return own;
 	process.on('exit', () => fs.rmSync(path.join(ROOT, own), { recursive: true, force: true }));
 	build(own, { readable });
-	return serve(own);
+	return own;
 }
+
+/** Serve the game as it is now. */
+export const openSite = async (how?: { readable?: boolean }) => serve(built(how));
 
 if (import.meta.main) {
 	try {

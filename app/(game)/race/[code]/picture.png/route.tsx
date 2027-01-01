@@ -19,11 +19,17 @@ const logo = frame
 	.slice(frame.indexOf('<symbol'), frame.indexOf('</symbol>'))
 	.replace('<symbol id="logo"', '<svg xmlns="http://www.w3.org/2000/svg" color="#17181c"');
 
+/** How wide a name is in this font, against the size of it: never less than it turns out to be. */
+const widthOf = (name: string) =>
+	[...name].reduce((n, c) => n + (c === 'W' ? 0.72 : c === 'M' ? 0.57 : 'I1 .-'.includes(c) ? 0.35 : 0.54), 0);
+/** Pixels between the edge and the red line. */
+const ROOM = 600;
+
 /** What a chat app shows of a shared run. */
 export async function GET(_: Request, { params }: { params: Promise<{ code: string }> }) {
 	const race = await raceAt((await params).code);
 	if (!race) return new Response(null, { status: 404 });
-	const { name, letters, time, course, changed } = race;
+	const { name, time, course, changed } = race;
 	return new ImageResponse(
 		<div style={{ display: 'flex', width: 1200, height: 630, background: '#f4f5f6', color: '#17181c' }}>
 			<img src={runner} width={560} height={630} style={{ position: 'absolute', right: 0 }} />
@@ -41,8 +47,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ code: stri
 			<div style={{ display: 'flex', flexDirection: 'column', position: 'absolute', left: 64, top: 62 }}>
 				<img src={`data:image/svg+xml,${encodeURIComponent(`${logo}</svg>`)}`} width={331} height={80} />
 				<div style={{ fontSize: 46, marginTop: 52 }}>{changed ? 'THE RUN OF' : 'CAN YOU BEAT'}</div>
-				{/* as large as it fits */}
-				<div style={{ fontSize: Math.min(132, 1420 / letters), lineHeight: 1 }}>{name}</div>
+				<div style={{ fontSize: Math.min(132, ROOM / widthOf(name)), lineHeight: 1 }}>{name}</div>
 				<div style={{ fontSize: 150, lineHeight: 1, color: '#ff0d08' }}>{time}</div>
 				<div style={{ fontSize: 46 }}>{`ON ${course}`}</div>
 			</div>

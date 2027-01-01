@@ -103,7 +103,8 @@ export class Menu implements Around {
 			this.pause.level = level;
 			this.pause.leg = data.leg ?? 0;
 			this.go(this.pause, from === this.settings ? this.pause.settingsRow : 0);
-		} else if (mode === 'result') {
+		} else if (mode === 'result' && from === this.settings) this.go(this.result, this.result.settingsRow);
+		else if (mode === 'result') {
 			this.result.set(data.result!);
 			this.go(this.result);
 		} else if (mode === 'menu') this.showLevels(from === this.settings ? this.before : from, from, level);
@@ -179,6 +180,12 @@ export class Menu implements Around {
 		else if (at !== 'play') return;
 		else if (level === undefined) this.actions.playSeries(series!);
 		else this.actions.play(level);
+	}
+
+	/** Select the row of this name. */
+	pick(name: string) {
+		const i = this.rows.findIndex(r => r.name === name);
+		if (i >= 0) this.select(i, false);
 	}
 
 	redraw(screen: Screen, sel = this.sel) {
@@ -409,7 +416,7 @@ export class Menu implements Around {
 
 	private readonly focus = (e: Event) => {
 		const i = this.rowAt(e);
-		if (i >= 0 && !this.deaf && !this.typing) this.select(i);
+		if (i >= 0 && this.screen && !this.deaf && !this.typing) this.select(i);
 	};
 
 	private readonly click = (e: Event) => {

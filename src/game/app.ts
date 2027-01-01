@@ -353,7 +353,7 @@ export class App implements Actions, Host {
 		this.menu.busy = false;
 		// a pad's buttons may not count as leave to make a sound: ask again now and then
 		this.audio.resume();
-		this.audio.menu = mode === 'menu' || mode === 'result' || (mode === 'settings' && this.settingsFrom === 'menu');
+		this.audio.menu = mode === 'menu' || mode === 'result' || (mode === 'settings' && this.settingsFrom !== 'pause');
 		this.audio.paused = mode === 'pause' || (mode === 'settings' && this.settingsFrom === 'pause');
 		const { levelIndex: level, result, tour } = this;
 		const race = this.racing ? this.challenge!.place : undefined;
@@ -395,7 +395,8 @@ export class App implements Actions, Host {
 
 	/** The loading page is gone: go where the address says. Whoever has never played starts running at once. */
 	arrive() {
-		let { place } = this.trail;
+		// on the page of a shared run the button says what it starts, also if Back has changed the address since
+		let place = this.challenge?.place ?? this.trail.place;
 		if (place.at === 'race') {
 			// a link to nothing leads to the game
 			if (this.challenge === null) place = { at: 'title' };
@@ -414,6 +415,8 @@ export class App implements Actions, Host {
 	private canRace({ code }: Place): boolean {
 		if (this.challenge?.code === code) return true;
 		location.reload();
+		// until then nothing may be chosen, and the history has to stay where it is: another step would end the loading
+		this.menu.busy = true;
 		return false;
 	}
 
@@ -681,9 +684,10 @@ export class App implements Actions, Host {
 	goTo(place: Place) {
 		const { mode } = this;
 		const settings = place.at === 'settings';
+		// these are opened over what is there
+		const over = settings ? mode === 'pause' || mode === 'result' : place.at === 'board' && mode === 'result';
 		if (settings && mode === 'play') this.pause();
-		else if (mode !== 'menu' && !(settings && mode === 'pause') && !(place.at === 'board' && mode === 'result'))
-			this.toMenu();
+		else if (mode !== 'menu' && !over) this.toMenu();
 		if (place.at !== 'race') this.menu.goTo(place);
 		else if (this.canRace(place)) this.answer();
 	}
@@ -699,13 +703,18 @@ export class App implements Actions, Host {
 		});
 	}
 
-	openSettings() {
+	openSettings(row = '') {
 		this.settingsFrom = this.mode;
 		this.enter('settings');
+		if (row) this.menu.pick(row);
 	}
 
 	closeSettings() {
 		storeSettings();
+		// the board has refused the name that went with this run, and it may be another one now
+		const { standing } = this.result ?? {};
+		const refused = this.settingsFrom === 'result' && standing?.state === 'refused' && standing.error === 'name';
+		const again = refused ? this.submit(this.result!) : Promise.resolve();
 		this.enter(this.settingsFrom);
 		// another ghost may have been chosen, and the boards turned on
 		const { levelIndex, settingsFrom } = this;
@@ -717,7 +726,7 @@ export class App implements Actions, Host {
 		choose();
 		void invite(levelIndex).then(choose);
 		if (this.tour) void this.findNext(this.tour.series);
-		void sendAll();
+		void again.then(sendAll);
 	}
 
 	settingsChanged() {

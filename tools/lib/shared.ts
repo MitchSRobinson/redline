@@ -58,7 +58,8 @@ export const shared = Object.fromEntries(
 		const code = withTail(which.padEnd(9, 'x'));
 		const on = 'rev' in more ? `${board}:${more.rev}` : boardKey(board);
 		const splits = levels.length > 1 ? runs.map(r => r.ms) : [];
-		const id = `${i}`.repeat(16);
+		// the one of the series is RUNNER AAAA, the widest of those names
+		const id = (i + 7).toString(16).repeat(16);
 		const kept = { on, id, name, ms, run: which, splits };
 		void boards.share({ ...kept, tapes: tapes.map(t => Buffer.from(t).toString('base64')) }, code);
 		return [which, { code, board, name: name || defaultName(id), ms }];

@@ -1,21 +1,24 @@
-import type { Result } from '../game/actions.ts';
+import type { Actions, Result } from '../game/actions.ts';
 import { type Unshared, share } from '../game/online.ts';
 import { courseAt, runOf } from '../game/places.ts';
 import { clock } from '../game/settings.ts';
 
 /** What the row says when there is no link. */
 const WHY: Record<Unshared, string> = {
-	silent: 'ONLINE IS OFF. SEE SETTINGS',
+	silent: 'ONLINE IS OFF. CHANGE IT?',
 	waiting: 'NO CONNECTION. TRY AGAIN',
 	busy: 'TOO MANY. TRY LATER',
 	full: 'NO ROOM RIGHT NOW',
-	name: 'CHANGE YOUR NAME IN SETTINGS',
+	name: 'NAME REFUSED. CHANGE IT?',
 	copied: 'SOMEONE ELSE RAN THIS FIRST',
 	stale: 'A NEW VERSION IS OUT. RELOAD',
 	invalid: 'THE SERVER CANNOT CHECK IT',
 	gone: 'NOT POSSIBLE RIGHT NOW',
 	off: 'NOT POSSIBLE RIGHT NOW',
 };
+
+/** The setting that is in the way: the next press leads to it, and the run is still there afterwards. */
+const SETTING: Partial<Record<Unshared, string>> = { silent: 'ONLINE', name: 'NAME' };
 
 /**
  * Gives away the link to a run: with the share sheet of the device, or else by copying it. Browsers allow both only right
@@ -28,22 +31,32 @@ export class Share {
 	private link = '';
 	private refused = 0;
 	private busy = false;
+	private setting = '';
 	private readonly run: Result;
+	private readonly actions: Actions;
 	private readonly changed: () => void;
 
-	constructor(run: Result, changed: () => void) {
+	constructor(run: Result, actions: Actions, changed: () => void) {
 		this.run = run;
+		this.actions = actions;
 		this.changed = changed;
 	}
 
 	async press() {
 		if (this.busy) return;
+		const { setting } = this;
+		if (setting) {
+			this.says = this.setting = '';
+			return this.actions.openSettings(setting);
+		}
 		this.busy = true;
 		if (!this.link) {
 			this.say('ONE MOMENT');
 			const a = await share(this.run);
-			if ('error' in a) this.say(WHY[a.error] ?? WHY.off);
-			else this.link = `${location.origin}/race/${a.code}`;
+			if ('error' in a) {
+				this.setting = SETTING[a.error] ?? '';
+				this.say(WHY[a.error] ?? WHY.off);
+			} else this.link = `${location.origin}/race/${a.code}`;
 		}
 		this.busy = false;
 		if (this.link) await this.give();

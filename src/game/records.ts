@@ -149,6 +149,10 @@ export const medalOfLevel = (index: number): Medal | null =>
 export const medalOfSeries = (series: number): Medal | null =>
 	medalFor(record(seriesBoard(series))?.ms ?? 0, goalsOfSeries(SERIES[series]));
 
+/** All that was ever run on this level was through a link. For a series run there is no such thing as finished. */
+export const isVisit = ({ board, parts }: { board: string; parts?: unknown }): boolean =>
+	!parts && !!record(board)?.visit && !settings.finished.includes(board);
+
 /** Levels of a series that have been finished at all, whatever has become of the time. */
 export const finishedIn = (series: number) =>
 	SERIES[series].levels.filter(l => settings.finished.includes(l.id)).length;

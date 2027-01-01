@@ -10,7 +10,7 @@
 // It talks to the database that DATABASE_URL in the environment names. To get that, in a folder that "vercel link" knows:
 //   vercel env pull build/boards.env --environment=preview && node --env-file=build/boards.env tools/board --prod
 // Production and preview have the same database, so the file is good for both. Delete it afterwards: it has the password.
-// The boards at the edge follow within six minutes, and a tape or a shared run that was removed within an hour.
+// The boards at the edge follow within six minutes, and a tape that was removed within an hour, a shared run within two.
 import { boardKey, boardNames } from '../server/handler.ts';
 import { defaultName } from '../server/names.ts';
 import { storeFrom } from '../server/store.ts';

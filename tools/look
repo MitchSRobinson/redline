@@ -131,9 +131,11 @@ async function races(page) {
 		await shot(page, `race-${name}`);
 	};
 	await arrive(shared.slow.code, '1-page');
-	const picture = await fetch(`${site.url}race/${shared.slow.code}/picture.png`);
-	check(picture.ok, 'a picture for chats');
-	fs.writeFileSync(path.join(SHOTS, 'race-2-picture.png'), Buffer.from(await picture.arrayBuffer()));
+	for (const which of ['slow', 'series', 'fast', 'changed']) {
+		const picture = await fetch(`${site.url}race/${shared[which].code}/picture.png`);
+		check(picture.ok, `a picture for chats: ${which}`);
+		fs.writeFileSync(path.join(SHOTS, `race-2-picture-${which}.png`), Buffer.from(await picture.arrayBuffer()));
+	}
 	await race('3-won');
 	// neither a share sheet nor the clipboard of whoever is looking
 	await page.run(`Object.defineProperties(navigator, {

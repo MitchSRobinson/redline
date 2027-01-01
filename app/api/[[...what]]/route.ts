@@ -1,8 +1,8 @@
 import { store } from '../../../server/boards.ts';
 import { server } from '../../../server/handler.ts';
 
-/** Seconds. Vercel gives up after these. */
-export const maxDuration = 15;
+/** Seconds. Vercel gives up after these. An answer takes up to 15, and some have something left to do: see boards.ts. */
+export const maxDuration = 30;
 /** What is kept, and for how long, is for the handler to say. */
 export const dynamic = 'force-dynamic';
 

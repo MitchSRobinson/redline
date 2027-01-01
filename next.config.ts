@@ -17,6 +17,9 @@ export default {
 	// for tools/deploy --build: a folder with nothing but what the server is known to need
 	output: process.env.REDLINE_ALONE ? 'standalone' : undefined,
 	poweredByHeader: false,
+	// seconds. A race page is made anew after an hour, and whoever comes then still gets the old one. But not one that is
+	// older than this: its run may have been taken away
+	expireTime: 2 * 3600,
 	// where the game was before Next.js, as well
 	redirects: async () => [{ source: '/index.html', destination: '/', permanent: true }],
 	// the server answers /api/board/ itself, as it does all nonsense that can be read: to /api/%ff Next.js says 500
