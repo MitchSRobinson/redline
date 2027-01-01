@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phase 1 is built, and waits for a preview deployment and the owner's play test. Nothing of the later phases has been started.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phase 1 is built, and waits for a preview deployment, the owner's play test and a yes to a slightly longer loading time. Nothing of the later phases has been started.
 
 ## Goals
 
@@ -49,9 +49,9 @@ Make each phase its own pull request. Each should be releasable without the next
 
 ### Phase 1: the port
 
-**State:** built on the branch `nextjs`. The checks pass, the pictures match and all level versions are unchanged. Still to do: a preview deployment with its database, and the owner's play test.
+**State:** built on the branch `nextjs`. The checks pass, the pictures match and all level versions are unchanged. Still to do: a preview deployment with its database, the owner's play test, and the owner's word on the longer loading time.
 
-Next.js replaces the Vite page, the development server and the hand-made Vercel build. Players should notice nothing.
+Next.js replaces the Vite page, the development server and the hand-made Vercel build. Players should notice nothing, but see below for the loading time.
 
 - The game runs as a client-only page. The loading page still appears at once, before any of the game has loaded.
 - The existing API keeps working behind Next.js, and development and the checks still have boards in memory.
@@ -108,9 +108,9 @@ Independent of the phases, and Next.js does not help with it. Resting on another
 Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
 
 - The simulation, the levels and the request handler needed no changes.
-- three.js resolves to a single copy, the WebGPU build. `next.config.ts` arranges it, and `tools/deploy --build` checks it.
+- three.js resolves to a single copy, the WebGPU build. `next.config.ts` arranges it, and `tools/deploy --build` checks it, and that the code stays below 545 KB.
 - Files and API calls have absolute addresses now, so the game also loads from a nested URL such as a race link.
-- The loading page is a component, `app/(game)/cover.tsx`, which a page renders. A race link can render one that says more.
+- The loading page is a component, `app/(game)/cover.tsx`, which a page renders. A race link can render one that says more. It is only there on the page that was opened first: going to another from inside the game brings no second one, and the canvas and the interface stay. Tried with a second page, `router.push` and Back.
 - Everything else around the game is in the layout of `app/(game)/`. By the trial port, moving between pages that share it keeps the game running, and going to a page with another root layout is a full page load, which suits the public pages.
 - A chunk that several pages could share is not free: three.js is trimmed less well when more than one `import()` leads to it. The game therefore comes as one.
 - **Downloads have grown**, all of it JavaScript and the page itself. Gzipped, until the game is ready:
@@ -121,8 +121,17 @@ Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
   | CSS | 8 KB | 8 KB | 8 KB |
   | The page | 5 KB | | 10 KB |
 
-  About 136 KB is the framework, which cannot be trimmed. The game's own part is 6 KB more than it was. The page is larger because React sends its contents twice. On a 10 Mbit line the game was ready as soon as before, in about 1.5 s.
-- Next.js answers a few things by itself, before the game's server sees them: an unknown page gets its plain 404 page, which was empty before, and a method HTTP does not know gets its error, without JSON.
+  About 136 KB is the framework, which cannot be trimmed. The game's own part is 6 KB more than it was. The page is larger because React sends its contents twice.
+- **The game is ready a little later than before.** Side by side with the Vite version, from an empty cache, medians of 5 to 14 visits each on a busy machine:
+
+  | | Vite | Now |
+  |---|---|---|
+  | 10 Mbit, 40 ms away | 1.5 to 1.7 s | 1.7 to 2.0 s |
+  | 1.6 Mbit, 150 ms away | 6.9 to 7.0 s | 7.6 to 7.7 s |
+  | The same, on a processor four times slower | 8.2 to 8.3 s | 9.2 to 9.9 s |
+
+  The loading page appears as soon as before. What is added is the framework: more to download, and the game's first file waits for it, so the models are asked for later. Asking for them in the page did not clearly help. This is the one thing in phase 1 that a player could notice, and it is for the owner to accept.
+- Next.js answers a few things by itself, before the game's server sees them: an unknown page gets its plain 404 page, which was empty before, a method HTTP does not know gets its error, without JSON, and so does an API address that cannot be decoded, such as `/api/%ff`: 500 instead of 404. Nothing in the game sends these.
 - Next.js adds a `Vary` header of its own to what the API answers. See on the preview whether boards are still served from the edge cache.
 - From the trial port: Next.js can make the preview pictures, but it does not read the font format in the repo (WOFF2), and limits the size of what goes into a picture.
 

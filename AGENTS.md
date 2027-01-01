@@ -11,11 +11,11 @@ There is no engine, and the game itself has no UI framework. Next.js serves the 
 | `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, in `build/look/`. `--half` for a half-screen window. |
 | `tools/look 3 2,5.5` | Pictures of level 3 at 2 and 5.5 seconds. `--webgl` for the fallback renderer, `--phone` for a phone, played with fingers. |
 | `tools/look --all` | Every level at 4 seconds, as one sheet for each renderer. |
-| `tools/play` | Play it: serves the latest code at http://localhost:8060, with boards that last until you stop it. |
+| `tools/play` | Play it: serves the latest code at http://localhost:8060, with boards that last until you stop it. If that port is taken, the next one. |
 | `tools/bake` | Light the levels again, after changing their blocks or props, a sun or the depth of the clouds. |
 | `tools/pace 3` | How fast can level 3 be run? Searches for a minute (`--long`: ten) and keeps the fastest line that somebody unsteady can still run in `tools/red/`. |
 | `tools/board` | The leaderboards: list one, show or remove a runner. |
-| `tools/deploy` | Check, and publish a preview, with boards of its own. `--prod` publishes to https://redline-parkour.vercel.app, for everyone. `--build` only builds it here and tries the server. Vercel does the same by itself, without the checks: a preview for every pushed branch, and the public game whenever `main` changes. |
+| `tools/deploy` | Check, and publish a preview, with boards of its own. `--prod` publishes to https://redline-parkour.vercel.app, for everyone. `--build` only builds it here, tries the server and weighs the code. Vercel does the same by itself, without the checks: a preview for every pushed branch, and the public game whenever `main` changes. |
 
 A change is finished when `tools/check` says ALL GOOD and, if it is visible, you have looked at it. When a check fails it says what to do. Mouse look, sound and how the game feels need a person: tell the owner what to try in `tools/play`.
 
@@ -23,8 +23,8 @@ A change is finished when `tools/check` says ALL GOOD and, if it is visible, you
 
 ```
 app/(game)/       the page around the game: layout.tsx (head, picture, interface), cover.tsx (the loading page), early.ts
-                  (runs before anything else is here), start.tsx (starts src/main.ts). Pages without the game get a group of
-                  their own, with a layout of its own
+                  (runs before anything else is here), start.tsx (starts src/main.ts), once.tsx (what React leaves to the
+                  game). Pages without the game get a group of their own, with a layout of its own
 app/api/          hands every question to server/, and chooses the store
 next.config.ts    one copy of three, and what Next.js should leave alone
 src/main.ts       starts everything behind the loading page
@@ -60,9 +60,9 @@ build/, .next/    output, ignored by git
 ## How it works
 
 - **Two halves:** `src/sim/` runs in fixed steps of 1/120 s and knows nothing of the screen, so Node can play a level in milliseconds. `src/view/` only reads it, once a frame. The simulation reports what happens through `Host` (sounds, debris, words) and `Player.did` (every step, jump and trick); `App`, `RunnerView` and `Audio` react.
-- **The page:** React renders `app/(game)/` once, on the server. The loading page, the canvas and `#ui` are boxes it never looks into again, so the game may do there what it likes. Everything the page needs before the game is here is in the page itself. Addresses of files and of the API start with `/`, because a page may lie deeper.
+- **The page:** React renders `app/(game)/` once, on the server. The loading page, the canvas and `#ui` are boxes it never looks into again (`once.tsx`), so the game may do there what it likes. Everything the page needs before the game is here is in the page itself. Addresses of files and of the API start with `/`, because a page may lie deeper.
 - **The server:** `app/api/` gives a request to `server/handler.ts` and its answer back as it is. `DATABASE_URL` names the boards' Postgres. Without it development has boards in memory, and a published game has none. The tools ask for memory with `REDLINE_BOARDS`, whatever the environment says.
-- **Downloads:** `three` and its parts lead to its source files, which Turbopack trims better than the ready-made ones, and the game comes in one `import()` (`src/game/all.ts`). Both matter: together 40 KB. The game must not get into `app/`'s own files, which pages without it would load too.
+- **Downloads:** `three` and its parts lead to its source files, which Turbopack trims better than the ready-made ones, and the game comes in one `import()` (`src/game/all.ts`). Both matter: together 40 KB. `tools/deploy --build` has a limit for all of the code. The game must not get into `app/`'s own files, which pages without it would load too.
 - **Time:** the world runs on `level.clock` (`world.wtime` in shaders), which advances only while the runner moves. Whatever moves in the world must be a function of it.
 - **Ghosts:** each level's recorded run in `public/ghosts/`, and its fastest in `<id>.red.run`. Runs repeat exactly, so the check notices any change to a level or to movement; `tools/check 3 --record` accepts it. It also checks that the film of each run never shows the runner on something that is not there.
 - **Tapes:** a run is its inputs, tick by tick (`tape.ts`). The server plays them with the same `src/sim/` and works out the time, so the simulation must give the same bits in every engine: in `src/sim/` and `src/levels/` use `sim/math.ts`, never `Math.sin`, `**` or three's rotations; `tools/check` looks for them. Everything that counts happens inside the ticks.
