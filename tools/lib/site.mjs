@@ -26,9 +26,10 @@ const TYPES = {
 	'.glb': 'model/gltf-binary',
 };
 
-export async function openSite() {
+/** `readable` keeps the names of functions, for a profile. */
+export async function openSite({ readable = false } = {}) {
 	process.on('exit', () => fs.rmSync(SITE, { recursive: true, force: true }));
-	await build({ root: ROOT, logLevel: 'warn', build: { outDir: SITE } });
+	await build({ root: ROOT, logLevel: 'warn', build: { outDir: SITE, minify: !readable } });
 	const api = listener(boards(new MemoryStore({ patient: true })));
 	const server = http.createServer((request, response) => {
 		if (request.url.startsWith('/api/')) return api(request, response);
