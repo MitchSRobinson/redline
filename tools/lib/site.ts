@@ -82,7 +82,7 @@ async function start(args: string[], cwd: string, more: Record<string, string>) 
 		url,
 		/** At once: if the next server gets the same port, nobody may still be talking to this one. */
 		close: () => void server.kill('SIGKILL'),
-		/** Nine days pass there: see postgres.ts. */
+		/** Half of nine days pass there: see postgres.ts. */
 		later: () => server.kill('SIGUSR2'),
 	};
 }

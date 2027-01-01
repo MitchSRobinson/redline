@@ -2,10 +2,9 @@ import { RacePage, raceAt, sayingOf } from '../race.tsx';
 
 /**
  * The page of a shared run. It is made when somebody first asks for it, and then kept until it is told that something has
- * changed (see boards.ts), or for a week, so that the next ones do not wake the database. If that is away when it is time
- * for a new one, the old one stays, until it is too old: see next.config.ts.
+ * changed (see boards.ts), or for half a day. What it is made of is kept for longer: see kept.ts.
  */
-export const revalidate = 604800;
+export const revalidate = 43200;
 export const generateStaticParams = () => [];
 
 type Props = { params: Promise<{ code: string }> };

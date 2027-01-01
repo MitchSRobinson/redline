@@ -19,16 +19,22 @@ export interface Row {
 	race?: string;
 }
 
+/** The columns, in this order, which is that of the cells. */
+const COLUMNS = ['number', 'medal', 'name', 'more', 'value', 'race', 'small'] as const;
+/** What each is called. Those without a name are not there. */
+type Heads = Partial<Record<(typeof COLUMNS)[number], string>>;
+
 /** A table, as on the boards of the game. `heads` names its columns to those who cannot see what they are. */
-export function Rows(table: { label: string; heads: readonly string[]; rows: readonly Row[]; cls?: string }) {
+export function Rows(table: { label: string; heads: Heads; rows: readonly Row[]; cls?: string }) {
 	const { label, heads, rows, cls = '' } = table;
-	const races = rows.some(r => r.race);
+	const columns = COLUMNS.filter(c => heads[c] && ((c !== 'race' && c !== 'small') || rows.some(r => r[c])));
+	const has = (column: keyof Heads) => columns.includes(column);
 	return (
 		<div className={`rows ${cls}`} role="table" aria-label={label}>
 			<div className="unseen" role="row">
-				{heads.map(h => (
-					<span role="columnheader" key={h}>
-						{h}
+				{columns.map(c => (
+					<span role="columnheader" key={c}>
+						{heads[c]}
 					</span>
 				))}
 			</div>
@@ -37,7 +43,7 @@ export function Rows(table: { label: string; heads: readonly string[]; rows: rea
 					<span className="number" role="cell">
 						{number}
 					</span>
-					{medal !== undefined && (
+					{has('medal') && medal !== undefined && (
 						<span role="cell">
 							<Mark medal={medal} />
 						</span>
@@ -47,13 +53,15 @@ export function Rows(table: { label: string; heads: readonly string[]; rows: rea
 							{name}
 						</a>
 					</span>
-					<span className="more" role="cell">
-						{more}
-					</span>
+					{has('more') && (
+						<span className="more" role="cell">
+							{more}
+						</span>
+					)}
 					<span className="time" role="cell">
 						{value}
 					</span>
-					{races && (
+					{has('race') && (
 						<span className="go" role="cell">
 							{race && (
 								<a href={race} rel="nofollow" aria-label={`RACE ${name}`}>
@@ -62,7 +70,7 @@ export function Rows(table: { label: string; heads: readonly string[]; rows: rea
 							)}
 						</span>
 					)}
-					{small && <small role="cell">{small}</small>}
+					{has('small') && <small role="cell">{small}</small>}
 				</div>
 			))}
 		</div>

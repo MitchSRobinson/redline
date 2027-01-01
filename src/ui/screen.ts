@@ -55,6 +55,7 @@ export interface Screen {
 	/** The key for the board. */
 	toBoard?(): void;
 	restart?(): void;
+	/** The key for that, or whatever else the screen says it does there. */
 	respawn?(): void;
 	/** Something other than a row was clicked. True if that did something. */
 	clicked?(target: Element): boolean;

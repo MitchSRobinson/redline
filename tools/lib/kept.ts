@@ -123,8 +123,12 @@ async function tryKept(what: string, make: () => Store, fill: Fill) {
 	const questions = () => asked.splice(0).length;
 	const kept = new Kept(counting);
 
-	same((await kept.page(big))!, { total: 0, found: 0, pages: 1, rows: [] }, 'a board that is empty has one page');
-	same([await kept.count(), await kept.runner(who(1))], [0, null], 'and nobody is there');
+	same(
+		(await kept.page(big))!,
+		{ total: 0, best: 0, found: 0, pages: 1, rows: [] },
+		'a board that is empty has one page',
+	);
+	same([(await kept.overview()).length, await kept.runner(who(1))], [boardNames().length, null], 'and nobody is there');
 	same(questions(), boardNames().length, 'each board is asked for once');
 	await cache.revalidateTag(
 		boardNames().flatMap(b => tagsOf({ boards: [boardKey(b)] })),
@@ -158,6 +162,11 @@ async function tryKept(what: string, make: () => Store, fill: Fill) {
 	const look = async (text: string, page = 1) => (await kept.search(big, text, page))!;
 	const found = await look(' _up 12345 ');
 	same([found.found, found.rows[0].rank, found.rows[0].name], [1, 12346, called(12345)], 'a search, by part of a name');
+	same(
+		[found.best, (await kept.page(big, 200))!.best],
+		[10_000, 10_000],
+		'which knows the best time, as every page does',
+	);
 	same((await look(row.name.toLowerCase())).rows.at(0)?.id, who(0), 'also of one who has not chosen any');
 	const many = [await look('UP 1'), await look('UP 1', 2)];
 	ok(many[0].found > 5000 && many[1].rows[0].rank > many[0].rows[99].rank, 'one that finds thousands has pages');
@@ -230,7 +239,6 @@ async function tryKept(what: string, make: () => Store, fill: Fill) {
 		[BIG, BIG],
 		'and of a large one',
 	);
-	same(await third.count(), BIG, 'all of them are counted, each once');
 	const over = await third.overview();
 	same([over.length, over[0].total, over[0].first?.id], [36, BIG, who(0)], 'every board in one list');
 	same(asked.splice(0).sort().join(), `${Array(34).fill('board').join()},board,links`, 'each was asked for once');
@@ -547,6 +555,18 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 	const {
 		codes: [code],
 	} = await store.traces(ann.id);
+	questions();
+	const drawn = [
+		await open(`race/${code}`),
+		await open(`race/${code}/picture.png`),
+		await open(`race/${code}/picture.png`),
+	];
+	// to Next.js the pages and the pictures are two programs, and each has to find what the other has kept
+	same(
+		[drawn.map(d => d.status), questions()],
+		[[200, 200, 200], 2],
+		'a shared run is asked for once, and so is the list',
+	);
 	const shown = async () => [(await see(ann.id))?.[0], (await open(`race/${code}`)).run?.name];
 	same(await shown(), ['ANN', 'ANN'], 'a runner is on two pages');
 	const quietly = await tool('http://127.0.0.1:1', 'unshare', code);
@@ -593,7 +613,14 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 	same((await see(cat.id))?.[0], 'CAT', 'and is still shown when they are not');
 	site.later();
 	await sleep(300);
-	same((await see(cat.id))?.[0], '', 'but not after eight days');
+	same(
+		[await on(board), (await see(cat.id))?.[0]],
+		[[200, 'CAT'], 'CAT'],
+		'also on a page that is made after some days',
+	);
+	site.later();
+	await sleep(300);
+	same([await on(board), (await see(cat.id))?.[0]], [[200], ''], 'but nowhere after eight');
 	site.close();
 
 	const plain = await openSite();

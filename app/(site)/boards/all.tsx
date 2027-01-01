@@ -15,6 +15,8 @@ export const sayingOfAll = (): Metadata =>
 		listed: true,
 	});
 
+const HEADS = { number: 'NUMBER', medal: 'MEDAL', name: 'LEVEL', value: 'BEST', small: 'FIRST / RUNNERS' };
+
 /** Every board, and who is the first on it. */
 export async function AllBoards() {
 	const all = await kept.overview();
@@ -50,7 +52,7 @@ export async function AllBoards() {
 						<b className="red">{i + 1}</b> {name}
 					</h2>
 					<p className="creed">{tagline}</p>
-					<Rows label={name} heads={['NUMBER', 'MEDAL', 'LEVEL', 'RUNNERS', 'BEST', 'RACE']} rows={rowsOf(i)} />
+					<Rows label={name} heads={HEADS} rows={rowsOf(i)} />
 				</section>
 			))}
 		</main>

@@ -505,6 +505,25 @@ async function touch(site) {
 	await page.openLevels();
 	await tapOn('#run');
 	ok(await started('menu'), 'a tap leaves the loading page');
+	// the title and a series do not scroll, and have to fit as they are
+	const held = [];
+	for (const screen of ['title', 'series']) {
+		await run(`redline.app.menu.go(redline.app.menu.${screen}, 0)`);
+		for (const [width, height] of UPRIGHT) {
+			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+			await run('redline.frames(2)');
+			const last = await run(`[...document.querySelectorAll('.page .row')].at(-1).getBoundingClientRect().bottom`);
+			if (!(last <= height)) held.push(`${screen} ${width}x${height}: ${Math.round(last)}`);
+		}
+	}
+	ok(!held.length, `all of the title and of a series is to be seen on an upright phone or tablet ${held}`.trim());
+	await page.send('Emulation.setDeviceMetricsOverride', {
+		width: 844,
+		height: 340,
+		deviceScaleFactor: 2,
+		mobile: true,
+	});
+	await run('redline.app.menu.go(redline.app.menu.title, 0)');
 	await middle('.row.on');
 	await tapOn('.row');
 	await became(`document.querySelector('.menu').dataset.at === 'series'`);
@@ -572,6 +591,14 @@ async function touch(site) {
 	page.noErrors('touch');
 	await page.close();
 }
+
+const UPRIGHT = [
+	[320, 568],
+	[360, 640],
+	[393, 660],
+	[430, 932],
+	[820, 1180],
+];
 
 /** What the first version of the game left behind in a browser: seconds by the number of the level, and no echo. */
 const OLD_SAVE = `if (!localStorage.redline) {

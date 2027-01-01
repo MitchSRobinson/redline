@@ -5,6 +5,9 @@ import zlib from 'node:zlib';
 import { ROWS } from '../../server/kept.ts';
 import { boardPage, runnerPage } from '../../src/game/pages.ts';
 import { boardList, courseAt, runOf } from '../../src/game/places.ts';
+import { gap } from '../../src/game/settings.ts';
+import { LEVELS } from '../../src/levels/index.ts';
+import { goalsOf } from '../../src/levels/medals.ts';
 import { openChrome } from './chrome.mjs';
 import { EMPTY, FULL, everywhere, once } from './crowd.ts';
 import { shared } from './shared.ts';
@@ -45,6 +48,8 @@ async function read(where) {
 		html,
 		rows: rows.map(([, number, href, name]) => ({ number, href, name })),
 		title: find(/<title>(.*?)<\/title>/),
+		description: find(/<meta name="description" content="(.*?)"/),
+		behind: [...html.matchAll(/class="more" role="cell">(.*?)</g)].map(m => m[1]),
 		heading: find(/<h1.*?>(.*?)<\/h1>/),
 		canonical: find(/<link rel="canonical" href="(.*?)"/),
 		picture: find(/<meta property="og:image" content="(.*?)"/),
@@ -94,6 +99,8 @@ async function served() {
 		[200, 40, '301', false, `${PUBLIC}/${full}`],
 		'the last page has the rest, and is not to be listed',
 	);
+	const best = goalsOf(LEVELS[0]).REDLINE - 480;
+	same([first.behind[0], last.behind[39]], ['', gap(99_000 - best)], 'whoever is behind, is behind the first of all');
 	ok(
 		last.html.includes(`href="/${full}"`) && last.html.includes('aria-current="page">4<'),
 		'it leads back to the first',
@@ -107,6 +114,7 @@ async function served() {
 		found.rows[0].number !== '1' && found.html.includes('value="sprinter 1"'),
 		'with the ranks they have on the board',
 	);
+	ok(found.behind[0], `and how far they are behind the first (${found.behind[0]})`);
 	const many = await read(`${full}?q=runner&page=2`);
 	ok(
 		many.rows.length === ROWS && many.html.includes(`/${full}?q=runner&amp;page=3`),
@@ -119,6 +127,8 @@ async function served() {
 	);
 	const nobody = await read(empty);
 	ok(!nobody.rows.length && /NO ONE YET/.test(nobody.html) && nobody.listed, 'an empty board says so');
+	const nothing = await read(`${full}?q=`);
+	same([nothing.rows.length, nothing.canonical], [ROWS, `${PUBLIC}/${full}`], 'looking for nothing finds everybody');
 	const same1 = await read(`${full}?utm_source=x`);
 	same([same1.kept, same1.canonical], ['HIT', `${PUBLIC}/${full}`], 'anything else behind an address is the same page');
 
@@ -132,6 +142,14 @@ async function served() {
 		runner.rows.length === 32 + 2 && /SHARED RUNS/.test(runner.html) && /href="\/race\/more/.test(runner.html),
 		`with every board they are on, and what they share (${runner.rows.length})`,
 	);
+	// whoever listens to a table hears the head of each cell
+	const tables = [all, first, last, runner].flatMap(({ html }) => html.split('role="table"').slice(1));
+	const uneven = tables.filter(t => {
+		const [heads, ...rows] = t.split('role="row"').slice(1);
+		const count = (text, role) => text.split(`role="${role}"`).length;
+		return rows.some(r => count(r, 'cell') !== count(heads, 'columnheader'));
+	});
+	same([tables.length, uneven.length], [10, 0], 'each column has its name');
 	const far = await read(runnerPage(once.id).slice(1));
 	same(
 		[far.rows.length, far.rows[0].href],
@@ -151,7 +169,17 @@ async function served() {
 		[],
 		'what there is not is not found',
 	);
-	same((await read('boards/nowhere')).heading, 'NOTHING HERE.', 'and the page that says so needs no script');
+	// WIRE is not wire. Each of these has one of many spellings, and there are as many of the pictures
+	const spelled = [
+		...['boards/nowhere', 'boards/WIRE', 'boards/wIre/', 'boards/Series/air', 'boards/series/AIR'],
+		...['boards/picture/WIRE', 'boards/some/WIRE', `play/Wire/vs/${shared.slow.id}`, `PLAY/wire/vs/${shared.slow.id}`],
+		...['play/wire/vs/AAAAAAAAAAAAAAAA', 'series/AIR/vs/AAAAAAAAAAAAAAAA'],
+	];
+	same(
+		(await Promise.all(spelled.map(read))).map(({ status, heading, kept }) => [status, heading, kept].join()),
+		spelled.map(() => '404,NOTHING HERE.,HIT'),
+		'and there is one page that says so, which needs no script',
+	);
 	// each of these would be one more thing to keep
 	const made = await Promise.all(
 		[`${full}?page=2`, `${full}?q=a`, nova, 'boards/nowhere'].map(async where => [
@@ -192,6 +220,13 @@ async function served() {
 		);
 	}
 	same((await fetch(`${site.url}runners/0123456789abcdef/picture.png`)).status, 404, 'but none of nobody');
+	const again = await fetch(`${site.url}${nova}/picture.png?n=1`, { redirect: 'manual' });
+	same([again.status, again.headers.get('location')], [308, `/${nova}/picture.png`], 'and not one for every query');
+	same(
+		[runner, far, first, nobody].map(({ description }) => /Race their/.test(description)),
+		[true, false, true, false],
+		'nobody is asked to race a ghost that is not there',
+	);
 }
 
 /** Where the browser is, once it has arrived. */
@@ -259,13 +294,23 @@ async function fits() {
 	];
 	const sizes = {
 		phone: [390, 844],
+		narrow: [360, 640],
 		small: [320, 568],
 		sideways: [844, 390],
+		short: [667, 375],
+		shorter: [568, 320],
+		// a desk where everything is twice and three times as large
+		twice: [640, 360],
+		thrice: [427, 240],
 		half: [756, 860],
 		desk: [1280, 720],
 		large: [2200, 1100],
 	};
 	const page = await openChrome({});
+	// there is one link more for somebody who is on the boards
+	await page.go(`${site.url}nowhere`);
+	await page.run(`localStorage['redline.runner'] = JSON.stringify({ id: '${everywhere.id}' });
+		localStorage['redline.records'] = '{"run":{"sent":true}}'`);
 	const wrong = [];
 	for (const [name, [width, height]] of Object.entries(sizes)) {
 		await page.send('Emulation.setDeviceMetricsOverride', {
@@ -295,6 +340,14 @@ async function fits() {
 				};
 				for (const el of main.querySelectorAll('h1, h2, .creed, .goals, form, .row .time, .row .name, .row small, .pages')) inside(el, left, right);
 				for (const el of document.querySelectorAll('aside p:not(.slabs)')) inside(el, 0, innerWidth);
+				const header = [...document.querySelectorAll('header .home, header nav a')].map(el => el.getBoundingClientRect());
+				if (header.length !== 4 || header.some((b, i) => b.right > (header[i + 1]?.left ?? ${width}))) out.push('header');
+				// behind it is the city, unless it lies on top of the page
+				const city = document.querySelector('.city').getBoundingClientRect();
+				if (city.height >= innerHeight && header.at(-1).right > right + 2) out.push('header under the city');
+				// a name in one word is not broken, but for the widest there is
+				for (const el of main.querySelectorAll('.row .name a'))
+					if (!/ |W{9}/.test(el.textContent) && el.getClientRects().length > 1) out.push(el.textContent + ' in pieces');
 				// the end of the page, and the buttons over the city, can be seen
 				const slab = document.querySelector('.slab');
 				if (slab && slab.getBoundingClientRect().bottom > innerHeight) out.push('button');
@@ -334,6 +387,14 @@ async function ways() {
 	await tap('Enter');
 	ok(await became(`document.documentElement.dataset.mode === 'play'`), 'with one press');
 	ok(await pressed(runnerPage(shared.slow.id).slice(1), 'aside .slab', race), 'and from the page of a runner');
+
+	const titles = [];
+	for (const where of ['runners/0123456789abcdef', `${full}?page=9`, 'play/wire/vs/AAAAAAAAAAAAAAAA']) {
+		await go(site.url + where);
+		await became(`document.querySelector('h1')?.textContent === 'NOTHING HERE.'`);
+		titles.push(await run('document.title'));
+	}
+	same(titles, Array(3).fill('NOT HERE / REDLINE'), 'a page about nobody says so in the tab as well');
 
 	// the game, and a run of its own, which takes its time on the way to the server
 	const begin = async path => {
@@ -387,9 +448,34 @@ async function ways() {
 	await begin('play/hurdle/board');
 	await at('board');
 	await became(`document.querySelectorAll('.page .row').length > 2`);
+	await tap('KeyF');
+	ok(await arrived(page, runnerPage(shared.slow.id)), 'also with a key');
+	await begin('play/hurdle/board');
+	await at('board');
+	await became(`document.querySelectorAll('.page .row').length > 2`);
 	await choose('ALL RUNNERS');
 	ok(await arrived(page, '/boards/hurdle'), 'and to everybody on it');
 	ok(await pressed('boards', 'header .home', '/'), 'the logo leads to the game');
+
+	// with the result still up, and the run on its way for longer than anybody waits
+	await begin('series/footwork');
+	await at('series');
+	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) =>
+		a[0] === '/api/run' ? new Promise(() => {}) : Reflect.apply(f, w, a) })`);
+	await run(`redline.replay('hurdle')`);
+	await at('result');
+	await run(`redline.app.menu.result.toBoard()`);
+	await at('board');
+	await became(`document.querySelectorAll('.page .row').length > 2`);
+	await choose('ALL RUNNERS');
+	ok(await run('redline.app.menu.busy'), 'whoever is waiting to leave');
+	await run('history.back()');
+	const stays = await at('result');
+	await new Promise(done => setTimeout(done, 4500));
+	ok(
+		stays && (await run(`!!window.redline && redline.app.mode === 'result'`)),
+		'is back at the result with Back, and stays',
+	);
 	noErrors(page, 'on the way');
 	await page.close();
 }

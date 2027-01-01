@@ -77,7 +77,7 @@ Different from what was planned, or worth knowing:
 - A time run through a link on a level that is not open is kept and sent like any other, with its medal. It does not count as finished, so it opens nothing.
 - The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. A list of all shared runs that the server keeps, and codes that only it can make up, keep made-up links from waking the database.
 - The picture of a race is drawn with its own small copy of the font as TTF, and a small cut of the runner, since Next.js reads no WOFF2. It has about 220 KB.
-- The code has grown to 538 KB, and stays below the limit of 545.
+- The code has grown to 538 KB, or 534 as it is counted since phase 3, and stays below the limit of 545.
 
 - After a run, the player can share it. Use the device's share sheet where there is one, and copy the link otherwise.
 - The link leads to a page that names the runner, the level and the time, and starts the race with one press. This must work for somebody who has never played.
@@ -97,7 +97,7 @@ Different from what was planned, or worth knowing:
 - Once published: a link to a board and to a runner in real chat apps, and the sitemap in Google's Search Console, if the boards are to be found soon.
 - By a person, on a real phone: how the pages read, and Back from one of them into the game.
 
-The database: only a change or a week makes the server ask again. 36 boards and the list of shared runs, once a week and each by itself, keep Neon awake for 14 hours a month of 400, whatever crawlers do. Play comes on top, as before, and with it at most five minutes for each board that has changed when somebody looks at its page.
+The database: only a change or six days make the server ask again. 36 boards and the list of shared runs, each by itself, keep Neon awake for 16 hours a month of 400. Every ghost and shared run is asked for once as well, when somebody first wants to race it: at most 150 hours for all 1800 ghosts of full boards, once, if somebody goes through them one by one. Play comes on top, as before, and with it at most five minutes for each board that has changed when somebody looks at its page.
 
 Different from what was planned, or worth knowing:
 
@@ -105,7 +105,9 @@ Different from what was planned, or worth knowing:
 - The game's own boards still come from `/api/board`, which asks the database after a quiet minute. They could be made from what is kept as well.
 - The public pages load 138 KB of code although they need next to none. It is Next.js itself, which cannot be left out. Without scripts everything works but the word YOU.
 - A page that only finds out on the way that it has nothing to show, for an unknown runner or a page after the last, is answered with 404 as well, but Next.js writes its words with a script. Unknown boards are caught before, and need none.
-- The code of the game is counted by itself now: 539 KB, and its limit is still 545. The public pages have a limit of their own.
+- The code of the game is counted by itself now: 535 KB, and its limit is still 545. The public pages have a limit of their own.
+- Going back to a version from before the public pages needs `tools/board tell --prod` once the newer one is public again: the older one changes the boards and tells nobody.
+- Addresses in capitals are turned away by a pattern with `(?-i:` in it, which Next.js takes here. Vercel matches such patterns by itself, so look at `/boards/WIRE` on a preview: it has to be the 404 page, and `/boards/wire` a board.
 - RUN IT on the board of a level that is not open leads to the title, which says what opens it, as any address of such a level does. RACE works for everybody.
 
 - A page for each board, showing all runners and not only the first 100, with search by name.

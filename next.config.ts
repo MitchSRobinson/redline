@@ -25,9 +25,10 @@ export default {
 	// for tools/deploy --build: a folder with nothing but what the server is known to need
 	output: process.env.REDLINE_ALONE ? 'standalone' : undefined,
 	poweredByHeader: false,
-	// seconds. A page that is kept is made anew after a week, and whoever comes then still gets the old one. But not one that
-	// is older than this: somebody on it may have been forgotten, and the page not have been told
-	expireTime: 8 * 86_400,
+	// seconds. A page that is kept is made anew after half a day, and whoever comes then still gets the old one. But not one
+	// that is older than this: somebody on it may have been forgotten, and the page not have been told. It costs no question,
+	// as what it is made of is kept for longer: see kept.ts
+	expireTime: 86_400,
 	// Pages about one person are not for search engines. Those find them all the same, and so may read that they should not
 	// list them: robots.txt must not keep them out
 	headers: async () =>
@@ -37,11 +38,12 @@ export default {
 		})),
 	rewrites: async () => ({
 		beforeFiles: [
-			// Next.js would keep a page for every board that somebody makes up, if only to say that there is none
-			{ source: `/boards/:not((?!(?:some/|picture/)?(?:${BOARDS})/?$).+)`, destination: '/not/here' },
+			// Next.js would keep a page for every board that somebody makes up, if only to say that there is none. It does not
+			// tell WIRE from wire here, and so has to be told to: (?-i:
+			{ source: `/boards/:not((?!(?-i:(?:some/|picture/)?(?:${BOARDS})/?)$).+)`, destination: '/not/here' },
 			// and the page that says so would have nothing on it without a script, as it is for races: see race.tsx
 			{
-				source: `/:not((?!(?:play/)?(?:${BOARDS})/vs/[0-9a-f]{16}/?$)(?:[^/]+)/(?:[^/]+)/vs/.+)`,
+				source: `/:not((?!(?-i:(?:play/)?(?:${BOARDS})/vs/[0-9a-f]{16}/?)$)(?:[^/]+)/(?:[^/]+)/vs/.+)`,
 				destination: '/not/here',
 			},
 			// the first page of a board is kept, and the others are made for every visit, as there is no end to them

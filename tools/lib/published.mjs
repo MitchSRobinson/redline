@@ -116,6 +116,9 @@ const game = codeFor(html);
 // the simulation's vectors and the renderer's are the same class
 const copies = [...game.found].flatMap(f => codeOf(f).match(/\.isVector3\s*=/g) ?? []).length;
 expect(copies, 1, 'copies of three.js');
+// this is a name in it that stays
+const sounds = [...game.found].filter(f => codeOf(f).includes('step_0')).length;
+expect(sounds, 1, 'copies of audio.ts');
 if (game.size > MOST) wrong.push(`the code of the game: ${game.size} KB, more than ${MOST}`);
 let most = 0;
 for (const [where, page] of Object.entries(pages)) {

@@ -163,6 +163,8 @@ export class App implements Actions, Host {
 	/** The run that the page was opened for, if it was, or that was chosen on a board since. And whether it is raced now. */
 	private challenge: Challenge | null | undefined;
 	private racing = false;
+	/** Another page is about to be loaded: see leave(). */
+	private leaving = false;
 	/** The series run, while there is one. */
 	tour: Tour | null = null;
 	/** Until when R starts a series run over, real seconds. */
@@ -714,11 +716,17 @@ export class App implements Actions, Host {
 
 	/** Another page is loaded, so nothing may be on its way from this one: a run that has just been finished, or a name. */
 	async leave(page: string) {
-		this.menu.busy = true;
+		this.menu.busy = this.leaving = true;
 		const choice = ++this.choice;
 		await settled();
-		// Back takes it back
 		if (choice === this.choice) location.assign(page);
+	}
+
+	/** Nothing that was chosen comes any more. Whoever was only about to leave is still where they were. */
+	drop() {
+		if (!this.leaving) return this.toMenu();
+		this.leaving = this.menu.busy = false;
+		this.choice++;
 	}
 
 	openSettings(row = '') {

@@ -4,11 +4,11 @@ import { Board, sayingOf } from '../board.tsx';
 
 /**
  * /boards, and the first page of each board: /boards/wire, /boards/series/air. Made when somebody first asks for it, and
- * then kept until what is on it changes, or for a week: see boards.ts. Nothing of this is made with the game, as there are no
+ * then kept until what is on it changes, or for half a day: see boards.ts. Nothing of this is made with the game, as there are no
  * boards where that is built. Only boards that there are come this far, and those who look for a name or another page go to
  * some/: see next.config.ts.
  */
-export const revalidate = 604800;
+export const revalidate = 43200;
 export const generateStaticParams = () => [];
 
 type Props = { params: Promise<{ on?: string[] }> };

@@ -985,8 +985,10 @@ async function tryKept({ url, late, asked }: Awaited<ReturnType<typeof openPostg
 	// its secret was another one then: a new password for the database
 	const old = withTail('b'.repeat(9), 'an older secret');
 	await query(`update redline_dev.shared set code = '${old}' where code = '${fay.code}'`);
-	site.later();
-	await new Promise(done => setTimeout(done, 300));
+	for (let n = 0; n < 2; n++) {
+		site.later();
+		await new Promise(done => setTimeout(done, 300));
+	}
 	same([await dan.open(), await dan.picture()], ['GONE', 404], 'but after eight days nobody gets to see it');
 	const html = await fetch(`${site.url}race/${old}`).then(a => a.text());
 	ok(html.includes('FAY'), 'a code from before the secret was another one works as well');

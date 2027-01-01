@@ -2,7 +2,7 @@ import { draw } from '../../../../picture/draw.tsx';
 import { raceAt } from '../../race.tsx';
 
 /** Kept as long as the page is. */
-export const revalidate = 604800;
+export const revalidate = 43200;
 export const dynamic = 'force-static';
 export const generateStaticParams = () => [];
 

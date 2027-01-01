@@ -1,6 +1,6 @@
 // A real Postgres for tools/lib/server.ts, in this very process (PGlite), behind what Neon says over HTTP. It does one
 // thing after another: only the real database, "node tools/lib/server.ts neon", has many at once.
-// Another process finds it when this file is the first that it imports. On SIGUSR2, nine days pass there.
+// Another process finds it when this file is the first that it imports. On SIGUSR2, half of nine days pass there.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PGlite } from '@electric-sql/pglite';
@@ -76,7 +76,7 @@ globalThis.fetch = (what, how) => {
 };
 
 let later = 0;
-process.on('SIGUSR2', () => (later += 9 * 86_400_000));
+process.on('SIGUSR2', () => (later += 4.5 * 86_400_000));
 for (const clock of [Date, performance]) {
 	const now = clock.now.bind(clock);
 	clock.now = () => now() + later;

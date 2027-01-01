@@ -23,7 +23,7 @@ const PICTURE = {
 	alt: "REDLINE. Don't look down. A red runner leaps between platforms high above the clouds.",
 };
 
-/** A picture that is drawn for one page: see picture.tsx. */
+/** A picture that is drawn for one page: see picture/draw.tsx. */
 export const drawn = (url: string, alt: string): typeof PICTURE => {
 	return { url, type: 'image/png', width: 1200, height: 630, alt };
 };

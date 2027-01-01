@@ -191,7 +191,7 @@ export class BoardScreen implements Screen {
 				<p class="time"></p>
 				<div class="splits"></div>
 				<p class="how"></p>
-				<p class="who"><button tabindex="-1"></button></p>
+				<p class="who"><span></span><button tabindex="-1"></button></p>
 				${controls.device === 'touch' ? '<button class="slab play" tabindex="-1">RACE</button>' : ''}
 			</div>`;
 	}
@@ -231,17 +231,23 @@ export class BoardScreen implements Screen {
 		else if (controls.device !== 'touch') how.innerHTML = `${caps(controls.label('{ok}'))} RACE THIS RUNNER`;
 		how.hidden = races && controls.device === 'touch';
 		setText(box.querySelector('.who button')!, isMe(r) ? 'ALL YOUR RUNS' : 'ALL THEIR RUNS');
+		const key = controls.device === 'touch' ? '' : caps(controls.label('{respawn}'));
+		box.querySelector('.who span')!.innerHTML = key;
 		const play = box.querySelector<HTMLElement>('.play');
 		if (play) play.hidden = !races;
 		if (heard) slideIn(box.querySelector('.name'), box.querySelector('.time'));
 	}
 
 	/** To the page of the runner who is selected. */
-	clicked(target: Element): boolean {
+	respawn() {
 		const r = this.board?.rows[this.menu.sel];
-		if (!r || !target.closest('.who button')) return false;
-		this.actions.leave(runnerPage(r.id));
-		return true;
+		if (r) this.actions.leave(runnerPage(r.id));
+	}
+
+	clicked(target: Element): boolean {
+		const who = !!target.closest('.who button');
+		if (who) this.respawn();
+		return who;
 	}
 
 	back() {

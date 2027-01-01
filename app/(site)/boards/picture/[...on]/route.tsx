@@ -5,7 +5,7 @@ import { draw } from '../../../../picture/draw.tsx';
 import { boardAt, runners } from '../../../words.ts';
 
 /** Kept as long as the page of the board is. */
-export const revalidate = 604800;
+export const revalidate = 43200;
 export const dynamic = 'force-static';
 export const generateStaticParams = () => [];
 

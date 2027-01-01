@@ -30,6 +30,12 @@
 	--snap: cubic-bezier(0.16, 1, 0.3, 1);
 	font-size: clamp(100%, 0.5rem + 0.72vw, 150%);
 }
+/* a small phone on its side, and a window where everything is enlarged: the names need the room more than the city does */
+@media (max-width: 47rem) {
+	:root {
+		--at: 84%;
+	}
+}
 * {
 	box-sizing: border-box;
 	margin: 0;
@@ -286,6 +292,7 @@ button {
 	font: inherit;
 	font-weight: 900;
 	line-height: 1;
+	white-space: nowrap;
 	padding: 0.34em 0.7em 0.4em;
 }
 .slab::before,
@@ -537,8 +544,8 @@ aside .time {
 	font-size: 2.4rem;
 }
 
-/* --- a window that is narrow for its height: the city lies on top, as on a phone that is held upright ---------------- */
-@media (max-aspect-ratio: 11/10) {
+/* --- a window that is narrow, or narrow for its height: the city lies on top, as on a phone that is held upright ------ */
+@media (max-aspect-ratio: 11/10), (max-width: 35rem) {
 	:root {
 		--band: 16.5rem;
 		--left: max(20px, env(safe-area-inset-left));
@@ -574,7 +581,17 @@ aside .time {
 	}
 	header {
 		justify-content: space-between;
+		gap: 1rem;
 		padding-top: max(1rem, env(safe-area-inset-top));
+	}
+	.logo {
+		height: min(2.1rem, 8vw);
+	}
+	/* over the city, as in the aside */
+	header nav {
+		gap: min(1.3rem, 3.4vw);
+		-webkit-text-stroke: 0.2em var(--paper);
+		paint-order: stroke fill;
 	}
 	main {
 		padding-top: calc(var(--band) - 4rem);
@@ -608,10 +625,17 @@ aside .time {
 /* where a row has no room for everything */
 @container (max-width: 30rem) {
 	.row .number {
-		width: 1.9em;
+		width: auto;
+		min-width: 1.9em;
+		padding-right: 0.3em;
 	}
+	/* no room to see it, but it can be heard: each cell stays under its head */
 	.row .more {
-		display: none;
+		position: absolute;
+		width: 1px;
+		margin: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
 	}
 	.row small {
 		padding-left: 4.5em;
@@ -621,17 +645,37 @@ aside .time {
 		font-size: 1.05rem;
 	}
 	.ranks .more {
-		display: block;
+		position: static;
+		clip-path: none;
 		order: 1;
 		width: 100%;
-		margin: 0;
 		padding-left: 4.5em;
 		font-size: 0.8em;
 		line-height: 1.2;
 	}
 }
+/* nor for names of more than a few letters */
+@container (max-width: 22rem) {
+	.row {
+		font-size: 0.85em;
+	}
+	.row .medal {
+		margin-right: 0.35em;
+	}
+	.row .time {
+		width: auto;
+		min-width: 3.7em;
+	}
+	.row .go {
+		width: 3.3em;
+	}
+	.row small,
+	.ranks .more {
+		padding-left: 4em;
+	}
+}
 /* a phone on its side */
-@media (max-height: 520px) and (min-aspect-ratio: 11/10) {
+@media (max-height: 520px) and (min-aspect-ratio: 11/10) and (min-width: 35.01rem) {
 	header {
 		padding-top: 1rem;
 	}

@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 	return telling({
 		url,
 		title: `${name} / REDLINE`,
-		description: `On ${boards(places.length).toLowerCase()} of REDLINE, a parkour game in your browser. Best: #${rank} on ${courseAt(runOf(board)!)}. Race their ghost.`,
+		description: `On ${boards(places.length).toLowerCase()} of REDLINE, a parkour game in your browser. Best: #${rank} on ${courseAt(runOf(board)!)}.${places.some(p => p.ghost) ? ' Race their ghost.' : ''}`,
 		picture: drawn(`${url}/picture.png`, `REDLINE. ${name}, #${rank} on ${courseAt(runOf(board)!)}.`),
 	});
 }
@@ -76,7 +76,15 @@ export default async function Page({ params }: Props) {
 			<Rows
 				label="BEST RUNS"
 				cls="ranks"
-				heads={['NUMBER', 'MEDAL', 'LEVEL', 'RANK', 'TIME', 'RACE']}
+				heads={{
+					number: 'NUMBER',
+					medal: 'MEDAL',
+					name: 'LEVEL',
+					more: 'RANK',
+					value: 'TIME',
+					race: 'RACE',
+					small: 'EACH LEVEL',
+				}}
 				rows={places.map(p => ({
 					number: about(p.board).number,
 					medal: p.medal,
@@ -98,7 +106,7 @@ export default async function Page({ params }: Props) {
 					<h2>SHARED RUNS</h2>
 					<Rows
 						label="SHARED RUNS"
-						heads={['NUMBER', 'LEVEL', '', 'TIME', 'RACE']}
+						heads={{ number: 'NUMBER', name: 'LEVEL', value: 'TIME', race: 'RACE', small: 'CHANGED' }}
 						rows={shared.map(({ code, board, ms, changed }) => ({
 							number: about(board).number,
 							name: about(board).name,

@@ -520,7 +520,10 @@
 .page.settings .foot {
 	--top: calc(100dvh - var(--u) * 4 - var(--step));
 }
-/* beside BACK there is the way to the public pages */
+/* beside BACK there is the way to the public pages, and no room for a word more */
+.page.board .foot .row::after {
+	content: none;
+}
 .page.board .foot {
 	display: flex;
 	gap: 1.6em;
@@ -535,7 +538,7 @@
 .page.board .foot .row + .row::before {
 	left: 0;
 }
-.page.board .none {
+.page.board p.none {
 	position: absolute;
 	left: var(--left);
 	top: calc(var(--u) * 33);
@@ -590,6 +593,9 @@
 	-webkit-text-stroke: inherit;
 	paint-order: inherit;
 	cursor: pointer;
+}
+.runner .who span:not(:empty) + button {
+	padding-left: 0.2em;
 }
 .runner .who button::after {
 	content: '';
@@ -1210,7 +1216,7 @@
 		top: 44px;
 		font-size: 13px;
 	}
-	.page.board .none {
+	.page.board p.none {
 		top: 90px;
 		font-size: 20px;
 	}
@@ -1387,6 +1393,9 @@
 		--step: min(max(44px, 6dvh), (100dvh - var(--top) - 14px) / 7);
 		--size: calc(5.8 * var(--w));
 	}
+	.page.title {
+		--step: min(max(44px, 6dvh), (100dvh - var(--top) - 14px) / 8);
+	}
 	.page.title h1,
 	.page.series h2 {
 		top: 45dvh;
@@ -1525,7 +1534,7 @@
 	.page.board .creed {
 		top: calc(37dvh + 15.6 * var(--w));
 	}
-	.page.board .none {
+	.page.board p.none {
 		top: calc(var(--top) + 4 * var(--w));
 		font-size: calc(5 * var(--w));
 	}

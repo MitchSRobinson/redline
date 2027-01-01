@@ -24,7 +24,7 @@ const widthOf = (name: string) =>
 const ROOM = 600;
 
 /** What a chat app shows of a page: four lines, the second a name and the third the largest, beside the runner. */
-export function draw(lines: { above: string; name: string; large: ReactNode; below: string }, cache?: string) {
+export function draw(lines: { above: string; name: string; large: ReactNode; below: string }) {
 	const { above, name, large, below } = lines;
 	return new ImageResponse(
 		<div style={{ display: 'flex', width: 1200, height: 630, background: '#f4f5f6', color: '#17181c' }}>
@@ -56,7 +56,6 @@ export function draw(lines: { above: string; name: string; large: ReactNode; bel
 			width: 1200,
 			height: 630,
 			fonts: [{ name: 'Barlow Condensed', data: font, weight: 900 }],
-			headers: cache ? { 'cache-control': cache } : undefined,
 		},
 	);
 }

@@ -33,11 +33,11 @@ export async function sayingOf({ board, text, page }: Asked): Promise<Metadata> 
 	const course = courseAt(runOf(board)!);
 	const more = text ? 'SEARCH THE ' : page > 1 ? `PAGE ${page} OF THE ` : '';
 	const [first] = part.rows;
-	const best = first && !more ? ` The fastest is ${first.name} in ${clock(first.ms)}.` : '';
+	const fastest = first && !more ? ` The fastest is ${first.name} in ${clock(first.ms)}.` : '';
 	return telling({
 		url: boardPage(board),
 		title: `${more}${course} BOARD / REDLINE`,
-		description: `Everyone who has run ${course} in REDLINE, a parkour game in your browser.${best} Race their ghosts.`,
+		description: `Everyone who has run ${course} in REDLINE, a parkour game in your browser.${fastest}${part.total ? ' Race their ghosts.' : ' Nobody yet: be the first.'}`,
 		picture: drawn(
 			`${BOARDS_PAGE}/picture${boardPage(board).slice(BOARDS_PAGE.length)}`,
 			`REDLINE. The board of ${course}.`,
@@ -117,8 +117,7 @@ export async function Board({ asked }: { asked: Asked }) {
 	const part = (await partOf(board, text, page)) ?? notFound();
 	const { name, tagline, number, parts, series, level } = about(board);
 	const goals = level === undefined ? goalsOfSeries(SERIES[series]) : goalsOf(LEVELS[level]);
-	const { total, found, pages, rows } = part;
-	const fastest = rows[0]?.ms ?? 0;
+	const { total, best, found, pages, rows } = part;
 	return (
 		<main id="main">
 			<h1 style={lettersOf(name)}>{name}</h1>
@@ -156,7 +155,15 @@ export async function Board({ asked }: { asked: Asked }) {
 			{rows.length > 0 && (
 				<Rows
 					label={`THE BOARD OF ${name}`}
-					heads={['RANK', 'MEDAL', 'NAME', 'BEHIND', 'TIME', 'RACE']}
+					heads={{
+						number: 'RANK',
+						medal: 'MEDAL',
+						name: 'NAME',
+						more: 'BEHIND',
+						value: 'TIME',
+						race: 'RACE',
+						small: 'EACH LEVEL',
+					}}
 					rows={rows.map(r => ({
 						id: r.id,
 						number: String(r.rank),
@@ -165,7 +172,7 @@ export async function Board({ asked }: { asked: Asked }) {
 						href: runnerPage(r.id),
 						quiet: true,
 						small: splitsIn(r.splits),
-						more: r.ms > fastest ? gap(r.ms - fastest) : '',
+						more: r.ms > best ? gap(r.ms - best) : '',
 						value: clock(r.ms),
 						race: r.ghost ? racePage(board, r.id) : undefined,
 					}))}
