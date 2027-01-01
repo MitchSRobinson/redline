@@ -4,21 +4,14 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { preload } from 'react-dom';
 import frame from '../../src/ui/frame.html' with { type: 'text' };
+import { COMMON } from '../common.ts';
 import { EARLY } from './early.ts';
 import { Once } from './once.tsx';
 import { Start } from './start.tsx';
 
-/**
- * Where this is published, for the addresses that chat apps are told. A preview has shared runs of its own, which the
- * public game knows nothing of.
- */
-const { VERCEL_ENV, VERCEL_BRANCH_URL, VERCEL_URL } = process.env;
-const PREVIEW = VERCEL_ENV === 'preview' && (VERCEL_BRANCH_URL || VERCEL_URL);
-
-/** The same for every page. The rest is in about.ts. */
+/** The same for every page of the game. The rest is in about.ts. */
 export const metadata: Metadata = {
-	metadataBase: new URL(`https://${PREVIEW || 'redline-parkour.vercel.app'}`),
-	icons: { icon: { url: '/icon.svg', type: 'image/svg+xml' }, apple: '/icon-180.png' },
+	...COMMON,
 	manifest: '/manifest.webmanifest',
 	other: { 'mobile-web-app-capable': 'yes', 'apple-mobile-web-app-capable': 'yes' },
 };

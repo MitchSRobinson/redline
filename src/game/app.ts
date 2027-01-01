@@ -28,8 +28,8 @@ import type { Actions, Mode, Result } from './actions.ts';
 import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
-import { type Place, runOf } from './places.ts';
-import { send, sendAll } from './online.ts';
+import { type Place, pathOf, runOf } from './places.ts';
+import { send, sendAll, settled } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
 import { isOpen, keep, loadRecords, record, revOfBoard, seriesBoard } from './records.ts';
@@ -160,9 +160,11 @@ export class App implements Actions, Host {
 	/** Whom the runner is racing, and what they are up against if they chose someone on a board. */
 	private rival: Rival = echoOf(0, this.echoRun);
 	private guest: readonly Rival[] | null = null;
-	/** The shared run that the page was opened for, if it was, and whether that is what is being run. */
+	/** The run that the page was opened for, if it was, or that was chosen on a board since. And whether it is raced now. */
 	private challenge: Challenge | null | undefined;
 	private racing = false;
+	/** Another page is about to be loaded: see leave(). */
+	private leaving = false;
 	/** The series run, while there is one. */
 	tour: Tour | null = null;
 	/** Until when R starts a series run over, real seconds. */
@@ -395,14 +397,14 @@ export class App implements Actions, Host {
 
 	/** The loading page is gone: go where the address says. Whoever has never played starts running at once. */
 	arrive() {
-		// on the page of a shared run the button says what it starts, also if Back has changed the address since
+		// on the page of a race the button says what it starts, also if Back has changed the address since
 		let place = this.challenge?.place ?? this.trail.place;
 		if (place.at === 'race') {
 			// a link to nothing leads to the game
 			if (this.challenge === null) place = { at: 'title' };
 			else if (!this.canRace(place)) return;
 		}
-		if (place.at === 'race') this.answer();
+		if (place.at === 'race') void this.answer();
 		else if (place.at === 'title' && !settings.finished.length && !settings.allOpen) void this.play(0);
 		else {
 			this.toMenu();
@@ -411,24 +413,27 @@ export class App implements Actions, Host {
 		this.trail.start();
 	}
 
-	/** Only the page of a shared run knows what is in it. At the address of another one, that page is opened first. */
-	private canRace({ code }: Place): boolean {
-		if (this.challenge?.code === code) return true;
+	/** Only the page of a race knows what is in it. At the address of another one, that page is opened first. */
+	private canRace(place: Place): boolean {
+		if (this.challenge && pathOf(this.challenge.place) === pathOf(place)) return true;
 		location.reload();
 		// until then nothing may be chosen, and the history has to stay where it is: another step would end the loading
 		this.menu.busy = true;
 		return false;
 	}
 
-	/** Race the shared run, or run what it was run on if that has changed since. Its level need not be open. */
-	private answer() {
+	/** Race this run, or else run what it was run on. That need not be open. */
+	private answer(): Promise<void> {
 		const { place, rivals } = this.challenge!;
 		const { series, level } = place;
-		if (rivals) void this.against(place, rivals);
-		else if (level === undefined) void this.playSeries(series!);
-		else void this.play(level);
+		const run = rivals
+			? this.against(place, rivals)
+			: level === undefined
+				? this.playSeries(series!)
+				: this.play(level);
 		// not before: to each of these it is a run like any other
 		this.racing = true;
+		return run;
 	}
 
 	play(index: number): Promise<void> {
@@ -457,8 +462,14 @@ export class App implements Actions, Host {
 		const choice = ++this.choice;
 		const rivals = await behind(board, row);
 		if (choice !== this.choice) return;
-		await this.against(runOf(board)!, rivals);
-		if (!rivals && this.mode === 'play') this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
+		const on = runOf(board)!;
+		if (rivals) {
+			// with an address of its own, a reload and Back lead to the same race
+			this.challenge = { place: { ...on, at: 'race', runner: row.id, name: row.name }, rivals };
+			return this.answer();
+		}
+		await this.against(on, null);
+		if (this.mode === 'play') this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
 	}
 
 	/** Run a level or a series against somebody, whatever the settings say, until something else is chosen. */
@@ -689,7 +700,7 @@ export class App implements Actions, Host {
 		if (settings && mode === 'play') this.pause();
 		else if (mode !== 'menu' && !over) this.toMenu();
 		if (place.at !== 'race') this.menu.goTo(place);
-		else if (this.canRace(place)) this.answer();
+		else if (this.canRace(place)) void this.answer();
 	}
 
 	/** Film the recorded run of a level behind the title. */
@@ -701,6 +712,21 @@ export class App implements Actions, Host {
 			this.startFilm(run);
 			this.hud.fade(0.7);
 		});
+	}
+
+	/** Another page is loaded, so nothing may be on its way from this one: a run that has just been finished, or a name. */
+	async leave(page: string) {
+		this.menu.busy = this.leaving = true;
+		const choice = ++this.choice;
+		await settled();
+		if (choice === this.choice) location.assign(page);
+	}
+
+	/** Nothing that was chosen comes any more. Whoever was only about to leave is still where they were. */
+	drop() {
+		if (!this.leaving) return this.toMenu();
+		this.leaving = this.menu.busy = false;
+		this.choice++;
 	}
 
 	openSettings(row = '') {

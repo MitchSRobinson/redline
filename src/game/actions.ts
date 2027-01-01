@@ -21,6 +21,8 @@ export interface Actions {
 	moved(): void;
 	/** Film this level behind the title menu. */
 	preview(level: number): void;
+	/** To a page of this site that the game is not on: see places.ts. */
+	leave(page: string): void;
 	/** With the row of this name selected, or the first. */
 	openSettings(row?: string): void;
 	closeSettings(): void;

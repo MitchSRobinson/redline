@@ -14,7 +14,7 @@ interface Game {
 	/** To a place, or to the nearest one that is open. */
 	goTo(place: Place): void;
 	/** Forget what is on its way. */
-	toMenu(): void;
+	drop(): void;
 }
 
 /** What an entry of the history remembers: how many of the game's own entries are below it, and the row. */
@@ -116,7 +116,7 @@ export class Trail {
 			return this.follow();
 		}
 		const { game } = this;
-		if (game.busy) game.toMenu();
+		if (game.busy) game.drop();
 		const depth = entry()?.depth;
 		// somebody has added to the address, as in /#here: the same place
 		if (depth === undefined) return this.follow();

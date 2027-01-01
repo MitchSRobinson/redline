@@ -1,5 +1,6 @@
 import type { Actions } from '../game/actions.ts';
 import { TO_OPEN, finishedIn, isOpen, isVisit, medalOfLevel, medalOfSeries, record } from '../game/records.ts';
+import { BOARDS_PAGE } from '../game/pages.ts';
 import { clock } from '../game/settings.ts';
 import { LEVELS, SERIES, firstOf, placeOf } from '../levels/index.ts';
 import { type Goals, nextMedal } from '../levels/medals.ts';
@@ -91,6 +92,7 @@ export class TitleScreen implements Screen {
 				};
 			}),
 			{ name: 'SETTINGS', run: () => this.actions.openSettings(), cls: 'apart' },
+			{ name: 'BOARDS', run: () => this.actions.leave(BOARDS_PAGE) },
 		];
 	}
 

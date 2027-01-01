@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 and the smoother menus are built and tried on preview deployments. They wait for the owner's play test.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 to 3 and the smoother menus are built and tried on preview deployments, and wait for the owner's play test.
 
 ## Goals
 
@@ -75,9 +75,9 @@ Different from what was planned, or worth knowing:
 
 - The page of a run that is gone says so with status 200 and not 404. For a 404 Next.js sends a page of its own without the game in it. It is kept out of search engines all the same.
 - A time run through a link on a level that is not open is kept and sent like any other, with its medal. It does not count as finished, so it opens nothing.
-- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. Codes that only the server can make up, and a limit for each server on all others, keep made-up links from waking the database.
+- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. A list of all shared runs that the server keeps, and codes that only it can make up, keep made-up links from waking the database.
 - The picture of a race is drawn with its own small copy of the font as TTF, and a small cut of the runner, since Next.js reads no WOFF2. It has about 220 KB.
-- The code has grown to 538 KB, and stays below the limit of 545.
+- The code has grown to 538 KB, or 534 as it is counted since phase 3, and stays below the limit of 545.
 
 - After a run, the player can share it. Use the device's share sheet where there is one, and copy the link otherwise.
 - The link leads to a page that names the runner, the level and the time, and starts the race with one press. This must work for somebody who has never played.
@@ -90,6 +90,25 @@ Different from what was planned, or worth knowing:
 **Done when:** a link pasted into a real chat app shows the right preview, and opens the right race on a desktop and a phone. Cover the cases of a changed level, a deleted run and a locked level.
 
 ### Phase 3: public pages
+
+**State:** built on the branch `public-pages`, which comes after `race-links`. The checks cover the pages and count what reaches the database, with boards of 20,000 runners. On a preview deployment a new best, another name and FORGET ME were on every page at the next visit, within half a second. Still to do:
+
+- Once published: that `tools/board` can tell the site, which Vercel's sign-in keeps it from on a preview, and that Neon falls asleep while the pages are visited.
+- Once published: a link to a board and to a runner in real chat apps, and the sitemap in Google's Search Console, if the boards are to be found soon.
+- By a person, on a real phone: how the pages read, and Back from one of them into the game.
+
+The database: only a change or six days make the server ask again. 36 boards and the list of shared runs, each by itself, keep Neon awake for 16 hours a month of 400. Every ghost and shared run is asked for once as well, when somebody first wants to race it: at most 150 hours for all 1800 ghosts of full boards, once, if somebody goes through them one by one. Play comes on top, as before, and with it at most five minutes for each board that has changed when somebody looks at its page.
+
+Different from what was planned, or worth knowing:
+
+- All shared runs are kept as one list, and not one for each runner: see `docs/SPEEDRUN.md` for the hours.
+- The game's own boards still come from `/api/board`, which asks the database after a quiet minute. They could be made from what is kept as well.
+- The public pages load 138 KB of code although they need next to none. It is Next.js itself, which cannot be left out. Without scripts everything works but the word YOU.
+- A page that only finds out on the way that it has nothing to show, for an unknown runner or a page after the last, is answered with 404 as well, but Next.js writes its words with a script. Unknown boards are caught before, and need none.
+- The code of the game is counted by itself now: 535 KB, and its limit is still 545. The public pages have a limit of their own.
+- Going back to a version from before the public pages needs `tools/board tell --prod` once the newer one is public again: the older one changes the boards and tells nobody.
+- Addresses in capitals are turned away by a pattern with `(?-i:` in it, which Next.js takes here. Vercel matches such patterns by itself, and on a preview it does the same.
+- RUN IT on the board of a level that is not open leads to the title, which says what opens it, as any address of such a level does. RACE works for everybody.
 
 - A page for each board, showing all runners and not only the first 100, with search by name.
 - A page for each runner, with their name, medals, best times, ranks and shared runs.
@@ -151,7 +170,7 @@ Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
   | The same, on a processor four times slower | 8.2 to 8.3 s | 9.2 to 9.9 s |
 
   The loading page appears as soon as before. What is added is the framework: more to download, and the game's first file waits for it, so the models are asked for later. Asking for them in the page did not clearly help. This is the one thing in phase 1 that a player could notice. The owner has accepted it.
-- Next.js answers a few things by itself, before the game's server sees them: an unknown page gets its plain 404 page, which was empty before, a method HTTP does not know gets its error, without JSON, and so does an API address that cannot be decoded, such as `/api/%ff`: 500 instead of 404. Nothing in the game sends these.
+- Next.js answers a few things by itself, before the game's server sees them: an unknown page got its plain 404 page until phase 3 brought one, a method HTTP does not know gets its error, without JSON, and so does an API address that cannot be decoded, such as `/api/%ff`: 500 instead of 404. Nothing in the game sends these.
 - Next.js adds a `Vary` header of its own to what the API answers. Boards are still served from the edge cache all the same.
 - From the trial port: Next.js can make the preview pictures, but it does not read the font format in the repo (WOFF2), and limits the size of what goes into a picture.
 

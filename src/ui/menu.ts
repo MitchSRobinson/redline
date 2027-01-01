@@ -91,7 +91,7 @@ export class Menu implements Around {
 		controls.onChange(() => (this.stale = true));
 	}
 
-	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there, `race` a shared run. */
+	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there, `race` somebody's run. */
 	show(mode: Mode, data: { level?: number; result?: Result; leg?: number; race?: Place } = {}) {
 		const from = this.screen;
 		const { level = 0 } = data;

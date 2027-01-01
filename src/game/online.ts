@@ -56,7 +56,25 @@ let leaving = false;
 /** Runs on their way. */
 const sending = new Set<Promise<unknown>>();
 
-async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
+/** What has been told to the server and not been answered yet. */
+const telling = new Set<Promise<unknown>>();
+/** Milliseconds that somebody who wants to go to another page waits for that. */
+const NO_LONGER = 4000;
+
+/** All that was sent has been answered, or it takes too long: what is left is sent the next time the game opens. */
+export const settled = () =>
+	Promise.race([Promise.allSettled([...sending, ...telling]), new Promise(done => setTimeout(done, NO_LONGER))]);
+
+function ask<T>(path: string, body?: object): Promise<T | Refusal | null> {
+	const answer = answerTo<T>(path, body);
+	if (body) {
+		telling.add(answer);
+		void answer.finally(() => telling.delete(answer));
+	}
+	return answer;
+}
+
+async function answerTo<T>(path: string, body?: object): Promise<T | Refusal | null> {
 	// OFF means that nothing is sent, not even a question. Except this one
 	if ((!settings.online || leaving) && path !== 'forget') return null;
 	try {

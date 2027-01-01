@@ -37,6 +37,13 @@ export const serve = (folder: string, boards: Boards = 'memory') =>
 type Boards = 'memory' | '';
 const SERVE = [NEXT, 'start', '-H', '127.0.0.1', '-p', '0'];
 
+/** The same with many more on its boards: see crowd.ts. */
+export const serveCrowd = (folder: string) =>
+	start(['--import', path.join(import.meta.dirname, 'crowd.ts'), ...SERVE], ROOT, {
+		REDLINE_DIST: folder,
+		REDLINE_BOARDS: 'memory',
+	});
+
 /** The same with the database of postgres.ts behind it, at this address. */
 export const serveWith = (folder: string, database: string) =>
 	start(['--import', path.join(import.meta.dirname, 'postgres.ts'), ...SERVE], ROOT, {
@@ -71,7 +78,13 @@ async function start(args: string[], cwd: string, more: Record<string, string>) 
 		server.stderr.on('data', listen);
 		server.on('exit', () => no(new Error(`the server did not start:\n${said}`)));
 	});
-	return { url, close: () => server.kill(), later: () => server.kill('SIGUSR2') };
+	return {
+		url,
+		/** At once: if the next server gets the same port, nobody may still be talking to this one. */
+		close: () => void server.kill('SIGKILL'),
+		/** Half of nine days pass there: see postgres.ts. */
+		later: () => server.kill('SIGUSR2'),
+	};
 }
 
 /** Where the game is built as it is now. The tools run side by side, so each builds its own, unless there is one for all. */

@@ -16,17 +16,19 @@ const FILLED: Record<Exclude<Medal, 'REDLINE'>, [string, string]> = {
 const CUT = `<g transform="scale(1.2) translate(1.7 -.4)"><path d="M-9.1 1.2-10 0 0-13.5 7.8-3Z"/><path class="shade" d="M0-13.5 7.8-3 0-1.1Z"/></g>
 	<g transform="scale(1.2) translate(-1.7 .4)"><path d="M9.1-1.2 10 0 0 13.5-7.8 3Z"/><path class="shade" d="M0 1.1 9.1-1.2 10 0 0 13.5Z"/></g>`;
 
+/** What is inside the SVG of a medal, which is 26 by 32 around its middle. */
+export function medalShape(medal: Medal | null): string {
+	if (!medal) return `<path class="edge" d="${WHOLE}"/>`;
+	if (medal === 'REDLINE') return CUT;
+	const [filled, shade] = FILLED[medal];
+	return `<path class="edge" d="${WHOLE}"/><path d="${filled}"/><path class="shade" d="${shade}"/>`;
+}
+
 /** A medal as SVG, or the empty place of one. `named` tells it to those who cannot see it. */
 export function medalMark(medal: Medal | null, named = true): string {
 	const label = named ? `role="img" aria-label="${medal ?? 'NO MEDAL YET'}"` : 'aria-hidden="true"';
 	const kind = medal ? medal.toLowerCase() : 'none';
-	let inside = CUT;
-	if (!medal) inside = `<path class="edge" d="${WHOLE}"/>`;
-	else if (medal !== 'REDLINE') {
-		const [filled, shade] = FILLED[medal];
-		inside = `<path class="edge" d="${WHOLE}"/><path d="${filled}"/><path class="shade" d="${shade}"/>`;
-	}
-	return `<svg class="medal ${kind}" viewBox="-13 -16 26 32" ${label}>${inside}</svg>`;
+	return `<svg class="medal ${kind}" viewBox="-13 -16 26 32" ${label}>${medalShape(medal)}</svg>`;
 }
 
 /** Most medal times are multiples of 50 ms: then their last digit says nothing. */
