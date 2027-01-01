@@ -34,6 +34,10 @@ export const settings = {
 	finished: [] as string[],
 };
 
+/** Those that belong to the player and not to the device: an account takes them along. */
+export const PERSONAL = ['sens', 'padSens', 'invert', 'fov', 'music', 'sound', 'bob', 'roll', 'ghost'] as const;
+export type Personal = Partial<Pick<typeof settings, (typeof PERSONAL)[number]>>;
+
 const KEY = 'redline';
 
 /** Off while a script drives the game, to keep it out of the player's save. */

@@ -31,9 +31,21 @@ export function build(folder: string, { alone = false, readable = false } = {}) 
 /** For a server whose boards in memory are to have shared runs from the start: see there. */
 const SHARED = ['--import', path.join(import.meta.dirname, 'shared.ts')];
 
-/** Serve what is in a folder. `boards` is "memory", or nothing for a server that has none. */
-export const serve = (folder: string, boards: Boards = 'memory') =>
-	start([...(boards ? SHARED : []), ...SERVE], ROOT, { REDLINE_DIST: folder, REDLINE_BOARDS: boards });
+/** For a server on which people can sign in, with a Google that is only pretended: see there. */
+const GOOGLE = ['--import', path.join(import.meta.dirname, 'google.ts')];
+/** What a server has in its environment then. */
+export const SIGN_IN = { GOOGLE_ID: 'pretend.apps.googleusercontent.com', GOOGLE_SECRET: 'pretend-google-secret' };
+
+/**
+ * Serve what is in a folder. `boards` is "memory", or nothing for a server that has none. `accounts` has people sign in
+ * there.
+ */
+export const serve = (folder: string, boards: Boards = 'memory', { accounts = false } = {}) =>
+	start([...(boards ? SHARED : []), ...(accounts ? GOOGLE : []), ...SERVE], ROOT, {
+		REDLINE_DIST: folder,
+		REDLINE_BOARDS: boards,
+		...(accounts && SIGN_IN),
+	});
 type Boards = 'memory' | '';
 const SERVE = [NEXT, 'start', '-H', '127.0.0.1', '-p', '0'];
 
@@ -45,11 +57,12 @@ export const serveCrowd = (folder: string) =>
 	});
 
 /** The same with the database of postgres.ts behind it, at this address. */
-export const serveWith = (folder: string, database: string) =>
-	start(['--import', path.join(import.meta.dirname, 'postgres.ts'), ...SERVE], ROOT, {
+export const serveWith = (folder: string, database: string, { accounts = false } = {}) =>
+	start(['--import', path.join(import.meta.dirname, 'postgres.ts'), ...(accounts ? GOOGLE : []), ...SERVE], ROOT, {
 		REDLINE_DIST: folder,
 		REDLINE_BOARDS: '',
 		DATABASE_URL: database,
+		...(accounts && SIGN_IN),
 	});
 
 /** The same far from the project and its node_modules, as it will be up there: what was left behind is missing now. */
@@ -64,8 +77,11 @@ export function serveAlone(folder: string, boards: Boards = 'memory', more: Reco
 
 /** Resolves when the server answers. */
 async function start(args: string[], cwd: string, more: Record<string, string>) {
-	// whatever database this machine knows of, no tool may touch it
-	const server = spawn(process.execPath, args, { cwd, env: env({ DATABASE_URL: '', ...more }) });
+	// whatever database this machine knows of, or client at Google, no tool may touch it
+	const server = spawn(process.execPath, args, {
+		cwd,
+		env: env({ DATABASE_URL: '', GOOGLE_ID: '', GOOGLE_SECRET: '', ...more }),
+	});
 	process.on('exit', () => server.kill('SIGKILL'));
 	const url = await new Promise<string>((ok, no) => {
 		let said = '';

@@ -2,9 +2,10 @@
 // boards in memory have these from the start: also some that nobody could share with them, such as one on an old level.
 import fs from 'node:fs';
 import path from 'node:path';
-import { boardKey, withTail } from '../../server/handler.ts';
+import { withTail } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { defaultName } from '../../server/names.ts';
+import { boardKey } from '../../server/versions.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../../src/levels/index.ts';
 import { autoplay } from '../../src/sim/autoplay.ts';
 import { silent } from '../../src/sim/host.ts';

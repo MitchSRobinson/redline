@@ -1,14 +1,21 @@
+import { randomBytes } from 'node:crypto';
 import {
+	type Asking,
+	BROWSERS,
+	type Called,
 	type Counting,
 	type Judged,
+	type Joining,
 	type Judging,
 	type Link,
+	type Mine,
 	type News,
 	type Place,
 	roomIn,
 	SHARES,
 	type Shares,
 	type Standings,
+	STAYS,
 	type Store,
 	sizeOf,
 	TAPES,
@@ -31,6 +38,14 @@ interface Kept {
 	sent: Map<string, string>;
 }
 
+interface Owner extends Called {
+	google: string;
+	made: number;
+	progress: Mine['progress'];
+}
+
+const DAY = 86_400_000;
+
 /**
  * The boards in memory, gone when the program ends: for development and for the checks. It does what PostgresStore does, and
  * tools/lib/server.ts puts both to the same test.
@@ -41,6 +56,10 @@ export class MemoryStore implements Store {
 	private readonly counts = new Map<string, number>();
 	/** By code, whoever was last shared at the end. */
 	private readonly given = new Map<string, Judging>();
+	/** By account, and then whose each guest and each session is. */
+	private readonly owners = new Map<string, Owner>();
+	private readonly guests = new Map<string, string>();
+	private readonly sessions = new Map<string, { account: string; seen: number }>();
 	readonly room = roomIn('dev');
 	readonly secret = '';
 	readonly stage = 'dev';
@@ -69,26 +88,63 @@ export class MemoryStore implements Store {
 
 	private boardsOf = (id: string) => [...this.boards].filter(([, b]) => b.runners.has(id)).map(([on]) => on);
 
-	/** Gives where there was another name until now. */
-	private call(id: string, name: string) {
+	/** Gives where there was another name until now. An account keeps its own, and if `name` is null everyone keeps theirs. */
+	private put(id: string, name: string | null) {
 		const before = this.names.get(id);
-		this.names.set(id, name);
-		const same = before === undefined || before === name;
+		const now = this.ownerOf(id)?.name ?? name ?? before ?? '';
+		this.names.set(id, now);
+		const same = before === undefined || before === now;
 		return same ? { boards: [], codes: [] } : { boards: this.boardsOf(id), codes: this.linksOf(id) };
 	}
+
+	private ownerOf = (runner: string) => [...this.owners.values()].find(o => o.id === runner);
+
+	/** What a runner is called: nobody goes by the name of somebody else's account. */
+	private nameOf(id: string): string {
+		const own = this.ownerOf(id);
+		if (own) return own.name;
+		const name = this.names.get(id) ?? '';
+		return [...this.owners.values()].some(o => o.name === name) ? '' : name;
+	}
+
+	/** Whose session this is, if it is not over. */
+	private signedIn(session = ''): string {
+		const { account = '', seen = 0 } = this.sessions.get(session) ?? {};
+		return seen > Date.now() - STAYS * DAY ? account : '';
+	}
+
+	/** The account of a session, or else the one that a runner is part of, or ''. */
+	private accountOf(id: string, session = ''): string {
+		const own = [...this.owners].find(([, o]) => o.id === id)?.[0];
+		return this.signedIn(session) || this.guests.get(id) || own || '';
+	}
+
+	/** Whose run it is. */
+	private whoIs = (id: string, session = '') => this.owners.get(this.accountOf(id, session))?.id ?? id;
 
 	private bytes = (id = '') =>
 		[...this.given.values()].reduce((n, r) => n + (!id || r.id === id ? sizeOf(r.tapes) : 0), 0);
 
 	private tell({ boards = [], codes = [], ...more }: News) {
-		if (boards.length || codes.length) this.changed({ boards, codes, ...more });
+		const all = { boards: [...new Set(boards)], codes: [...new Set(codes)] };
+		if (boards.length || codes.length) this.changed({ ...all, ...more });
 	}
 
 	private sorted(on: string): [string, Entry][] {
 		return [...(this.boards.get(on)?.runners ?? [])].sort(([, a], [, b]) => a.ms - b.ms || a.seq - b.seq);
 	}
 
-	async judge({ on, id, ms, run, tapes, splits, name }: Judging): Promise<Judged | 'copied'> {
+	async judge({
+		on,
+		id: guest,
+		session,
+		ms,
+		run,
+		tapes,
+		splits,
+		name,
+	}: Judging): Promise<(Judged & Called) | 'copied'> {
+		const id = this.whoIs(guest, session);
 		let board = this.boards.get(on);
 		if (!board) this.boards.set(on, (board = { seq: 0, runners: new Map(), sent: new Map() }));
 		if (this.copied(on, run, id)) return 'copied';
@@ -103,15 +159,15 @@ export class MemoryStore implements Store {
 			if (rank < TAPES) now[rank][1].tapes = tapes;
 			if (now[TAPES]) now[TAPES][1].tapes = null;
 		}
-		const { boards, codes } = this.call(id, name);
-		this.tell({ codes, boards: better ? [...new Set([on, ...boards])] : boards });
-		return this.rank(on, id);
+		const { boards, codes } = this.put(id, name);
+		this.tell({ codes, boards: better ? [on, ...boards] : boards });
+		return { ...(await this.rank(on, id)), id, name: this.nameOf(id) };
 	}
 
 	async board(on: string, most: number): Promise<Standings> {
 		const all = this.sorted(on);
 		const rows = all.slice(0, most).map(([id, { ms, splits, tapes }]) => {
-			return { id, name: this.names.get(id) ?? '', ms, splits, tape: tapes !== null };
+			return { id, name: this.nameOf(id), ms, splits, tape: tapes !== null };
 		});
 		return { total: all.length, rows };
 	}
@@ -125,48 +181,68 @@ export class MemoryStore implements Store {
 	async tapes(on: string, id: string, ms: number) {
 		const entry = this.boards.get(on)?.runners.get(id);
 		if (!entry?.tapes || entry.ms !== ms) return null;
-		return { name: this.names.get(id) ?? '', tapes: entry.tapes };
+		return { name: this.nameOf(id), tapes: entry.tapes };
 	}
 
-	async rename(id: string, name: string) {
-		if (this.names.has(id)) this.tell(this.call(id, name));
+	async rename(id: string, name: string, free = true) {
+		const taken = [...this.owners.values()].some(o => o.id === id || o.name === name);
+		if (this.names.has(id) && !taken && (free || !name)) this.tell(this.put(id, name));
+		const who = this.whoIs(id);
+		return this.names.has(who) || this.ownerOf(who) ? { id: who, name: this.nameOf(who) } : null;
 	}
 
-	async traces(id: string) {
-		return { boards: this.boardsOf(id), codes: this.linksOf(id) };
+	/** The runner, everyone who is part of their account, and the guest who asks if they are no part of another. */
+	private everyone(id: string, session?: string): string[] {
+		const account = this.accountOf(id, session);
+		const guests = [...this.guests].filter(([, a]) => a === account).map(([guest]) => guest);
+		const all = [this.owners.get(account)?.id, ...guests, (this.guests.get(id) ?? account) === account && id];
+		return [...new Set(all.filter(who => !!who))] as string[];
 	}
 
-	async forget(id: string) {
-		const all = await this.traces(id);
-		this.names.delete(id);
-		for (const { runners, sent } of this.boards.values()) {
-			for (const run of runners.get(id)?.runs ?? []) sent.delete(run);
-			runners.delete(id);
+	async traces(id: string, session?: string) {
+		const all = [...new Set([id, ...this.everyone(id, session)])];
+		return { boards: all.flatMap(this.boardsOf), codes: all.flatMap(this.linksOf) };
+	}
+
+	async forget(id: string, session?: string) {
+		const all = await this.traces(id, session);
+		const gone = this.everyone(id, session);
+		const account = this.accountOf(id, session);
+		for (const who of gone) {
+			this.names.delete(who);
+			for (const { runners, sent } of this.boards.values()) {
+				for (const run of runners.get(who)?.runs ?? []) sent.delete(run);
+				runners.delete(who);
+			}
+			for (const code of this.linksOf(who)) this.given.delete(code);
+			this.guests.delete(who);
 		}
-		for (const code of all.codes) this.given.delete(code);
-		this.tell({ ...all, gone: id });
+		this.owners.delete(account);
+		for (const [session, s] of this.sessions) if (s.account === account) this.sessions.delete(session);
+		this.tell({ ...all, gone });
 	}
 
 	async share(run: Judging, code: string) {
-		const { on, id, name } = run;
+		const { on, name } = run;
+		const id = this.whoIs(run.id, run.session);
 		if (this.copied(on, run.run, id)) return 'copied';
 		const before = this.linksOf(id).find(c => this.given.get(c)?.on === on && this.given.get(c)?.run === run.run);
 		if (!before && this.bytes() + sizeOf(run.tapes) > this.room) return 'full';
 		const kept = before ?? code;
 		this.given.delete(kept);
-		this.given.set(kept, run);
-		const { boards, codes } = this.call(id, name);
-		this.tell({ boards, codes: before ? codes : [...new Set([kept, ...codes])] });
+		this.given.set(kept, { ...run, id });
+		const { boards, codes } = this.put(id, name);
+		this.tell({ boards, codes: before ? codes : [kept, ...codes] });
 		const [oldest, ...others] = this.linksOf(id);
-		if (others.length >= SHARES) await this.unshare(oldest);
-		return { code: kept };
+		if (!before && others.length >= SHARES) await this.unshare(oldest);
+		return { code: kept, id, name: this.nameOf(id) };
 	}
 
 	async shared(code: string) {
 		const kept = this.given.get(code);
 		if (!kept) return null;
-		const { run, ...rest } = kept;
-		return { ...rest, name: this.names.get(rest.id) ?? '' };
+		const { run, session, ...rest } = kept;
+		return { ...rest, name: this.nameOf(rest.id) };
 	}
 
 	async unshare(code: string) {
@@ -177,14 +253,144 @@ export class MemoryStore implements Store {
 
 	async links(): Promise<Link[]> {
 		const all = [...this.given].reverse();
-		return all.map(([code, { on, id, ms }]) => ({ code, on, id, name: this.names.get(id) ?? '', ms }));
+		return all.map(([code, { on, id, ms }]) => ({ code, on, id, name: this.nameOf(id), ms }));
 	}
 
 	async shares(id = ''): Promise<Shares> {
 		const all = [...this.given].reverse().filter(([, r]) => !id || r.id === id);
 		const rows = all.map(([code, r]) => {
-			return { code, on: r.on, id: r.id, name: this.names.get(r.id) ?? '', ms: r.ms, bytes: sizeOf(r.tapes) };
+			return { code, on: r.on, id: r.id, name: this.nameOf(r.id), ms: r.ms, bytes: sizeOf(r.tapes) };
 		});
 		return { total: rows.length, bytes: this.bytes(id), rows: rows.slice(0, 100) };
+	}
+
+	// Accounts
+
+	private signIn(account: string, session: string, old = '') {
+		this.sessions.delete(old);
+		this.sessions.set(session, { account, seen: Date.now() });
+		const all = [...this.sessions].filter(([, s]) => s.account === account).sort(([, a], [, b]) => b.seen - a.seen);
+		// those of the same moment are in the order in which they came
+		for (const [which] of all.filter(([which]) => which !== session).slice(BROWSERS - 1)) this.sessions.delete(which);
+	}
+
+	async enter(google: string, session: string, old?: string) {
+		const [account] = [...this.owners].find(([, o]) => o.google === google) ?? [];
+		if (account) this.signIn(account, session, old);
+		return !!account;
+	}
+
+	/** Makes one runner of an account and a guest who is part of it: see there. */
+	private merge(account: string, guest: string) {
+		const { id } = this.owners.get(account)!;
+		if (guest === id || !this.names.has(guest)) return;
+		const all = { boards: this.boardsOf(guest), codes: this.linksOf(guest) };
+		for (const on of all.boards) {
+			const { runners, sent } = this.boards.get(on)!;
+			const [mine, theirs] = [runners.get(id), runners.get(guest)!];
+			const better = !mine || theirs.ms < mine.ms || (theirs.ms === mine.ms && theirs.seq < mine.seq);
+			const runs = [...(mine?.runs ?? []), ...theirs.runs];
+			runners.delete(guest);
+			runners.set(id, { ...(better ? theirs : mine), runs });
+			for (const run of theirs.runs) sent.set(run, id);
+		}
+		for (const code of all.codes) this.given.get(code)!.id = id;
+		this.names.delete(guest);
+		this.put(id, null);
+		this.tell({ ...all, gone: [guest] });
+	}
+
+	/** What is kept for an account, with what has come along. */
+	private mine(account: string, id: string, progress: Asking['progress']): Mine {
+		const owner = this.owners.get(account)!;
+		const theirs = (this.guests.get(id) ?? account) !== account;
+		if (progress && !theirs) {
+			const { finished, opened, allOpen, at, settings } = owner.progress;
+			const both = (a: string[], b: string[]) => [...new Set([...a, ...b])].sort();
+			const newer = progress.settings && (!settings || progress.at >= at);
+			owner.progress = {
+				finished: both(finished, progress.finished),
+				opened: both(opened, progress.opened),
+				allOpen: allOpen || progress.allOpen,
+				at: newer ? progress.at : at,
+				...(newer ? { settings: { ...settings, ...progress.settings } } : settings && { settings }),
+			};
+		}
+		const { id: runner, name } = owner;
+		const bests = [...this.boards]
+			.filter(([, b]) => b.runners.has(runner))
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([on, { runners }]) => {
+				const { ms, splits, tapes } = runners.get(runner)!;
+				return { on, ms, splits, tape: tapes !== null };
+			});
+		return { id: runner, name, progress: owner.progress, bests, theirs, renew: false };
+	}
+
+	private take(account: string, id: string) {
+		if (!id || this.guests.has(id)) return;
+		this.guests.set(id, account);
+		this.merge(account, id);
+	}
+
+	async me({ session, id = '', progress }: Asking) {
+		const account = this.signedIn(session);
+		if (!account) return { linked: this.guests.has(id) };
+		this.take(account, id);
+		const kept = this.sessions.get(session)!;
+		const renew = kept.seen < Date.now() - DAY;
+		if (renew) kept.seen = Date.now();
+		return { ...this.mine(account, id, progress), renew };
+	}
+
+	async join({ google, name, session, id = '', progress, old }: Joining): Promise<Mine | 'taken'> {
+		let [account] = [...this.owners].find(([, o]) => o.google === google) ?? [];
+		if (!account) {
+			if ([...this.owners.values()].some(o => o.name === name)) return 'taken';
+			const [fresh, runner] = [1, 2].map(() => randomBytes(8).toString('hex'));
+			account = fresh;
+			const nothing = { finished: [], opened: [], allOpen: false, at: 0 };
+			const own = id && !this.guests.has(id) ? id : runner;
+			this.owners.set(account, { id: own, name, google, made: Date.now(), progress: nothing });
+			this.claim(account);
+		}
+		this.take(account, id);
+		this.signIn(account, session, old);
+		return this.mine(account, id, progress);
+	}
+
+	/** Nobody else is called so any more. */
+	private claim(account: string) {
+		const { id, name } = this.owners.get(account)!;
+		for (const [who, called] of [...this.names]) if (who === id || called === name) this.tell(this.put(who, ''));
+	}
+
+	async call(session: string, name: string): Promise<Called | 'taken' | null> {
+		const account = this.signedIn(session);
+		const owner = this.owners.get(account);
+		if (!owner) return null;
+		if ([...this.owners.values()].some(o => o !== owner && o.name === name)) return 'taken';
+		owner.name = name;
+		this.claim(account);
+		return { id: owner.id, name };
+	}
+
+	async account(session: string) {
+		const { id, name } = this.owners.get(this.signedIn(session)) ?? {};
+		return id && name ? { id, name } : null;
+	}
+
+	async out(session: string) {
+		this.sessions.delete(session);
+	}
+
+	async accounts(id = '') {
+		const all = [...this.owners].reverse().filter(([account]) => !id || account === this.accountOf(id));
+		const rows = all.map(([account, { id, name, made }]) => {
+			const browsers = [...this.sessions.keys()].filter(s => this.signedIn(s) === account).length;
+			const guests = [...this.guests].filter(([guest, a]) => a === account && guest !== id).length;
+			return { id, name, made: new Date(made).toISOString().slice(0, 10), browsers, guests };
+		});
+		return { total: rows.length, rows: rows.slice(0, 100) };
 	}
 }

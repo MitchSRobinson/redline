@@ -24,7 +24,7 @@ Read `AGENTS.md` first. It explains how the game works and what "finished" means
 | Question | Decision |
 |---|---|
 | How do people sign in? | With Google, and nothing else. After the first time they choose a username. |
-| What do we ask Google for? | Only the basic profile and email address, which needs no review by Google. Other players never see either of them. |
+| What do we ask Google for? | Only who it is (`openid`), which needs no review by Google. No email address, name or picture: what we are not told we cannot lose. |
 | Is an account needed to play? | No. Guests play, appear on boards and share runs as they do today. |
 | Are names unique? | Yes. Only account holders choose a name, and it is their username. Guests appear as RUNNER and a code. A guest who already picked a name keeps showing it until an account takes that name. |
 | Who gets a profile? | Everyone on a board, guests included. |
@@ -121,6 +121,17 @@ Different from what was planned, or worth knowing:
 
 ### Phase 4: accounts
 
+**State:** the server is built on the branch `accounts`, which comes after `public-pages`. The checks try it in memory and on a Postgres, with a pretend Google. The game's side is still to be built: the way in, the screen for the name, syncing, signing out and the privacy page. Until then nobody can sign in from the game, and without the two settings in Vercel there are no accounts at all. Not tried yet: the real Google, and the real Neon.
+
+Different from what was planned, or worth knowing:
+
+- A small flow of our own on `oauth4webapi`, and not Better Auth. That wants an email address for everyone, and makes an account before there is a name.
+- Google is asked for `openid` alone. Its pages only promise `openid email`: if it refuses, `SCOPE` in `server/google.ts` is all there is to change.
+- Names that several guests have all stay until an account takes one. Then those guests are RUNNER and their code again.
+- A guest who has become part of an account has no page of their own any more. Whoever signs up with a guest's runs keeps the page.
+- The preview people can sign in on is that of a branch called `preview`.
+- If a server from before accounts comes back for a while, its FORGET ME leaves the account, without runs. `docs/SPEEDRUN.md` has the rest.
+
 - Sign in with Google. The first time, the player chooses a unique username before the account is used anywhere. Never fill in or show their Google name, picture or email address.
 - Signing in leaves the game for Google and comes back. The player returns to where they were, and a run that was just finished is not lost.
 - Somebody who gives up halfway, at Google or at the username, is still a guest with everything they had.
@@ -174,8 +185,6 @@ Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
 - Next.js adds a `Vary` header of its own to what the API answers. Boards are still served from the edge cache all the same.
 - From the trial port: Next.js can make the preview pictures, but it does not read the font format in the repo (WOFF2), and limits the size of what goes into a picture.
 
-Not tried: the sign-in library with the Neon database.
-
 ## Risks
 
 - **Database hours.** The free Neon plan covers about 400 hours awake a month, and any uncached request keeps it awake for five minutes. Public pages attract crawlers, and from phase 4 running out would also stop sign-in. Cache pages until their contents change, and tell the owner if a paid plan looks necessary.
@@ -196,5 +205,5 @@ Not tried: the sign-in library with the Neon database.
 - Run `tools/check` before every hand-over, and look at anything visible with `tools/look`.
 - Test on a preview deployment before asking for a merge. Previews have boards of their own.
 - Google only returns players to addresses registered beforehand, without wildcards. Register local development, the public game and one fixed preview address, and test sign-in there: it will not work on the address each branch gets.
-- Recommended for sign-in: Better Auth in the existing Postgres database. Confirm early in phase 4 that it works with Neon's driver, and that a username can be chosen after the first sign-in.
+- Google has to know these addresses, each with `/api/google` behind it: `http://localhost:8060`, the public game, and that of the branch `preview`. They are in `server/google.ts`. The settings are `GOOGLE_ID` and `GOOGLE_SECRET`.
 - If something here turns out to be wrong, update this file in the same pull request.

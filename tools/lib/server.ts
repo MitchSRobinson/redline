@@ -8,10 +8,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
-import { boardKey, isCode, newCode, server, withTail } from '../../server/handler.ts';
+import { isCode, newCode, server, withTail } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { tidyName } from '../../server/names.ts';
 import { type Judging, PostgresStore, SHARES, type Store, storeFrom, TAPES } from '../../server/store.ts';
+import { boardKey } from '../../server/versions.ts';
 import { LARGEST } from '../../src/game/api.ts';
 import { LEVELS, SERIES } from '../../src/levels/index.ts';
 import { autoplay } from '../../src/sim/autoplay.ts';
@@ -35,6 +36,10 @@ function same(got: unknown, wanted: unknown, what: string) {
 	const good = JSON.stringify(got) === JSON.stringify(wanted);
 	ok(good, good ? what : `${what}: got ${JSON.stringify(got)?.slice(0, 300)}, not ${JSON.stringify(wanted)}`);
 }
+
+/** Where a run came, without whose it is: tools/lib/accounts.ts looks at that. */
+const placed = (j: Awaited<ReturnType<Store['judge']>>) =>
+	j === 'copied' ? j : { rank: j.rank, best: j.best, total: j.total };
 
 // what the server writes in its log, to see that it keeps secrets
 const logged: string[] = [];
@@ -207,9 +212,9 @@ async function trySeries(store: Store) {
 /** Fills boards with runs that only the store sees, as it does not look at tapes. */
 async function tryRanks(store: Store) {
 	let made = 0;
-	const put = (on: string, id: string, ms: number, more: Partial<Judging> = {}) => {
+	const put = async (on: string, id: string, ms: number, more: Partial<Judging> = {}) => {
 		const run = (++made).toString(16).padStart(16, '0');
-		return store.judge({ on, id, ms, run, name: '', tapes: [`tape ${id} ${ms}`], splits: [], ...more });
+		return placed(await store.judge({ on, id, ms, run, name: '', tapes: [`tape ${id} ${ms}`], splits: [], ...more }));
 	};
 	const who = (n: number) => n.toString(16).padStart(16, 'a');
 
@@ -424,7 +429,7 @@ async function tryShares(store: Store) {
 		// PGlite's clock counts milliseconds
 		if (n < 3) await new Promise(done => setTimeout(done, 2));
 	}
-	same(await put(0), { code: `${who(1)} 0` }, 'sharing a run once more keeps its code');
+	same(await put(0), { code: `${who(1)} 0`, id: who(1), name: '' }, 'sharing a run once more keeps its code');
 	told.length = 0;
 	await put(SHARES);
 	const left = await Promise.all([0, 1, 2, SHARES].map(async n => (await store.shared(`${who(1)} ${n}`))?.ms));
@@ -1020,9 +1025,9 @@ async function tryPostgres(make: Make, stage: string, query: Query) {
 
 	const who = (n: number) => n.toString(16).padStart(16, 'c');
 	let made = 0;
-	const put = (on: string, id: string, ms: number, name = '', by = store) => {
+	const put = async (on: string, id: string, ms: number, name = '', by = store) => {
 		const run = (++made).toString(16).padStart(16, 'd');
-		return by.judge({ on, id, ms, run, name, tapes: [`tape ${ms}`], splits: [1, 2] });
+		return placed(await by.judge({ on, id, ms, run, name, tapes: [`tape ${ms}`], splits: [1, 2] }));
 	};
 
 	// three boards, seventy runners who get better, change their names and leave, forty things at a time
@@ -1228,7 +1233,7 @@ async function tryPostgres(make: Make, stage: string, query: Query) {
 	const taken = await query(`select step from ${schema}.steps order by step`);
 	same(
 		taken.map(t => t.step),
-		['boards', 'colour', 'shared runs', 'size'],
+		['accounts', 'boards', 'colour', 'shared runs', 'size'],
 		'each step has been taken once',
 	);
 	await lent(313, 'BEFORE');
@@ -1297,16 +1302,19 @@ async function tryHistory(url: string, query: Query) {
 			['boards', 'names', 'bests', 'sent', 'asked'].map(t => query(`select * from ${schema}.${t} t order by t::text`)),
 		);
 	const before = JSON.stringify(await all());
-	const reading = new PostgresStore(url, 'production');
-	same((await reading.board('a:1', 9)).total, 2, 'the boards of the server from before are read as they are');
 	const tables = async () => (await query(`select tablename from pg_tables where schemaname = '${schema}'`)).length;
-	same(await tables(), 5, 'which changes nothing');
+	same(await tables(), 5, 'the server from before has five tables');
 
 	// eight new servers find out at once that there is more to have, while the old one goes on
 	const news = Array.from({ length: 8 }, () => new PostgresStore(url, 'production'));
-	const missing = await Promise.all([...news.map(s => s.shared('x')), old.rank('a:1', who(2))]);
-	same([missing.slice(0, 8), (missing[8] as any).rank], [Array(8).fill(null), 2], 'eight new ones add what is missing');
-	same(await tables(), 7, 'two tables');
+	const reading = news.map(async (s, n) => (n % 2 ? await s.shared('x') : (await s.board('a:1', 9)).total));
+	const place = old.rank('a:1', who(2));
+	same(
+		[await Promise.all(reading), (await place).rank],
+		[[2, null, 2, null, 2, null, 2, null], 2],
+		'eight new ones read its boards, and add what is missing',
+	);
+	same(await tables(), 10, 'five more');
 	same(JSON.stringify(await all()), before, 'and everything that was there is as it was');
 	const [store] = news;
 	same(
@@ -1381,6 +1389,19 @@ async function tryTool(url: string) {
 	await says(['unshare', code], [/no run/], 'which it can do once');
 	await says(['remove', id], [/REMOVED/], 'it removes a runner');
 	same([await store.shared(other), (await store.rank(boardKey(board), id)).rank], [null, 0], 'wholly');
+
+	// somebody with an account, and a guest who has become part of it
+	const [home, away] = [newRunner().id, newRunner().id];
+	await store.join({ google: 'a', name: 'EVE', session: 'a', id: home });
+	await store.judge({ on: boardKey(board), id: away, ms: 9000, run: 'away', name: '', tapes: ['t'], splits: [] });
+	await store.me({ session: 'a', id: away });
+	const account = /account since 20\d\d-\d\d-\d\d, signed in on 1 browsers, with 1 guests/;
+	await says(['accounts'], [new RegExp(`${home} {2}EVE`), /, with 1 guests/, /^1 accounts/m], 'it lists accounts');
+	await says(['show', home], [/^EVE$/m, account, /1 of 1 {2}tape/], 'says who has one');
+	await says(['show', away], [new RegExp(`${away} is now ${home}`), /^EVE$/m, account], 'and who is part of one');
+	await says(['remove', away], [/REMOVED/], 'and removes a runner with their account');
+	same((await store.accounts()).total, 0, 'of which nothing is left');
+	await says(['show', home], [/on no board/], 'nor of the runner');
 }
 
 const local = await openPostgres();

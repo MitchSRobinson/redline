@@ -3,9 +3,10 @@ import { runOf } from '../src/game/places.ts';
 import { LEVELS, SERIES } from '../src/levels/index.ts';
 import { type Goals, type Medal, goalsOf, goalsOfSeries, medalFor } from '../src/levels/medals.ts';
 import type { SharedRun } from '../src/game/api.ts';
-import { boardKey, boardNames, isCode, isOurs, sharedRun } from './handler.ts';
+import { isCode, isOurs, sharedRun } from './handler.ts';
 import { defaultName } from './names.ts';
 import { Away, type Link, type News, type Store } from './store.ts';
+import { boardKey, boardNames } from './versions.ts';
 
 /**
  * What the public pages show: whole boards, and all that is shared, kept in the cache of Next.js. Every question wakes the
@@ -184,10 +185,10 @@ const isId = (id: string) => /^[0-9a-f]{16}$/.test(id);
 
 export const tagOf = { board: (on: string) => `board/${on}`, links: 'links', runner: (id: string) => `runner/${id}` };
 /** The tags of what this makes out of date. */
-export const tagsOf = ({ boards = [], codes = [], gone }: News) => [
+export const tagsOf = ({ boards = [], codes = [], gone = [] }: News) => [
 	...boards.map(tagOf.board),
 	...(codes.length ? [tagOf.links] : []),
-	...(gone ? [tagOf.runner(gone)] : []),
+	...gone.map(tagOf.runner),
 ];
 
 /** Every function throws Away if what it needs is not kept and the database cannot be had. */

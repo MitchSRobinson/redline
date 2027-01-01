@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { cache } from 'react';
 import { kept } from '../../../server/boards.ts';
-import { boardKey } from '../../../server/handler.ts';
+import { boardKey } from '../../../server/versions.ts';
 import type { RaceSent } from '../../../src/game/api.ts';
 import { type Place, courseAt, runOf } from '../../../src/game/places.ts';
 import { clock } from '../../../src/game/settings.ts';

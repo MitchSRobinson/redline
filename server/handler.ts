@@ -1,10 +1,25 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Board, NameKept, Rank, Refusal, RunJudged, RunShared, SharedRun, TapeSent } from '../src/game/api.ts';
 import { LARGEST, LONGEST } from '../src/game/api.ts';
-import { LEVELS, type LevelInfo, SERIES } from '../src/levels/index.ts';
-import { type Played, playSeries, revOf, revOfAll } from '../src/sim/verify.ts';
+import { type Played, playSeries } from '../src/sim/verify.ts';
+import {
+	type Here,
+	back,
+	ended,
+	hereFor,
+	join,
+	me,
+	out,
+	renameAccount,
+	sessionOf,
+	signin,
+	withoutCookies,
+} from './accounts.ts';
+import type { Google } from './google.ts';
 import { defaultName, tidyName } from './names.ts';
+import { Refused, addressOf, bodyOf, count, invalid, json, questions, runnerOf } from './requests.ts';
 import { Away, type Judging, type News, type Store, sizeOf } from './store.ts';
+import { BOARDS } from './versions.ts';
 
 /**
  * The server: src/game/api.ts says what it is asked and what it answers. Whatever comes in may be made up, so all of it
@@ -13,8 +28,6 @@ import { Away, type Judging, type News, type Store, sizeOf } from './store.ts';
 
 /** Rows of a board. */
 const ROWS = 100;
-/** Requests a minute from one address, by kind. */
-const MOST = { run: 12, read: 60, change: 5, share: 6 };
 /** Letters of tapes that may be shared from one address in a day: some four hundred runs, or ninety series. */
 const A_DAY = 5_000_000;
 /** Bytes of a request: five tapes in base64 and what is around them, or a token and a name. */
@@ -44,80 +57,6 @@ export const newCode = (secret = '') =>
 export const isCode = (code: string) => /^[a-z0-9]{12}$/.test(code);
 /** It was made here. Those from before the secret was another one were too, so this is no reason to refuse a code. */
 export const isOurs = (code: string, secret: string) => isCode(code) && withTail(code.slice(0, 9), secret) === code;
-
-/** What there is to be the best at, and the version of it that counts. */
-const BOARDS = new Map<string, { rev: string; levels: readonly LevelInfo[] }>([
-	...LEVELS.map(l => [l.id, { rev: revOf(l), levels: [l] }] as const),
-	...SERIES.map(s => [`series:${s.id}`, { rev: revOfAll(s.levels), levels: s.levels }] as const),
-]);
-export const boardNames = () => [...BOARDS.keys()];
-/** What the store calls the present version of a board. */
-export const boardKey = (board: string) => `${board}:${BOARDS.get(board)?.rev}`;
-
-/** Ends a request with an error. */
-class Refused extends Error {
-	readonly status: number;
-	readonly why: Refusal['error'];
-	constructor(status: number, why: Refusal['error']) {
-		super(why);
-		this.status = status;
-		this.why = why;
-	}
-}
-const invalid = (status = 400) => new Refused(status, 'invalid');
-
-function json(body: object, cache = 'no-store', status = 200): Response {
-	return new Response(JSON.stringify(body), {
-		status,
-		headers: {
-			'content-type': 'application/json; charset=utf-8',
-			'cache-control': cache,
-			'x-content-type-options': 'nosniff',
-			...(status === 429 && { 'retry-after': '60' }),
-		},
-	});
-}
-
-/** The body as an object. It is never held in memory beyond `most` bytes, whatever its length is said to be. */
-async function bodyOf(request: Request, most: number): Promise<Record<string, unknown>> {
-	if (!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type') ?? '')) throw invalid(415);
-	if (Number(request.headers.get('content-length') ?? 0) > most) throw invalid(413);
-	if (!request.body) throw invalid();
-	const parts: Uint8Array[] = [];
-	let size = 0;
-	const reader = request.body.getReader();
-	for (;;) {
-		const { done, value } = await reader.read().catch(() => {
-			throw invalid();
-		});
-		if (done) break;
-		size += value.length;
-		if (size > most) throw invalid(413);
-		parts.push(value);
-	}
-	try {
-		const body: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)));
-		if (body && typeof body === 'object' && !Array.isArray(body)) return body as Record<string, unknown>;
-	} catch {
-		// not JSON
-	}
-	throw invalid();
-}
-
-/** The questions of a GET: exactly these. Anything more would only get around the cache at the edge. */
-function questions(url: URL, ...names: string[]): string[] {
-	const asked = names.map(n => url.searchParams.get(n) ?? '');
-	const plain = new URLSearchParams(names.map((n, i) => [n, asked[i]])).toString();
-	const same = (text: string) => text.replace(/%3a/gi, ':');
-	if (same(url.search) !== `?${same(plain)}`) throw invalid();
-	return asked;
-}
-
-/** The runner a token belongs to. online.ts makes the same id. */
-function runnerOf(token: unknown): string {
-	if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw invalid();
-	return createHash('sha256').update(token).digest('hex').slice(0, 16);
-}
 
 function nameFor(name: unknown, id: string): string {
 	if (typeof name !== 'string') throw invalid();
@@ -160,31 +99,14 @@ function runName(runs: readonly Played[]): string {
 	return hash.digest('hex').slice(0, 16);
 }
 
-/**
- * The visitor's address. On Vercel nobody can make these up. Of the longer kind a home has many, which begin with the same
- * four groups, and whoever rents a server may have all that begin with the same three.
- */
-function addressOf(request: Request, groups = 4): string {
-	const { headers } = request;
-	const address = headers.get('x-real-ip') || (headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
-	if (address.includes('.')) return address;
-	// :: stands for as many groups of 0 as are missing
-	const [front, back] = address.split('::').map(part => part.split(':').filter(Boolean));
-	const zeros = back ? Array(Math.max(8 - front.length - back.length, 0)).fill('0') : [];
-	return [...front, ...zeros, ...(back ?? [])].slice(0, groups).join(':');
-}
-
-/** Refuses whoever asks too often. */
-async function count(store: Store, request: Request, kind: keyof typeof MOST) {
-	if (!(await store.allow(addressOf(request), kind, MOST[kind]))) throw new Refused(429, 'busy');
-}
-
 /** The run that a request is about, played from its tapes. */
-async function played(store: Store, request: Request, kind: 'run' | 'share'): Promise<Judging> {
+async function played(store: Store, request: Request, kind: 'run' | 'share', here: Here | null): Promise<Judging> {
 	const body = await bodyOf(request, LARGEST_RUN);
 	const id = runnerOf(body.token);
 	const { on, levels } = boardFor(body.board, body.rev);
+	// where there are accounts, this is from a page that is older than they are
 	const name = nameFor(body.name, id);
+	const session = sessionOf(request, here);
 	const tapes = tapesFor(body.tapes, levels.length);
 	await count(store, request, kind);
 	// a level is a series of one
@@ -193,7 +115,8 @@ async function played(store: Store, request: Request, kind: 'run' | 'share'): Pr
 	return {
 		on,
 		id,
-		name,
+		session,
+		name: here ? null : name,
 		ms: played.ms,
 		run: runName(played.runs),
 		tapes: tapes.map(t => Buffer.from(t).toString('base64')),
@@ -201,16 +124,16 @@ async function played(store: Store, request: Request, kind: 'run' | 'share'): Pr
 	};
 }
 
-async function run(store: Store, request: Request): Promise<Response> {
-	const run = await played(store, request, 'run');
+async function run(store: Store, request: Request, _: URL, here: Here | null): Promise<Response> {
+	const run = await played(store, request, 'run', here);
 	const judged = await store.judge(run);
 	if (judged === 'copied') throw new Refused(409, 'copied');
-	const { id, name, ms } = run;
-	return json({ id, name: name || defaultName(id), ms, ...judged } satisfies RunJudged);
+	const { id, name, ...place } = judged;
+	return json({ id, name: name || defaultName(id), ms: run.ms, ...place } satisfies RunJudged);
 }
 
-async function share(store: Store, request: Request): Promise<Response> {
-	const run = await played(store, request, 'share');
+async function share(store: Store, request: Request, _: URL, here: Here | null): Promise<Response> {
+	const run = await played(store, request, 'share', here);
 	const day = { minutes: 24 * 60, times: sizeOf(run.tapes) };
 	if (!(await store.allow(addressOf(request, 3), 'shared', A_DAY, day))) throw new Refused(429, 'busy');
 	const shared = await store.share(run, newCode(store.secret));
@@ -220,8 +143,8 @@ async function share(store: Store, request: Request): Promise<Response> {
 		console.error('no room for more shared runs');
 		throw new Refused(507, 'full');
 	}
-	const { id, name, ms } = run;
-	return json({ code: shared.code, id, name: name || defaultName(id), ms } satisfies RunShared);
+	const { code, id, name } = shared;
+	return json({ code, id, name: name || defaultName(id), ms: run.ms } satisfies RunShared);
 }
 
 /** A shared run, for the page of a race as well. Null if there is none by this code, or no longer. */
@@ -275,20 +198,29 @@ async function tape(store: Store, request: Request, url: URL): Promise<Response>
 	return json({ name: kept.name || defaultName(id), ms, tapes: kept.tapes } satisfies TapeSent, FOR_AN_HOUR);
 }
 
-async function rename(store: Store, request: Request): Promise<Response> {
+async function rename(store: Store, request: Request, _: URL, here: Here | null): Promise<Response> {
 	const body = await bodyOf(request, LARGEST_CHANGE);
+	if (here && (body.token === undefined || sessionOf(request, here)))
+		return renameAccount(store, request, here, body.name);
 	const id = runnerOf(body.token);
 	const name = nameFor(body.name, id);
 	await count(store, request, 'change');
-	await store.rename(id, name);
-	return json({ id, name: name || defaultName(id) } satisfies NameKept);
+	// where there are accounts, a guest can only give up the name they have
+	const now = (await store.rename(id, name, !here)) ?? { id, name: here ? '' : name };
+	// it is an account's, or only accounts can choose one. A page from before those says that it is not allowed
+	if (name && now.name !== name) throw new Refused(400, 'name');
+	return json({ id: now.id, name: now.name || defaultName(now.id) } satisfies NameKept);
 }
 
-async function forget(store: Store, request: Request): Promise<Response> {
-	const id = runnerOf((await bodyOf(request, LARGEST_CHANGE)).token);
+async function forget(store: Store, request: Request, _: URL, here: Here | null): Promise<Response> {
+	const body = await bodyOf(request, LARGEST_CHANGE);
+	const session = sessionOf(request, here);
+	const id = session && body.token === undefined ? '' : runnerOf(body.token);
 	await count(store, request, 'change');
-	await store.forget(id);
-	return json({});
+	// they think that they are signed in, and would think that the account is gone as well
+	if (here && session && !(await store.account(session))) return ended(here);
+	await store.forget(id, session);
+	return withoutCookies(json({}), here);
 }
 
 /**
@@ -321,7 +253,8 @@ async function told(store: Store, request: Request): Promise<Response> {
 	return json({});
 }
 
-const ANSWERS: Record<string, ['GET' | 'POST', (store: Store, request: Request, url: URL) => Promise<Response>]> = {
+type Answer = (store: Store, request: Request, url: URL, here: Here | null) => Promise<Response>;
+const ANSWERS: Record<string, ['GET' | 'POST', Answer]> = {
 	run: ['POST', run],
 	board: ['GET', board],
 	rank: ['GET', rank],
@@ -331,10 +264,18 @@ const ANSWERS: Record<string, ['GET' | 'POST', (store: Store, request: Request, 
 	name: ['POST', rename],
 	forget: ['POST', forget],
 	told: ['POST', told],
+	signin: ['GET', signin],
+	google: ['GET', back],
+	join: ['POST', join],
+	me: ['POST', me],
+	out: ['POST', out],
 };
 
-/** The server with these boards behind it, or null if there are none: then every answer is that they are away. */
-export function server(store: Store | null): (request: Request) => Promise<Response> {
+/**
+ * The server with these boards behind it, or null if there are none: then every answer is that they are away. With `google`
+ * there are accounts, on the addresses that it knows.
+ */
+export function server(store: Store | null, google: Google | null = null): (request: Request) => Promise<Response> {
 	return async function handle(request) {
 		try {
 			const url = new URL(request.url);
@@ -343,7 +284,7 @@ export function server(store: Store | null): (request: Request) => Promise<Respo
 			const [method, answer] = ANSWERS[what];
 			if (request.method !== method) throw invalid(405);
 			if (!store) throw new Refused(503, 'off');
-			return await answer(store, request, url);
+			return await answer(store, request, url, hereFor(google, request));
 		} catch (e) {
 			if (e instanceof Refused) return json({ error: e.why } satisfies Refusal, 'no-store', e.status);
 			// never the request: it has the runner's token in it
