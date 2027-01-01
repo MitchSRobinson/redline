@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { preload } from 'react-dom';
 import frame from '../../src/ui/frame.html' with { type: 'text' };
 import { EARLY } from './early.ts';
+import { Once } from './once.tsx';
 import { Start } from './start.tsx';
 
 const DESCRIPTION =
@@ -62,7 +63,9 @@ export default function Layout({ children }: { children: ReactNode }) {
 				<script dangerouslySetInnerHTML={{ __html: EARLY }} />
 			</head>
 			<body>
-				<div dangerouslySetInnerHTML={{ __html: frame }} suppressHydrationWarning />
+				<Once>
+					<div dangerouslySetInnerHTML={{ __html: frame }} suppressHydrationWarning />
+				</Once>
 				{children}
 				<Start />
 			</body>

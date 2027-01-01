@@ -1,5 +1,5 @@
 // Drives the real game with real key, mouse and touch events and a pretend gamepad: six players, each in a browser
-// of their own, two at a time. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
+// of their own, two at a time, and one who has trouble getting the game at all. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
 import { openSite } from './site.ts';
@@ -696,13 +696,65 @@ async function boards(site) {
 	await page.close();
 }
 
+/** Scripts that arrive only when asked for again, or not at all. */
+async function downloads(site) {
+	const page = await openChrome({ width: 960, height: 540 });
+	const { run, until, send } = page;
+	const html = await (await fetch(site.url)).text();
+	// of the page itself, or asked for by the game while it loads
+	const own = url => html.includes(new URL(url).pathname);
+	let fails;
+	const asked = new Map();
+	page.on('Fetch.requestPaused', ({ requestId, request: { url } }) => {
+		const times = (asked.get(url) ?? 0) + 1;
+		asked.set(url, times);
+		const call = fails(url, times)
+			? ['Fetch.failRequest', { errorReason: 'ConnectionReset' }]
+			: ['Fetch.continueRequest'];
+		void send(call[0], { requestId, ...call[1] });
+	});
+	await send('Fetch.enable', { patterns: [{ urlPattern: '*/_next/static/chunks/*.js' }] });
+	await send('Network.enable');
+	await send('Network.setCacheDisabled', { cacheDisabled: true });
+	// everything the page has ever called itself
+	await send('Page.addScriptToEvaluateOnNewDocument', {
+		source: `window.was = new Set();
+			new MutationObserver(() => was.add(document.getElementById('cover')?.className))
+				.observe(document, { subtree: true, childList: true, attributeFilter: ['class'] });`,
+	});
+	const open = async how => {
+		asked.clear();
+		fails = how;
+		await page.go(site.url);
+	};
+	const says = () => run(`document.getElementById('state').textContent`);
+
+	await open((url, times) => !own(url) && times === 1);
+	await until(`document.querySelector('#cover.ready')`, 30000, 'the loading page');
+	const again = [...asked].filter(([url, times]) => !own(url) && times === 2).length;
+	const was = await run('[...was].join()');
+	ok(
+		again > 1 && !was.includes('failed'),
+		`a script that arrives the second time is not missed (${again} did; ${was})`,
+	);
+
+	await open(url => !own(url));
+	await until(`document.querySelector('#cover.failed')`, 15000, 'word of what is missing');
+	ok(/RELOAD/.test(await says()), `one that never arrives is (${await says()})`);
+
+	await open(own);
+	await until(`document.querySelector('#cover.failed')`, 15000, 'word of what is missing');
+	ok(/CONNECTION/.test(await says()), `and so is one of the page itself (${await says()})`);
+	await page.close();
+}
+
 const site = await openSite();
 const limit = setTimeout(() => {
 	console.log('CONTROLS  FAIL: time limit');
 	process.exit(1);
 }, 150000);
 // two browsers at a time: more of them only hold each other up, and everything else on the machine
-const parts = [menus, keys, races, boards, pad, touch];
+const parts = [menus, keys, races, boards, pad, touch, downloads];
 const player = async () => {
 	for (let part; (part = parts.shift());) await part(site).catch(e => ok(false, `${part.name}: ${e.message}`));
 };

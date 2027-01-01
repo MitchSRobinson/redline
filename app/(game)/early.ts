@@ -1,7 +1,8 @@
 /**
  * Runs in the page before anything is drawn, and before any other file is here. A phone gets the touch controls. The line
  * never stands still, or a slow download looks like a broken page: it creeps until src/ui/cover.ts takes over. And a game
- * file that does not arrive, or that this browser is too old to read, would leave the page waiting forever.
+ * file that does not arrive, or that this browser is too old to read, would leave the page waiting forever. Once cover.ts
+ * is here, each file is asked for twice, and src/main.ts says when that did not help either.
  */
 export const EARLY = `
 	document.documentElement.dataset.device = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys';
@@ -15,7 +16,7 @@ export const EARLY = `
 	}, 100);
 	addEventListener('error', e => {
 		const old = e.error instanceof SyntaxError && e.filename.includes('/_next/');
-		if (!old && e.target.tagName !== 'SCRIPT') return;
+		if (!old && (!creeping || e.target.tagName !== 'SCRIPT')) return;
 		const say = () => {
 			document.getElementById('cover').classList.add('failed');
 			document.getElementById('state').textContent = old
