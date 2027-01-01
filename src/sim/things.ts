@@ -57,15 +57,23 @@ export function nearBox(pos: Vector3, yaw: number, half: Vector3, p: Player, pad
 /** A red core to run through. Taking the last one opens the exit. */
 export class Core extends Thing {
 	readonly kind = 'core';
+	/** A bigger one is caught from further away. Left out it is 1, which keeps the boards of levels without: see revOf(). */
+	readonly size?: number;
 	taken = false;
 	/** A checkpoint was reached with it. Without one, a fall puts it back: falling is never a way home. */
 	safe = false;
 
+	constructor(pos: Vector3, yaw: number, size?: number) {
+		super(pos, yaw);
+		this.size = size;
+	}
+
 	override tick = () => {
 		if (this.taken) return;
+		const { size = 1 } = this;
 		const p = this.level.player;
 		const y = p.pos.y + (p.low ? 0.5 : 0.95);
-		if (Math.abs(y - this.pos.y) < 1.75 && flatDistance(p.pos, this.pos) < 1.6) this.take();
+		if (Math.abs(y - this.pos.y) < 1.75 * size && flatDistance(p.pos, this.pos) < 1.6 * size) this.take();
 	};
 
 	override reset = () => {
@@ -286,9 +294,12 @@ export class Platform extends Thing {
 	};
 }
 
-export type HazardKind = 'slam' | 'slide' | 'spin';
+export type HazardKind = 'slam' | 'slide' | 'spin' | 'still';
 
-/** Touch it and you die. slam: drops hard, rises slowly. slide: a to b and back. spin: about its own upright. */
+/**
+ * Touch it and you die. slam: drops hard, rises slowly. slide: a to b and back. spin: about its own upright.
+ * still: stays put.
+ */
 export class Hazard extends Thing {
 	readonly kind = 'hazard';
 	readonly move: HazardKind;
@@ -323,7 +334,7 @@ export class Hazard extends Thing {
 
 	/** Where it is at world time t. */
 	at(t: number, out = v3()): Vector3 {
-		if (this.move === 'spin') return out.copy(this.a);
+		if (this.move === 'spin' || this.move === 'still') return out.copy(this.a);
 		const u = this.cycle(t);
 		if (this.move === 'slide') return out.lerpVectors(this.a, this.b, 0.5 - 0.5 * cos(u * TAU));
 		let k = 0;

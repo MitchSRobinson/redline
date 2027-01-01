@@ -656,7 +656,7 @@ class Hazards {
 					trim(from, until, solids);
 					beam(fixtures, from, until, 0.14, 0.06, GREY);
 				}
-			} else {
+			} else if (h.move === 'spin') {
 				ride(h, new Vector3(), new Vector3(0.82, half.y + 0.14, 0.82));
 				marks.sweep(h);
 			}
@@ -794,7 +794,7 @@ const atanTurns = (at: Vec2) => at.y.negate().atan(at.x).div(Math.PI) as Float;
 // --- crystal -------------------------------------------------------------------------------------------------------
 
 /** Most crystals a level can have: its cores, and the five pieces of the exit. */
-const CRYSTALS = 16;
+const CRYSTALS = 32;
 const SLABS = 5;
 
 const four = () =>
@@ -959,7 +959,7 @@ class Crystals {
 			gone[i] = moveToward(gone[i], c.taken ? 1 : 0, f.dt / 0.09);
 			Crystals.hang(c, i, f.wtime, v1);
 			q1.setFromAxisAngle(UP, f.wtime * 1.3 + i * 2.1);
-			this.put(SLABS + i, v1, (1 - gone[i]) * (1 + gone[i] * 1.6), q1, 1, gone[i], 0);
+			this.put(SLABS + i, v1, (c.size ?? 1) * (1 - gone[i]) * (1 + gone[i] * 1.6), q1, 1, gone[i], 0);
 		});
 	}
 }
