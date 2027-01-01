@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
-import type { Board, NameKept, Rank, Refusal, RunJudged, TapeSent } from '../src/game/api.ts';
+import { createHash, createHmac, randomInt } from 'node:crypto';
+import type { Board, NameKept, Rank, Refusal, RunJudged, RunShared, SharedRun, TapeSent } from '../src/game/api.ts';
 import { LARGEST, LONGEST } from '../src/game/api.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../src/levels/index.ts';
 import { type Played, playSeries, revOf, revOfAll } from '../src/sim/verify.ts';
 import { defaultName, tidyName } from './names.ts';
-import { Away, type Store } from './store.ts';
+import { Away, type Judging, type Store, sizeOf } from './store.ts';
 
 /**
  * The server: src/game/api.ts says what it is asked and what it answers. Whatever comes in may be made up, so all of it
@@ -14,15 +14,32 @@ import { Away, type Store } from './store.ts';
 /** Rows of a board. */
 const ROWS = 100;
 /** Requests a minute from one address, by kind. */
-const MOST = { run: 12, read: 60, change: 5 };
+const MOST = { run: 12, read: 60, change: 5, share: 6 };
+/** Letters of tapes that may be shared from one address in a day: some four hundred runs, or ninety series. */
+const A_DAY = 5_000_000;
 /** Bytes of a request: five tapes in base64 and what is around them, or a token and a name. */
 const LARGEST_RUN = Math.ceil(LARGEST / 3) * 4 * 5 + 1000;
 const LARGEST_CHANGE = 1000;
 
 /** At the edge a board is as good as new for a minute, and shown for five more while a new one is fetched. */
 const FOR_A_MOMENT = 'public, max-age=5, s-maxage=60, stale-while-revalidate=300';
-/** A tape never changes, since its time is in the address, but its runner may want to be forgotten. */
+/** A tape never changes, since its time or its code is in the address, but its runner may want to be forgotten. */
 const FOR_AN_HOUR = 'public, max-age=60, s-maxage=3600';
+
+/** What a shared run is named with: no letters that look alike, and no vowels, so that none of it is a word. */
+const LETTERS = '23456789bcdfghjkmnpqrstvwxyz';
+/** The last three letters follow from the others and the secret of the store, so nobody else can make them up. */
+export function withTail(code: string, secret = ''): string {
+	const tail = createHmac('sha256', secret).update(code).digest().subarray(0, 3);
+	return code + Array.from(tail, n => LETTERS[n % LETTERS.length]).join('');
+}
+/** Made up, so that nobody can tell who or what is behind it, or find others. */
+export const newCode = (secret = '') =>
+	withTail(Array.from({ length: 9 }, () => LETTERS[randomInt(LETTERS.length)]).join(''), secret);
+/** It could be a code. */
+export const isCode = (code: string) => /^[a-z0-9]{12}$/.test(code);
+/** It was made here. Those from before the secret was another one were too, so this is no reason to refuse a code. */
+export const isOurs = (code: string, secret: string) => isCode(code) && withTail(code.slice(0, 9), secret) === code;
 
 /** What there is to be the best at, and the version of it that counts. */
 const BOARDS = new Map<string, { rev: string; levels: readonly LevelInfo[] }>([
@@ -139,11 +156,18 @@ function runName(runs: readonly Played[]): string {
 	return hash.digest('hex').slice(0, 16);
 }
 
-/** The visitor's address. On Vercel nobody can make these up. A home has many addresses of the longer kind. */
-function addressOf(request: Request): string {
+/**
+ * The visitor's address. On Vercel nobody can make these up. Of the longer kind a home has many, which begin with the same
+ * four groups, and whoever rents a server may have all that begin with the same three.
+ */
+function addressOf(request: Request, groups = 4): string {
 	const { headers } = request;
 	const address = headers.get('x-real-ip') || (headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
-	return address.includes('.') ? address : address.split(':').slice(0, 4).join(':');
+	if (address.includes('.')) return address;
+	// :: stands for as many groups of 0 as are missing
+	const [front, back] = address.split('::').map(part => part.split(':').filter(Boolean));
+	const zeros = back ? Array(Math.max(8 - front.length - back.length, 0)).fill('0') : [];
+	return [...front, ...zeros, ...(back ?? [])].slice(0, groups).join(':');
 }
 
 /** Refuses whoever asks too often. */
@@ -151,17 +175,18 @@ async function count(store: Store, request: Request, kind: keyof typeof MOST) {
 	if (!(await store.allow(addressOf(request), kind, MOST[kind]))) throw new Refused(429, 'busy');
 }
 
-async function run(store: Store, request: Request): Promise<Response> {
+/** The run that a request is about, played from its tapes. */
+async function played(store: Store, request: Request, kind: 'run' | 'share'): Promise<Judging> {
 	const body = await bodyOf(request, LARGEST_RUN);
 	const id = runnerOf(body.token);
 	const { on, levels } = boardFor(body.board, body.rev);
 	const name = nameFor(body.name, id);
 	const tapes = tapesFor(body.tapes, levels.length);
-	await count(store, request, 'run');
+	await count(store, request, kind);
 	// a level is a series of one
 	const played = playSeries(levels, tapes, LONGEST);
 	if (!played) throw invalid();
-	const judged = await store.judge({
+	return {
 		on,
 		id,
 		name,
@@ -169,9 +194,49 @@ async function run(store: Store, request: Request): Promise<Response> {
 		run: runName(played.runs),
 		tapes: tapes.map(t => Buffer.from(t).toString('base64')),
 		splits: String(body.board).startsWith('series:') ? played.runs.map(r => r.ms) : [],
-	});
+	};
+}
+
+async function run(store: Store, request: Request): Promise<Response> {
+	const run = await played(store, request, 'run');
+	const judged = await store.judge(run);
 	if (judged === 'copied') throw new Refused(409, 'copied');
-	return json({ id, name: name || defaultName(id), ms: played.ms, ...judged } satisfies RunJudged);
+	const { id, name, ms } = run;
+	return json({ id, name: name || defaultName(id), ms, ...judged } satisfies RunJudged);
+}
+
+async function share(store: Store, request: Request): Promise<Response> {
+	const run = await played(store, request, 'share');
+	const day = { minutes: 24 * 60, times: sizeOf(run.tapes) };
+	if (!(await store.allow(addressOf(request, 3), 'shared', A_DAY, day))) throw new Refused(429, 'busy');
+	const shared = await store.share(run, newCode(store.secret));
+	if (shared === 'copied') throw new Refused(409, 'copied');
+	if (shared === 'full') {
+		// for the owner: tools/board shared says whose they are
+		console.error('no room for more shared runs');
+		throw new Refused(507, 'full');
+	}
+	const { id, name, ms } = run;
+	return json({ code: shared.code, id, name: name || defaultName(id), ms } satisfies RunShared);
+}
+
+/** A shared run, for the page of a race as well. Null if there is none by this code, or no longer. */
+export async function sharedRun(store: Store, code: string): Promise<SharedRun | null> {
+	const kept = isCode(code) ? await store.shared(code) : null;
+	if (!kept) return null;
+	const { on, id, name, ms, splits, tapes } = kept;
+	const at = on.lastIndexOf(':');
+	const board = { board: on.slice(0, at), rev: on.slice(at + 1) };
+	return { code, ...board, id, name: name || defaultName(id), ms, ...(splits.length > 0 && { splits }), tapes };
+}
+
+async function shared(store: Store, request: Request, url: URL): Promise<Response> {
+	const [code] = questions(url, 'c');
+	// no need to ask the database about something that is no code
+	if (isCode(code)) await count(store, request, 'read');
+	const run = await sharedRun(store, code);
+	if (!run) throw new Refused(404, 'gone');
+	return json(run, FOR_AN_HOUR);
 }
 
 async function board(store: Store, request: Request, url: URL): Promise<Response> {
@@ -227,6 +292,8 @@ const ANSWERS: Record<string, ['GET' | 'POST', (store: Store, request: Request, 
 	board: ['GET', board],
 	rank: ['GET', rank],
 	tape: ['GET', tape],
+	share: ['POST', share],
+	shared: ['GET', shared],
 	name: ['POST', rename],
 	forget: ['POST', forget],
 };

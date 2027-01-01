@@ -1,5 +1,5 @@
 import type { Actions } from '../game/actions.ts';
-import { TO_OPEN, finishedIn, isOpen, medalOfLevel, medalOfSeries, record } from '../game/records.ts';
+import { TO_OPEN, finishedIn, isOpen, isVisit, medalOfLevel, medalOfSeries, record } from '../game/records.ts';
 import { clock } from '../game/settings.ts';
 import { LEVELS, SERIES, firstOf, placeOf } from '../levels/index.ts';
 import { type Goals, nextMedal } from '../levels/medals.ts';
@@ -198,7 +198,6 @@ export class SeriesScreen implements Screen {
 					value: () => time(l.id) + medalMark(medalOfLevel(i)),
 					locked: !open,
 					shows: true,
-					asSeries: false,
 					run: () => this.actions.play(i),
 				};
 			}),
@@ -207,7 +206,6 @@ export class SeriesScreen implements Screen {
 				value: () => time(seriesCourse(series).board) + medalMark(medalOfSeries(series)),
 				locked: !open,
 				shows: true,
-				asSeries: true,
 				run: () => this.actions.playSeries(series),
 				cls: 'apart',
 			},
@@ -256,7 +254,9 @@ export class SeriesScreen implements Screen {
 		setText(box.querySelector('.number')!, course.number);
 		setName(box, course.name);
 		setText(box.querySelector('.tagline')!, course.tagline);
-		setText(box.querySelector('.best')!, best ? `BEST ${clock(best)}${toNext(best, course.goals)}` : '');
+		// or it would be a mystery why a level with a medal is not among the finished ones
+		const more = isVisit(course) ? ' FROM A LINK / RUN IT AGAIN TO FINISH IT' : toNext(best, course.goals);
+		setText(box.querySelector('.best')!, best ? `BEST ${clock(best)}${more}` : '');
 		box.querySelector('.goals')!.innerHTML = goalMarks(course.goals, best);
 		const play = box.querySelector<HTMLElement>('.play');
 		if (play) play.hidden = !course.open;

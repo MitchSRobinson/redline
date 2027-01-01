@@ -7,6 +7,9 @@ import { two } from './screen.ts';
 export interface Course {
 	/** Its board, and the name of its record. */
 	board: string;
+	/** The series, and the level unless it is all of them. */
+	series: number;
+	level?: number;
 	name: string;
 	number: string;
 	tagline: string;
@@ -18,14 +21,25 @@ export interface Course {
 
 export function levelCourse(level: number): Course {
 	const { id, name, tagline } = LEVELS[level];
-	const open = isOpen(placeOf(level).series);
-	return { board: id, name, number: two(level), tagline, goals: goalsOf(LEVELS[level]), open, parts: null };
+	const { series } = placeOf(level);
+	return {
+		board: id,
+		series,
+		level,
+		name,
+		number: two(level),
+		tagline,
+		goals: goalsOf(LEVELS[level]),
+		open: isOpen(series),
+		parts: null,
+	};
 }
 
 export function seriesCourse(series: number): Course {
 	const { name, levels } = SERIES[series];
 	return {
 		board: seriesBoard(series),
+		series,
 		name,
 		number: 'SERIES RUN',
 		tagline: `${levels.length} levels. One clock.`,

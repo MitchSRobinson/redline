@@ -1,6 +1,6 @@
 import { Group, type Texture, Vector3 } from 'three/webgpu';
 import { Audio } from '../audio/audio.ts';
-import { LEVELS, SERIES, firstOf } from '../levels/index.ts';
+import { LEVELS, SERIES, firstOf, placeOf } from '../levels/index.ts';
 import { goalsOf, goalsOfSeries, medalFor } from '../levels/medals.ts';
 import { Bot } from '../sim/bot.ts';
 import type { Host } from '../sim/host.ts';
@@ -28,13 +28,26 @@ import type { Actions, Mode, Result } from './actions.ts';
 import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
+import { type Place, runOf } from './places.ts';
 import { send, sendAll } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
-import { keep, loadRecords, record, seriesBoard } from './records.ts';
-import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn, seriesRivals } from './runs.ts';
+import { isOpen, keep, loadRecords, record, revOfBoard, seriesBoard } from './records.ts';
+import {
+	type Challenge,
+	type Rival,
+	behind,
+	bestOfSeries,
+	challenge,
+	echoOf,
+	ghost,
+	invite,
+	rivalOn,
+	seriesRivals,
+} from './runs.ts';
 import { save, settings, storeSettings } from './settings.ts';
 import { type Leg, Tour } from './tour.ts';
+import { Trail } from './trail.ts';
 import { type Work, breather, isWorking, rush, setPlaying, work } from './work.ts';
 
 /** Moves that get their name shown above the flow line. */
@@ -119,6 +132,7 @@ export class App implements Actions, Host {
 	readonly hud: Hud;
 	readonly menu: Menu;
 	readonly quality: Quality;
+	private readonly trail: Trail;
 	readonly stage: Stage;
 	private readonly kit: Kit;
 	private readonly shards: Shards;
@@ -146,6 +160,9 @@ export class App implements Actions, Host {
 	/** Whom the runner is racing, and what they are up against if they chose someone on a board. */
 	private rival: Rival = echoOf(0, this.echoRun);
 	private guest: readonly Rival[] | null = null;
+	/** The shared run that the page was opened for, if it was, and whether that is what is being run. */
+	private challenge: Challenge | null | undefined;
+	private racing = false;
 	/** The series run, while there is one. */
 	tour: Tour | null = null;
 	/** Until when R starts a series run over, real seconds. */
@@ -176,6 +193,8 @@ export class App implements Actions, Host {
 	private owed = 0;
 	private last = 0;
 	private loads = 0;
+	/** Goes up with each run that is chosen, and when none is wanted any more: then those before it do not begin. */
+	private choice = 0;
 	/** The level being built. */
 	private coming: { index: number; ready: Promise<boolean> } | null = null;
 	readonly frame: Frame;
@@ -187,6 +206,7 @@ export class App implements Actions, Host {
 		this.quality = new Quality(stage);
 		this.hud = new Hud(ui);
 		this.menu = new Menu(ui, this);
+		this.trail = new Trail(this);
 		this.input = new Input(stage.renderer.domElement as HTMLCanvasElement, this);
 		this.input.onMenu = what => this.menu.key(what);
 		this.input.onLost = () => this.pause();
@@ -333,26 +353,33 @@ export class App implements Actions, Host {
 		this.menu.busy = false;
 		// a pad's buttons may not count as leave to make a sound: ask again now and then
 		this.audio.resume();
-		this.audio.menu = mode === 'menu' || mode === 'result' || (mode === 'settings' && this.settingsFrom === 'menu');
+		this.audio.menu = mode === 'menu' || mode === 'result' || (mode === 'settings' && this.settingsFrom !== 'pause');
 		this.audio.paused = mode === 'pause' || (mode === 'settings' && this.settingsFrom === 'pause');
-		this.menu.show(mode, { level: this.levelIndex, result: this.result, leg: this.tour ? this.tour.at + 1 : 0 });
+		const { levelIndex: level, result, tour } = this;
+		const race = this.racing ? this.challenge!.place : undefined;
+		this.menu.show(mode, { level, result, leg: tour ? tour.at + 1 : 0, race });
 		// you can look around until the slow motion ends
 		if (mode !== 'play' && mode !== 'win') this.input.release();
 		this.quality.calm();
 	}
 
-	/** Get the first level ready, behind the loading page. */
+	/** Get a level ready, behind the loading page. */
 	open(progress: (k: number) => void): Promise<void> {
 		return rush(this.prepare(progress));
 	}
 
 	private async prepare(progress: (k: number) => void) {
 		loadRecords();
-		// the first level not finished yet
-		const index = Math.max(
-			0,
-			LEVELS.findIndex(l => !settings.finished.includes(l.id)),
-		);
+		this.challenge = challenge();
+		// the one that the address is about, or the first not finished yet
+		const { series, level, row = 0 } = this.challenge?.place ?? this.trail.place;
+		const index =
+			series !== undefined && (this.challenge || isOpen(series))
+				? (level ?? firstOf(series) + clamp(row, 0, SERIES[series].levels.length - 1))
+				: Math.max(
+						0,
+						LEVELS.findIndex(l => !settings.finished.includes(l.id)),
+					);
 		const { stage } = this;
 		this.shared = Promise.all([stage.warm([stage.scene]), stage.post.warmPasses()]).then(() => progress(0.4));
 		await this.load(index);
@@ -366,35 +393,80 @@ export class App implements Actions, Host {
 		whenIdle(() => void sendAll());
 	}
 
+	/** The loading page is gone: go where the address says. Whoever has never played starts running at once. */
+	arrive() {
+		// on the page of a shared run the button says what it starts, also if Back has changed the address since
+		let place = this.challenge?.place ?? this.trail.place;
+		if (place.at === 'race') {
+			// a link to nothing leads to the game
+			if (this.challenge === null) place = { at: 'title' };
+			else if (!this.canRace(place)) return;
+		}
+		if (place.at === 'race') this.answer();
+		else if (place.at === 'title' && !settings.finished.length && !settings.allOpen) void this.play(0);
+		else {
+			this.toMenu();
+			this.menu.goTo(place);
+		}
+		this.trail.start();
+	}
+
+	/** Only the page of a shared run knows what is in it. At the address of another one, that page is opened first. */
+	private canRace({ code }: Place): boolean {
+		if (this.challenge?.code === code) return true;
+		location.reload();
+		// until then nothing may be chosen, and the history has to stay where it is: another step would end the loading
+		this.menu.busy = true;
+		return false;
+	}
+
+	/** Race the shared run, or run what it was run on if that has changed since. Its level need not be open. */
+	private answer() {
+		const { place, rivals } = this.challenge!;
+		const { series, level } = place;
+		if (rivals) void this.against(place, rivals);
+		else if (level === undefined) void this.playSeries(series!);
+		else void this.play(level);
+		// not before: to each of these it is a run like any other
+		this.racing = true;
+	}
+
 	play(index: number): Promise<void> {
 		this.guest = null;
+		this.racing = false;
 		return this.go(index, null, this.autopilot ? null : invite(index));
 	}
 
 	async playSeries(series: number): Promise<void> {
 		this.guest = null;
+		this.racing = false;
 		if (this.autopilot) return this.go(firstOf(series), new Tour(series, null));
 		this.next = null;
 		// the browser hands over the mouse only right after a click
 		this.menu.busy = true;
 		this.input.grab();
-		return this.go(firstOf(series), new Tour(series, await seriesRivals(series)));
+		const choice = ++this.choice;
+		const rivals = await seriesRivals(series);
+		if (choice === this.choice) return this.go(firstOf(series), new Tour(series, rivals));
 	}
 
 	async race(board: string, row: Row) {
 		// the browser hands over the mouse only right after a click
 		this.menu.busy = true;
 		this.input.grab();
+		const choice = ++this.choice;
 		const rivals = await behind(board, row);
+		if (choice !== this.choice) return;
+		await this.against(runOf(board)!, rivals);
+		if (!rivals && this.mode === 'play') this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
+	}
+
+	/** Run a level or a series against somebody, whatever the settings say, until something else is chosen. */
+	private against({ series, level }: Place, rivals: Rival[] | null): Promise<void> {
 		this.guest = rivals;
-		const series = SERIES.findIndex((_, i) => seriesBoard(i) === board);
-		if (series >= 0) await this.go(firstOf(series), new Tour(series, rivals ?? bestOfSeries(series)));
-		else
-			await this.go(
-				LEVELS.findIndex(l => l.id === board),
-				null,
-			);
-		if (!rivals) this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
+		this.racing = false;
+		if (level !== undefined) return this.go(level, null);
+		return this.go(firstOf(series!), new Tour(series!, rivals ?? bestOfSeries(series!)));
 	}
 
 	/** Whom to race when this series run is started over. */
@@ -413,15 +485,17 @@ export class App implements Actions, Host {
 		this.pauseNext = false;
 		this.menu.busy = true;
 		if (!this.autopilot) this.input.grab();
+		const choice = ++this.choice;
 		try {
 			// false if another level was chosen meanwhile
-			if (!(await rush(Promise.all([this.load(index), rival])))[0]) return;
+			if (!(await rush(Promise.all([this.load(index), rival])))[0] || choice !== this.choice) return;
 		} catch (error) {
 			// stay where we are, unless another choice is on its way
-			if (!this.coming) {
+			if (!this.coming && choice === this.choice) {
 				this.menu.busy = false;
 				this.input.release();
 				this.leaveTour();
+				this.moved();
 			}
 			throw error;
 		}
@@ -576,11 +650,46 @@ export class App implements Actions, Host {
 
 	toMenu() {
 		this.started = true;
+		this.choice++;
 		this.menu.busy = false;
 		this.leaveTour();
 		this.guest = null;
+		this.racing = false;
 		this.preview(this.levelIndex);
 		this.enter('menu');
+	}
+
+	// --- where the player is ---------------------------------------------------------
+
+	get way(): Place[] {
+		return this.menu.way;
+	}
+
+	get busy(): boolean {
+		return this.menu.busy;
+	}
+
+	moved() {
+		this.trail.follow();
+	}
+
+	/** Back, in the browser. It leaves a run as MENU does, but whoever is just through the exit gets to see the result. */
+	up() {
+		const { mode, tour } = this;
+		if (mode === 'win' && (!tour || tour.done)) this.showResult();
+		else if (mode === 'play' || mode === 'win' || mode === 'pause') this.toMenu();
+		else this.menu.up();
+	}
+
+	goTo(place: Place) {
+		const { mode } = this;
+		const settings = place.at === 'settings';
+		// these are opened over what is there
+		const over = settings ? mode === 'pause' || mode === 'result' : place.at === 'board' && mode === 'result';
+		if (settings && mode === 'play') this.pause();
+		else if (mode !== 'menu' && !over) this.toMenu();
+		if (place.at !== 'race') this.menu.goTo(place);
+		else if (this.canRace(place)) this.answer();
 	}
 
 	/** Film the recorded run of a level behind the title. */
@@ -594,13 +703,18 @@ export class App implements Actions, Host {
 		});
 	}
 
-	openSettings() {
+	openSettings(row = '') {
 		this.settingsFrom = this.mode;
 		this.enter('settings');
+		if (row) this.menu.pick(row);
 	}
 
 	closeSettings() {
 		storeSettings();
+		// the board has refused the name that went with this run, and it may be another one now
+		const { standing } = this.result ?? {};
+		const refused = this.settingsFrom === 'result' && standing?.state === 'refused' && standing.error === 'name';
+		const again = refused ? this.submit(this.result!) : Promise.resolve();
 		this.enter(this.settingsFrom);
 		// another ghost may have been chosen, and the boards turned on
 		const { levelIndex, settingsFrom } = this;
@@ -612,7 +726,7 @@ export class App implements Actions, Host {
 		choose();
 		void invite(levelIndex).then(choose);
 		if (this.tour) void this.findNext(this.tour.series);
-		void sendAll();
+		void again.then(sendAll);
 	}
 
 	settingsChanged() {
@@ -773,7 +887,9 @@ export class App implements Actions, Host {
 		if (this.rival.ms) this.compare(leg.ms, this.rival.ms);
 		tour?.legs.push(leg);
 		if (!this.autopilot) {
-			if (!settings.finished.includes(id)) settings.finished.push(id);
+			// through somebody's link it may be a level that is not open. Having been there does not open its series
+			const open = isOpen(placeOf(levelIndex).series);
+			if (open && !settings.finished.includes(id)) settings.finished.push(id);
 			storeSettings();
 		}
 		if (!tour) this.judge(id, [leg]);
@@ -804,17 +920,15 @@ export class App implements Actions, Host {
 			deaths: legs.reduce((n, l) => n + l.deaths, 0),
 			topSpeed: Math.max(...legs.map(l => l.topSpeed)),
 			medal: medalFor(ms, goals),
+			rival: this.guest && { name: this.guest[0].name, ms: this.guest.reduce((n, r) => n + r.ms, 0) },
+			rev: revOfBoard(board),
+			tapes: legs.map(l => l.tape),
 			standing: { state: 'off' },
 		};
 		this.result = result;
 		if (this.autopilot) return;
 		const splits = tour ? legs.map(l => l.ms) : undefined;
-		keep(
-			board,
-			ms,
-			legs.map(l => l.tape),
-			splits,
-		);
+		keep(board, ms, result.tapes, splits);
 		void this.submit(result);
 	}
 

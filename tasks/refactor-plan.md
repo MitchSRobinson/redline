@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phase 1 is built, and waits for a preview deployment, the owner's play test and a yes to a slightly longer loading time. Nothing of the later phases has been started.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 and the smoother menus are built and tried on preview deployments. They wait for the owner's play test.
 
 ## Goals
 
@@ -49,7 +49,7 @@ Make each phase its own pull request. Each should be releasable without the next
 
 ### Phase 1: the port
 
-**State:** built on the branch `nextjs`. The checks pass, the pictures match and all level versions are unchanged. Still to do: a preview deployment with its database, the owner's play test, and the owner's word on the longer loading time.
+**State:** built on the branch `nextjs`. The checks pass, the pictures match and all level versions are unchanged. It works on a preview deployment with its database, and the owner has accepted the longer loading time. Still to do: the owner's play test.
 
 Next.js replaces the Vite page, the development server and the hand-made Vercel build. Players should notice nothing, but see below for the loading time.
 
@@ -62,6 +62,22 @@ Next.js replaces the Vite page, the development server and the hand-made Vercel 
 **Done when:** `tools/check` says ALL GOOD, `tools/look` shows the same pictures as before, all level versions are unchanged, and a preview deployment works with its database. The owner has also played it and found no difference in feel.
 
 ### Phase 2: race links
+
+**State:** built on the branch `race-links`, which comes after `menu-feel`. The checks cover all of it, the cases below included, in Chrome and with the boards in memory and on a Postgres of their own. On a preview deployment a run was shared, and its page and picture followed at once when the runner took another name and was forgotten. Still to do, by a person:
+
+- Paste a link into real chat apps. Vercel protects previews with its own sign-in, so they cannot see the page there: this can be tried once it is published, or with the protection off.
+- Open one on a real phone: sound with the first press, the share sheet, Back.
+- Back was tried in Chrome only, and that fullscreen and the mouse survive it needs a person.
+
+Opening `/play/<level>` or `/series/<series>/run`, also by a reload or with Forward, runs it from its start. Only the title is offered to search engines: the other pages look the same to them.
+
+Different from what was planned, or worth knowing:
+
+- The page of a run that is gone says so with status 200 and not 404. For a 404 Next.js sends a page of its own without the game in it. It is kept out of search engines all the same.
+- A time run through a link on a level that is not open is kept and sent like any other, with its medal. It does not count as finished, so it opens nothing.
+- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. Codes that only the server can make up, and a limit for each server on all others, keep made-up links from waking the database.
+- The picture of a race is drawn with its own small copy of the font as TTF, and a small cut of the runner, since Next.js reads no WOFF2. It has about 220 KB.
+- The code has grown to 538 KB, and stays below the limit of 545.
 
 - After a run, the player can share it. Use the device's share sheet where there is one, and copy the link otherwise.
 - The link leads to a page that names the runner, the level and the time, and starts the race with one press. This must work for somebody who has never played.
@@ -134,18 +150,18 @@ Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
   | 1.6 Mbit, 150 ms away | 6.9 to 7.0 s | 7.6 to 7.7 s |
   | The same, on a processor four times slower | 8.2 to 8.3 s | 9.2 to 9.9 s |
 
-  The loading page appears as soon as before. What is added is the framework: more to download, and the game's first file waits for it, so the models are asked for later. Asking for them in the page did not clearly help. This is the one thing in phase 1 that a player could notice, and it is for the owner to accept.
+  The loading page appears as soon as before. What is added is the framework: more to download, and the game's first file waits for it, so the models are asked for later. Asking for them in the page did not clearly help. This is the one thing in phase 1 that a player could notice. The owner has accepted it.
 - Next.js answers a few things by itself, before the game's server sees them: an unknown page gets its plain 404 page, which was empty before, a method HTTP does not know gets its error, without JSON, and so does an API address that cannot be decoded, such as `/api/%ff`: 500 instead of 404. Nothing in the game sends these.
-- Next.js adds a `Vary` header of its own to what the API answers. See on the preview whether boards are still served from the edge cache.
+- Next.js adds a `Vary` header of its own to what the API answers. Boards are still served from the edge cache all the same.
 - From the trial port: Next.js can make the preview pictures, but it does not read the font format in the repo (WOFF2), and limits the size of what goes into a picture.
 
-Not tried: a deployment to Vercel (the region, the version of Node, the cache headers, the database), and the sign-in library with the Neon database.
+Not tried: the sign-in library with the Neon database.
 
 ## Risks
 
 - **Database hours.** The free Neon plan covers about 400 hours awake a month, and any uncached request keeps it awake for five minutes. Public pages attract crawlers, and from phase 4 running out would also stop sign-in. Cache pages until their contents change, and tell the owner if a paid plan looks necessary.
 - **Storage.** The free plan has 1 GB. Keeping the ghost of every best run would take about 670 KB for each player who finishes everything. Keep an eye on what shared runs add, and limit how many can be made.
-- **Changes to a live database.** Tables are now created when they are found missing, which does not cover changing existing ones. Settle on a safe way to do that before phase 2 needs it.
+- **Changes to a live database.** Settled: steps with names that only add, taken under a lock by whoever finds something missing (`steps()` in `server/store.ts`). Older servers go on using the same tables, so nothing may be renamed or removed.
 - **Merging runners** is the easiest place to lose somebody's times. Test it more than anything else in phase 4.
 - **Abuse.** Shared links and usernames are text from strangers on public pages. Keep the name rules, rate limits and the owner's ability to remove a runner, and extend them to shared runs.
 

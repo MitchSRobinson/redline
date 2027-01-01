@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { shared } from './shared.ts';
 import { ROOT, build, serveAlone } from './site.ts';
 
 const OUT = 'build/deploy';
@@ -25,6 +26,7 @@ expect(page.status, 200, 'the page');
 expect(html.includes('id="cover"'), true, 'the loading page is in it');
 expect(page.headers.get('x-powered-by'), null, 'what made it');
 expect((await fetch(`${site.url}nowhere`)).status, 404, 'an address that leads nowhere');
+expect((await fetch(`${site.url}play/wire`)).status, 200, 'the address of a level');
 const scripts = new Set(html.match(/\/_next\/static\/chunks\/[\w.-]+\.js/g));
 for (const script of scripts) {
 	const { headers } = await fetch(new URL(script, site.url));
@@ -32,7 +34,21 @@ for (const script of scripts) {
 }
 const old = await fetch(`${site.url}index.html`, { redirect: 'manual' });
 expect(old.headers.get('location'), '/', 'where /index.html leads');
+expect((await fetch(`${site.url}race/${shared.tie.code}`)).status, 500, 'a shared run without a database');
 site.close();
+// the font and the runner in the picture have to be there as well, and a preview links to itself
+const host = 'a-preview.vercel.app';
+const preview = await serveAlone(OUT, 'memory', { VERCEL_ENV: 'preview', VERCEL_BRANCH_URL: host });
+const race = `race/${shared.tie.code}`;
+const told = await (await fetch(preview.url + race)).text();
+for (const [what, tag] of [
+	['its address', `<link rel="canonical" href="https://${host}/${race}"/>`],
+	['its picture', `<meta property="og:image" content="https://${host}/${race}/picture.png"/>`],
+])
+	expect(told.includes(tag), true, `the page of a shared run, in a preview, with ${what}`);
+const picture = await fetch(`${preview.url}${race}/picture.png`);
+expect(`${picture.status} ${picture.headers.get('content-type')}`, '200 image/png', 'the picture of a shared run');
+preview.close();
 
 const list = name =>
 	fs

@@ -21,15 +21,16 @@
 | Leaderboard, in the menus | `Tab` | Y | BOARD |
 | Pause | `Esc` or `P` | Start | Pause button |
 
-Vaults, wall runs, wires and bars trigger when you run or jump into them. After the exit you can still restart, and `Enter`, A or a tap skips to your result. The first visit starts the first level at once. A series opens when three levels of the one before it are finished, or all together with Settings > All levels. Settings can also calm the camera: turn down Camera motion and turn off Camera roll.
+Vaults, wall runs, wires and bars trigger when you run or jump into them. After the exit you can still restart, and `Enter`, A or a tap skips to your result. Every screen has an address of its own, so Back in the browser works, and a bookmark leads to the same level or board again. The first visit starts the first level at once. A series opens when three levels of the one before it are finished, or all together with Settings > All levels. Settings can also calm the camera: turn down Camera motion and turn off Camera roll.
 
 ## Racing the clock
 
 - **Every level is a time trial**, to the thousandth. The clock starts with your first step and never stops: a fall costs the 0.42 s it takes to get up, the ground you lost, and the cores since the last checkpoint. `R` starts over at once.
 - **Medals:** BRONZE, SILVER, GOLD, and REDLINE for those who find the fast way. Every level has one.
 - **Series runs:** the five levels of a series back to back on one clock, with medals and a board of their own. Flow carries over from level to level. `R` twice starts the series over.
-- **Leaderboards** for every level and every series. No sign-up: you are RUNNER and four characters until you pick a name in Settings. Your best runs are sent by themselves; Settings > Online turns that off, and Forget me takes you off every board.
+- **Leaderboards** for every level and every series. No sign-up: you are RUNNER and four characters until you pick a name in Settings. Your best runs are sent by themselves; Settings > Online turns that off, and Forget me takes you off every board and ends what you have shared.
 - **Ghosts:** race the nearest faster one, your best, the echo, the REDLINE run, the record, or anyone in the top 50 by choosing them on the board. The ghost keeps to the clock: if you fall, it does not wait.
+- **Share a run:** Share on any result gives you a link to that very run. Whoever opens it sees your time and races your ghost with one press, also if they have never played or not got that far. They can share back. A link lasts until you choose Forget me, or have shared a hundred other runs since.
 - **The server works out every time itself.** A run is sent as its inputs, and the server plays them through the same simulation. A time cannot just be made up, though a bot could still press the buttons.
 
 ## How it works

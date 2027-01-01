@@ -112,6 +112,9 @@ export function results() {
 			topSpeed: 13.4,
 			medal: 'GOLD',
 			standing: { state: 'judged', judged },
+			rival: null,
+			rev: '',
+			tapes: [],
 		},
 		series: {
 			board: 'series:' + series.id,
@@ -124,6 +127,9 @@ export function results() {
 			topSpeed: 14.1,
 			medal: 'SILVER',
 			standing: { state: 'judged', judged: { ...judged, ms, best: ms, rank: 87, total: 112 } },
+			rival: null,
+			rev: '',
+			tapes: [],
 		},
 		nothing: {
 			board: 'under',
@@ -136,6 +142,9 @@ export function results() {
 			topSpeed: 9.8,
 			medal: null,
 			standing: { state: 'waiting' },
+			rival: null,
+			rev: '',
+			tapes: [],
 		},
 	};
 }

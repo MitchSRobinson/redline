@@ -728,9 +728,9 @@
 /* --- the result: everything hangs from the red line on the left of it ---------- */
 .page.result {
 	--from: calc(var(--at2) + var(--u) * 5);
-	--top: calc(var(--u) * 67.5);
-	--step: calc(var(--u) * 7);
-	--size: calc(var(--u) * 5.4);
+	--top: calc(var(--u) * 65);
+	--step: calc(var(--u) * 6.4);
+	--size: calc(var(--u) * 5);
 	visibility: hidden;
 }
 .page.result.in {
@@ -819,11 +819,11 @@
 /* a series run: the five levels as well */
 .long .stats {
 	--line: 3.8;
-	--from-top: 34.5;
+	--from-top: 33.4;
 	font-size: calc(var(--u) * 3.5);
 }
 .long .parts {
-	--from-top: 47;
+	--from-top: 45;
 }
 .page.result.long .which {
 	font-size: calc(var(--u) * 5);
@@ -831,21 +831,38 @@
 }
 .page.result .rows {
 	left: 0;
+	/* over the medal and the levels of a series, when a row is long */
+	z-index: 1;
 }
 .page.result .row {
 	--edge: calc(var(--at2) - var(--tan) * (var(--top) + (var(--i) + 0.5) * var(--step)));
-	width: calc(var(--edge) + var(--u) * 46);
+	min-width: calc(var(--edge) + var(--u) * 46);
+	width: max-content;
+	max-width: 98vw;
 	padding-left: calc(var(--edge) + var(--u) * 5);
 	animation: none;
 }
 .page.result .row::before {
 	inset: 0 0 0 var(--edge);
 }
+/* what came of sharing: beside the name, and the row gets longer if need be */
+.page.result .value {
+	margin-left: 0.9em;
+	padding-right: 1.6em;
+	font-size: 0.56em;
+	overflow-wrap: anywhere;
+	color: var(--red);
+	-webkit-user-select: text;
+	user-select: text;
+}
+.page.result .on .value {
+	color: inherit;
+}
 /* where the run puts you */
 .standing {
 	position: absolute;
 	right: calc(var(--u) * 5);
-	top: calc(var(--u) * 36);
+	top: calc(var(--u) * 33.6);
 	text-align: right;
 	font-size: calc(var(--u) * 2.9);
 	line-height: 1.2;
@@ -931,7 +948,7 @@
 		opacity: 0.35;
 	}
 }
-/* the run has opened a series */
+/* who won the race, and the series that the run has opened */
 .news {
 	position: absolute;
 	left: max(calc(var(--u) * 5), env(safe-area-inset-left));
@@ -947,6 +964,13 @@
 	font-size: calc(var(--u) * 16);
 	line-height: 0.85;
 	-webkit-text-stroke-width: 0.04em;
+}
+.news .rival {
+	font-size: calc(var(--u) * min(16, 148 / var(--letters)));
+	white-space: nowrap;
+}
+.news .by {
+	margin-bottom: 0.3em;
 }
 .counted .news {
 	visibility: inherit;
@@ -1166,21 +1190,21 @@
 		font-size: 14px;
 	}
 	.page.result {
-		--top: 178px;
-		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 4);
-		--size: 25px;
+		--top: 146px;
+		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 5);
+		--size: 24px;
 		--from: calc(var(--at2) + 26px);
 	}
 	.page.result .which,
 	.page.result.long .which {
 		left: calc(var(--from) - 6px);
-		top: 16px;
-		font-size: 22px;
+		top: 9px;
+		font-size: 20px;
 	}
 	.page.result .time {
 		left: calc(var(--from) - 15px);
-		top: 38px;
-		font-size: 56px;
+		top: 27px;
+		font-size: 50px;
 	}
 	.tag {
 		font-size: 18px;
@@ -1191,9 +1215,9 @@
 	}
 	.stats,
 	.long .stats {
-		--line: 18px;
-		top: 98px;
-		font-size: 15px;
+		--line: 16px;
+		top: 79px;
+		font-size: 14px;
 	}
 	.stats div {
 		height: var(--line);
@@ -1209,18 +1233,18 @@
 	.long .parts {
 		--line: 23px;
 		top: 184px;
-		left: calc(var(--at2) + 178px);
+		left: calc(var(--at2) + 190px);
 	}
 	.long .parts div {
 		padding: 0;
 	}
 	.page.result .row {
-		width: calc(var(--edge) + 210px);
+		min-width: calc(var(--edge) + 210px);
 		padding-left: calc(var(--edge) + 28px);
 	}
 	.standing {
 		right: max(24px, env(safe-area-inset-right));
-		top: 98px;
+		top: 82px;
 		font-size: 14px;
 	}
 	.standing b {
@@ -1238,6 +1262,9 @@
 	}
 	.news .name {
 		font-size: 44px;
+	}
+	.news .rival {
+		font-size: min(44px, 54vw / var(--letters));
 	}
 }
 
@@ -1281,7 +1308,7 @@
 	.long .stamp {
 		right: 118px;
 		bottom: auto;
-		top: 40px;
+		top: 24px;
 	}
 	.long .stamp .medal {
 		height: 52px;
@@ -1483,9 +1510,9 @@
 	}
 	.page.result {
 		--from: var(--left);
-		--top: 74dvh;
-		--step: min(6dvh, (100dvh - var(--top) - 10px) / 4);
-		--size: calc(6.4 * var(--w));
+		--top: 73dvh;
+		--step: min(5.2dvh, (100dvh - var(--top) - 10px) / 5);
+		--size: calc(6 * var(--w));
 	}
 	.page.result .which,
 	.page.result.long .which {
@@ -1510,11 +1537,11 @@
 		font-size: calc(4.1 * var(--w));
 	}
 	.long .stats {
-		--line: 2.4dvh;
+		--line: 2.3dvh;
 		font-size: min(calc(3.8 * var(--w)), 2.1dvh);
 	}
 	.long .parts {
-		top: 61.8dvh;
+		top: 61.4dvh;
 	}
 	.stats div {
 		height: var(--line);
@@ -1528,12 +1555,12 @@
 	}
 	.page.result .row {
 		--edge: 0vw;
-		width: calc(55 * var(--w));
+		min-width: calc(55 * var(--w));
 		padding-left: var(--from);
 	}
 	.standing {
 		right: var(--left);
-		top: 54.5dvh;
+		top: 57.4dvh;
 		font-size: calc(3.6 * var(--w));
 	}
 	.standing b {
@@ -1561,6 +1588,9 @@
 		left: auto;
 		right: var(--left);
 		text-align: right;
+	}
+	.news .rival {
+		font-size: calc(var(--w) * min(20, 120 / var(--letters)));
 	}
 }
 

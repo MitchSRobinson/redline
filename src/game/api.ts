@@ -70,18 +70,45 @@ export interface NameKept {
 	name: string;
 }
 
-/** POST /api/forget: take the runner off every board, and forget the name. */
+/** POST /api/forget: take the runner off every board, end what they have shared, and forget the name. */
 export interface ForgetSent {
 	token: string;
+}
+
+/**
+ * POST /api/share: keep this run for whoever has its link. It takes a RunSent, any finished run, and puts it on no board.
+ * The same run from the same runner has the same link again, until they have been forgotten.
+ */
+export interface RunShared {
+	/** Names it in its address: /race/<code>. It says nothing about who ran. */
+	code: string;
+	id: string;
+	name: string;
+	ms: number;
+}
+
+/** GET /api/shared?c=<code>: what it takes to race a shared run. Its level may have another `rev` by now. */
+export interface SharedRun {
+	code: string;
+	board: string;
+	rev: string;
+	id: string;
+	/** What the runner is called now. */
+	name: string;
+	ms: number;
+	/** What each level of a series took. */
+	splits?: number[];
+	tapes: string[];
 }
 
 export interface Refusal {
 	/**
 	 * stale: this page is older than the server's levels, so reload. invalid: the run does not get to the exit, or the
 	 * request makes no sense. copied: someone else has sent this very run. name: not a name we can show. busy: too many
-	 * requests, try later. off: there is no database.
+	 * requests, try later. full: there is no room for more shared runs. gone: no run is shared by this code, or no longer.
+	 * off: there is no database.
 	 */
-	error: 'stale' | 'invalid' | 'copied' | 'name' | 'busy' | 'off';
+	error: 'stale' | 'invalid' | 'copied' | 'name' | 'busy' | 'full' | 'gone' | 'off';
 }
 
 /** 3 to 16 of these, not only spaces, and none at either end. */

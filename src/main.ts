@@ -45,9 +45,7 @@ async function start() {
 	if (asked.has('dev')) (await import('./dev.ts')).expose(app, heard);
 	await cover.ready(begin => (app.input.onStart = begin));
 	void audio.unlock();
-	// whoever has never played starts running at once
-	if (!settings.finished.length && !settings.allOpen) void app.play(0);
-	else app.toMenu();
+	app.arrive();
 }
 
 /** The graphics card has let go of the page. A new page gets it back: open one, but not over and over. */

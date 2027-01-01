@@ -17,9 +17,12 @@ export interface Actions {
 	/** Lay out the echo's path for a moment. */
 	showLine(): void;
 	toMenu(): void;
+	/** Another screen is up, or another row is selected: the address follows. */
+	moved(): void;
 	/** Film this level behind the title menu. */
 	preview(level: number): void;
-	openSettings(): void;
+	/** With the row of this name selected, or the first. */
+	openSettings(row?: string): void;
 	closeSettings(): void;
 	/** Call after changing settings: stores them and applies volume, field of view, detail. */
 	settingsChanged(): void;
@@ -47,6 +50,11 @@ export interface Result {
 	deaths: number;
 	topSpeed: number;
 	medal: Medal | null;
+	/** Whom they raced, if they chose someone. */
+	rival: { name: string; ms: number } | null;
+	/** What it takes to share it: the version of the level, and the tape of each. */
+	rev: string;
+	tapes: readonly Uint8Array[];
 	/** What the server says. It arrives later: App changes it here and calls menu.standingChanged(). */
 	standing: Standing;
 }

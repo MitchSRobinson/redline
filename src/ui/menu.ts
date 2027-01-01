@@ -1,8 +1,12 @@
 import type { Actions, Mode, Result } from '../game/actions.ts';
+import type { Place } from '../game/places.ts';
+import { isOpen } from '../game/records.ts';
+import { SERIES, firstOf, placeOf } from '../levels/index.ts';
 import { clamp } from '../sim/math.ts';
 import { BoardScreen } from './board.ts';
 import { controls } from './controls.ts';
 import { add, setClass } from './dom.ts';
+import { levelCourse, seriesCourse } from './course.ts';
 import { SeriesScreen, TitleScreen, Whereabouts } from './levels.ts';
 import './menu.css';
 import { PauseScreen } from './pause.ts';
@@ -42,8 +46,8 @@ export class Menu implements Around {
 	private rowEls: HTMLElement[] = [];
 	/** The text being typed, and its row. */
 	private typing: { input: HTMLInputElement; row: Row } | null = null;
-	/** Five levels are being run as one, which is what to come back to. */
-	private asSeries = false;
+	/** What is being run, or was last: this is what to come back to. */
+	private running: Place = { at: 'play', series: 0, level: 0 };
 	/** The levels have been up before. */
 	private beenHere = false;
 	/** Seconds spent busy. */
@@ -87,8 +91,8 @@ export class Menu implements Around {
 		controls.onChange(() => (this.stale = true));
 	}
 
-	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there. */
-	show(mode: Mode, data: { level?: number; result?: Result; leg?: number } = {}) {
+	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there, `race` a shared run. */
+	show(mode: Mode, data: { level?: number; result?: Result; leg?: number; race?: Place } = {}) {
 		const from = this.screen;
 		const { level = 0 } = data;
 		this.result.hide();
@@ -99,15 +103,18 @@ export class Menu implements Around {
 			this.pause.level = level;
 			this.pause.leg = data.leg ?? 0;
 			this.go(this.pause, from === this.settings ? this.pause.settingsRow : 0);
-		} else if (mode === 'result') {
+		} else if (mode === 'result' && from === this.settings) this.go(this.result, this.result.settingsRow);
+		else if (mode === 'result') {
 			this.result.set(data.result!);
-			this.asSeries = !!data.result!.series;
 			this.go(this.result);
 		} else if (mode === 'menu') this.showLevels(from === this.settings ? this.before : from, from, level);
 		else {
+			const { series } = placeOf(level);
+			this.running = data.race ?? (data.leg ? { at: 'play', series } : { at: 'play', series, level });
 			this.stopTyping(true);
 			this.screen = null;
 			this.place();
+			this.actions.moved();
 		}
 	}
 
@@ -118,8 +125,8 @@ export class Menu implements Around {
 		if (from === this.settings && was === this.title) return this.go(this.title, this.title.settingsRow);
 		if (was === this.series) return this.go(this.series, this.series.at);
 		if (was === this.title) return this.go(this.title, this.here.series);
-		this.here.at(level, this.asSeries);
-		if (this.beenHere) this.go(this.series, this.series.at);
+		this.here.at(level, this.running.level === undefined);
+		if (this.beenHere && isOpen(this.here.series)) this.go(this.series, this.series.at);
 		else this.go(this.title, this.here.series);
 		this.beenHere = true;
 	}
@@ -129,6 +136,56 @@ export class Menu implements Around {
 		this.screen = screen;
 		this.sel = sel;
 		this.build();
+		this.actions.moved();
+	}
+
+	/** The way from the title to the screen that is up, or to the run. */
+	get way(): Place[] {
+		return this.wayTo(this.screen);
+	}
+
+	private wayTo(screen: Screen | null): Place[] {
+		const { here, running } = this;
+		const title: Place = { at: 'title', row: here.series };
+		if (screen === this.title) return [title];
+		if (screen === this.settings) return [...this.wayTo(this.before), { at: 'settings' }];
+		if (screen === this.boards) {
+			const { series, level } = this.boards.course;
+			return [...this.wayTo(this.boards.parent), { at: 'board', series, level }];
+		}
+		const { series } = here;
+		if (screen === this.series) return [title, { at: 'series', series, row: this.series.at }];
+		// somebody's link may lead to a series that is not open
+		return isOpen(running.series!) ? [title, { at: 'series', series: running.series }, running] : [title, running];
+	}
+
+	/** To the screen that this one was opened from, as with BACK. */
+	up() {
+		if (this.screen?.deaf) this.screen.hush?.();
+		else this.screen?.back();
+	}
+
+	/** Go to a place. Whoever comes to a series that is not open yet gets the title, which says how to open it. */
+	goTo({ at, series, level, row }: Place) {
+		const { here } = this;
+		if (at === 'settings') return this.actions.openSettings();
+		// the board of the run that is on the result screen
+		if (at === 'board' && this.screen === this.result) return this.result.toBoard();
+		if (at === 'title' || !isOpen(series!)) return this.go(this.title, series ?? row ?? here.series);
+		if (at === 'series') row ??= here.rows[series!];
+		else row = level === undefined ? SERIES[series!].levels.length : level - firstOf(series!);
+		here.series = series!;
+		this.go(this.series, row);
+		if (at === 'board') this.boards.open(level === undefined ? seriesCourse(series!) : levelCourse(level), this.series);
+		else if (at !== 'play') return;
+		else if (level === undefined) this.actions.playSeries(series!);
+		else this.actions.play(level);
+	}
+
+	/** Select the row of this name. */
+	pick(name: string) {
+		const i = this.rows.findIndex(r => r.name === name);
+		if (i >= 0) this.select(i, false);
 	}
 
 	redraw(screen: Screen, sel = this.sel) {
@@ -251,6 +308,7 @@ export class Menu implements Around {
 		if (!seen) this.bringIntoView(this.rowEls[i], heard);
 		if (heard) this.actions.sound('ui_move', -10);
 		this.screen!.moved?.(i, heard);
+		this.actions.moved();
 	}
 
 	/** Rows that scroll: just far enough, or, on a new page, to the middle, with a whole row at the top. */
@@ -271,7 +329,6 @@ export class Menu implements Around {
 			this.rowEls[this.sel].animate(SHAKE, 240);
 		} else if (row.run) {
 			this.actions.sound('ui_ok', -8);
-			this.asSeries = row.asSeries ?? this.asSeries;
 			row.run();
 		} else if (row.field) this.type(row);
 		else this.change(row, 1);
@@ -359,7 +416,7 @@ export class Menu implements Around {
 
 	private readonly focus = (e: Event) => {
 		const i = this.rowAt(e);
-		if (i >= 0 && !this.deaf && !this.typing) this.select(i);
+		if (i >= 0 && this.screen && !this.deaf && !this.typing) this.select(i);
 	};
 
 	private readonly click = (e: Event) => {
