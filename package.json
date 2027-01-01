@@ -5,8 +5,8 @@
 	"type": "module",
 	"description": "A first-person parkour puzzle game. Don't look down.",
 	"scripts": {
-		"dev": "vite",
-		"build": "vite build",
+		"dev": "tools/play",
+		"build": "next build",
 		"check": "tools/check",
 		"types": "tsc --noEmit"
 	},
@@ -15,15 +15,20 @@
 	},
 	"dependencies": {
 		"@neondatabase/serverless": "^1.2.2",
+		"next": "16.5.3",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
 		"three": "0.188.0"
 	},
 	"devDependencies": {
 		"@electric-sql/pglite": "^0.6.4",
 		"@types/node": "^26.6.12",
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
 		"@types/three": "^0.188.0",
 		"@webgpu/types": "^0.1.74",
 		"prettier": "^3.10.3",
-		"typescript": "^7.1.2",
-		"vite": "^8.4.6"
+		"rolldown": "^1.6.0",
+		"typescript": "^7.1.2"
 	}
 }

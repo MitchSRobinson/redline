@@ -187,7 +187,7 @@ const propMaterial = once(() => {
 
 const EM = 440;
 const ROW = [1024, 512] as const;
-/** The page's own font, see index.html. */
+/** The page's own font, see src/ui/cover.css. */
 const FONT = `900 ${EM}px "Barlow Condensed"`;
 
 /** Words, one per row, white on black. They appear once the font has loaded. */

@@ -1,5 +1,11 @@
-/** The loading page. Its markup and style are in index.html, so that it is there before any of the game is. */
+/**
+ * The loading page. Its markup is in cover.html and its style in cover.css, which app/(game)/ puts into the page itself, so
+ * that it is there before any of the game is.
+ */
 import { controls } from './controls.ts';
+
+/** The timer that has moved the line until now, and 0 from here on: see app/(game)/early.ts. */
+declare let creeping: number;
 
 const cover = document.getElementById('cover')!;
 const game = document.getElementById('ui')!;
@@ -25,12 +31,18 @@ controls.onChange(names);
 
 /** How much of the game is here, and how much the page shows, 0..1. */
 let here = 0;
-let shown = 0;
+let shown = Number(cover.style.getPropertyValue('--k'));
+clearInterval(creeping);
+creeping = 0;
+// a file of the page was missing, but this one is here, and it is the one that starts the game
+cover.classList.remove('failed');
 // the line never stands still, or a slow download looks like a broken page: it creeps a little ahead of what is here
 const creep = setInterval(() => draw(shown + (Math.min(here + 0.1, 0.99) - shown) * 0.025), 100);
 
 /** It draws the red line down the page. */
 function draw(k: number) {
+	// the page has already said that a file cannot be read
+	if (cover.classList.contains('failed')) return;
 	shown = Math.max(shown, k);
 	cover.style.setProperty('--k', shown.toFixed(3));
 	state.textContent = String(Math.floor(shown * 100));

@@ -42,7 +42,7 @@ Each level has a `rev`: a hash of its geometry plus `SIM_VERSION`. Boards are ke
 
 `src/game/api.ts` is the contract.
 
-- **Vercel Functions (Hobby)**, deployed with the site through the Build Output API (`vercel deploy --prebuilt`). Same origin.
+- **Vercel Functions (Hobby)**, deployed with the site: one route of Next.js, `app/api/`, which hands every request to `server/handler.ts`. Same origin.
 - **Postgres (Neon, free plan) from the Vercel Marketplace**, over HTTP with Neon's own driver. A month has 100 compute hours, about 400 hours awake at the smallest size, and 5 GB of traffic; 1 GB is kept. It sleeps after five minutes without a question, and took 1.8 s to wake when we tried. It was Redis (Upstash) at first, but a free database there may be deleted after 30 quiet days.
 - Production and preview share the database, each in a schema of its own. The first request makes the tables (`make()` in `server/store.ts`).
 - One transaction judges a submission: refuse a copied tape, compare with the runner's best, update the board, keep the tape if it is in the top 50, drop the one that fell out, answer rank and total. It locks the runner, then the board, so runs on a board are judged one after another, and ties go to whoever was first.

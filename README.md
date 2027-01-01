@@ -52,7 +52,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 
 ## Project
 
-Built with [three.js](https://threejs.org) on WebGPU, with WebGL 2 as the fallback. Levels, models, light, sounds and music are all made by code. An autopilot plays every level through the real controller, which proves each one can be finished and records the echoes. A second search looks for the fastest line through each level, and the REDLINE medals come from that.
+Built with [three.js](https://threejs.org) on WebGPU, with WebGL 2 as the fallback, on a page served by [Next.js](https://nextjs.org). Levels, models, light, sounds and music are all made by code. An autopilot plays every level through the real controller, which proves each one can be finished and records the echoes. A second search looks for the fastest line through each level, and the REDLINE medals come from that.
 
 ```sh
 tools/check     # does everything still work? A minute or two
@@ -67,7 +67,7 @@ Vercel follows the repository: every pushed branch gets a preview, and what is m
 
 ### The leaderboard's database
 
-`redline-scores`, a free Neon Postgres from the Vercel Marketplace in London, next to the server (`regions` in `tools/lib/output.mjs`), connected to production and preview, each with boards of its own. Without a database the game plays the same and simply shows no boards. It was made like this:
+`redline-scores`, a free Neon Postgres from the Vercel Marketplace in London, next to the server (`regions` in `vercel.json`), connected to production and preview, each with boards of its own. Without a database the game plays the same and simply shows no boards. It was made like this:
 
 ```sh
 vercel integration accept-terms neon --scope mitchsrobinsons-projects

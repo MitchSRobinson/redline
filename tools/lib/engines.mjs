@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { build } from 'vite';
+import { build } from 'rolldown';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const JSC = '/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc';
@@ -52,19 +52,9 @@ fs.writeFileSync(
 		say([level.id, revOf(level), run ? run.ms : 'none', h >>> 0].join(' '));
 	}`,
 );
-await build({
-	root: ROOT,
-	configFile: false,
-	logLevel: 'warn',
-	publicDir: false,
-	build: {
-		outDir: out,
-		emptyOutDir: false,
-		minify: false,
-		lib: { entry: path.join(out, 'main.ts'), formats: ['iife'], name: 'x', fileName: () => 'main.js' },
-	},
-});
 const main = path.join(out, 'main.js');
+// in one piece, as Safari's engine reads no TypeScript and knows no folders
+await build({ input: path.join(out, 'main.ts'), output: { file: main, format: 'iife' }, logLevel: 'warn' });
 const node = execFileSync('node', [main], { encoding: 'utf8' }).trim();
 let note = 'V8 only: there is no other engine here';
 if (fs.existsSync(JSC)) {

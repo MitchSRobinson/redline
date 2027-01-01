@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openChrome, sleep } from './lib/chrome.mjs';
 import { pretend, results } from './lib/pretend.mjs';
-import { ROOT, openSite } from './lib/site.mjs';
+import { ROOT, openSite } from './lib/site.ts';
 
 const SHOTS = path.join(ROOT, 'build/look');
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));

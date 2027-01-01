@@ -6,7 +6,7 @@
 //   --webgl     with the fallback renderer, for --phases
 import { LEVELS, SERIES, firstOf } from '../../src/levels/index.ts';
 import { openChrome, sleep } from './chrome.mjs';
-import { openSite } from './site.mjs';
+import { openSite } from './site.ts';
 
 /** Milliseconds between two pictures, which are 17 apart: one may be missing, and not two. */
 const LATE = 34;

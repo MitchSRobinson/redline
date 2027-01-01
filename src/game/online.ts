@@ -48,7 +48,7 @@ async function ask<T>(path: string, body?: object): Promise<T | Refusal | null> 
 	// OFF means that nothing is sent, not even a question. Except this one
 	if ((!settings.online || leaving) && path !== 'forget') return null;
 	try {
-		const answer = await fetch(`api/${path}`, {
+		const answer = await fetch(`/api/${path}`, {
 			signal: AbortSignal.timeout(PATIENCE),
 			...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
 		});

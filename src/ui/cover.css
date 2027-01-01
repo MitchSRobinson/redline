@@ -1,0 +1,343 @@
+/* What the loading page shares with the game (src/ui/ui.css): type, colours, the leaning panel, buttons. */
+@font-face {
+	font-family: 'Barlow Condensed';
+	font-weight: 900;
+	font-display: swap;
+	src: url(/fonts/BarlowCondensed-Black.woff2) format('woff2');
+}
+@font-face {
+	font-family: 'Barlow Condensed';
+	font-weight: 700;
+	font-display: swap;
+	src: url(/fonts/BarlowCondensed-Bold.woff2) format('woff2');
+}
+:root {
+	color-scheme: light;
+	--ink: #17181c;
+	--red: #ff0d08;
+	--paper: #f4f5f6;
+	/* the unit everything is sized in: a hundredth of the height of a 16:9 window */
+	--u: clamp(4.4px, min(1dvh, 0.5625vw), 15px);
+	/* the same for windows taller than wide: a hundredth of the width, unless it is almost square */
+	--w: min(1vw, 0.52dvh);
+	/* the lean of the red line, and how far it moves left for each step down */
+	--lean: -10deg;
+	--tan: 0.1763;
+	--left: max(6.5vw, calc(env(safe-area-inset-left) + 20px));
+	--snap: cubic-bezier(0.16, 1, 0.3, 1);
+}
+* {
+	box-sizing: border-box;
+	margin: 0;
+}
+html,
+body {
+	height: 100%;
+	overflow: hidden;
+	overscroll-behavior: none;
+	background: var(--paper);
+	color: var(--ink);
+	touch-action: none;
+}
+body {
+	position: fixed;
+	inset: 0;
+	font:
+		700 calc(var(--u) * 3)/1.25 'Barlow Condensed',
+		'Arial Narrow',
+		Impact,
+		sans-serif;
+	font-variant-numeric: tabular-nums;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+}
+#canvas {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	outline: none;
+}
+b {
+	font-weight: 900;
+}
+.red {
+	color: var(--red);
+}
+/* A sheet of paper whose right edge is the red line. --at is where the line meets the top of the screen. */
+.panel {
+	position: absolute;
+	top: 0;
+	left: -150vw;
+	width: 150vw;
+	height: 100%;
+	background: rgb(244 245 246 / 0.965);
+	border-right: max(4px, calc(var(--u) * 0.75)) solid var(--red);
+	transform: translateX(var(--at)) skewX(var(--lean));
+	transform-origin: 100% 0;
+}
+.logo {
+	display: block;
+	height: min(var(--u) * 15.5, 9vw);
+	aspect-ratio: 2897 / 700;
+	overflow: visible;
+}
+.creed {
+	font-size: min(var(--u) * 3.1, 1.84vw);
+	letter-spacing: 0.035em;
+	margin-top: calc(var(--u) * 2.4);
+}
+.key {
+	display: inline-block;
+	font-weight: 900;
+	line-height: 1;
+	padding: 0.2em 0.42em 0.22em;
+	background: var(--ink);
+	color: #fff;
+}
+@media (orientation: portrait) {
+	:root {
+		--left: calc(6 * var(--w));
+	}
+	.panel {
+		left: 0;
+		width: 100%;
+		height: 150%;
+		border: 0;
+		border-top: 5px solid var(--red);
+		transform: translateY(var(--down)) skewY(-8deg);
+		transform-origin: 0 0;
+	}
+	.logo {
+		height: calc(15.5 * var(--w));
+	}
+	.creed {
+		font-size: calc(3.9 * var(--w));
+	}
+}
+
+#cover {
+	position: fixed;
+	inset: 0;
+	z-index: 10;
+	overflow: hidden;
+	background: var(--paper);
+	--at: 47vw;
+	--down: 42dvh;
+	transition: opacity 0.45s;
+}
+#cover.gone {
+	opacity: 0;
+	pointer-events: none;
+}
+#cover img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: 60% 50%;
+	opacity: calc(0.3 + 0.7 * var(--k));
+	transform: scale(calc(1.08 - 0.08 * var(--k)));
+	transition:
+		opacity 0.5s,
+		transform 1.2s var(--snap);
+}
+/* The red line is the progress bar. */
+#cover .panel {
+	border-color: rgb(23 24 28 / 0.12);
+}
+#cover .panel::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: 100%;
+	width: max(4px, calc(var(--u) * 0.75));
+	height: 100%;
+	background: var(--red);
+	transform: scaleY(var(--k));
+	transform-origin: 0 0;
+	transition: transform 0.35s var(--snap);
+}
+#cover .text {
+	position: absolute;
+	inset: 0 auto 0 var(--left);
+	top: calc(var(--u) * 8);
+	bottom: calc(var(--u) * 6);
+	display: flex;
+	flex-direction: column;
+}
+#cover dl {
+	display: grid;
+	grid-template-columns: max-content max-content;
+	gap: calc(var(--u) * 1.15) calc(var(--u) * 2.4);
+	align-items: center;
+	margin-top: calc(var(--u) * 6);
+	font-size: calc(var(--u) * 2.9);
+}
+#cover dd {
+	margin: 0;
+}
+[data-device='touch'] #cover .keys,
+:root:not([data-device='touch']) #cover .thumbs {
+	display: none;
+}
+#state {
+	margin-top: auto;
+	font-weight: 900;
+	font-size: calc(var(--u) * 17);
+	line-height: 0.78;
+}
+#state::after {
+	content: '%';
+	font-size: 0.4em;
+	margin-left: 0.08em;
+	color: var(--red);
+}
+#cover.failed #state {
+	font-weight: 700;
+	font-size: max(17px, calc(var(--u) * 3.6));
+	line-height: 1.25;
+	max-width: calc(var(--u) * 58);
+	color: var(--red);
+	user-select: text;
+}
+#cover.failed #state::after,
+#go,
+#reload,
+#cover.ready #state {
+	display: none;
+}
+#cover.failed #reload {
+	display: block;
+	align-self: flex-start;
+	margin: calc(var(--u) * 3) 0 0 calc(var(--u) * 1);
+}
+#go {
+	margin-top: auto;
+	gap: calc(var(--u) * 4);
+	align-items: center;
+}
+#cover.ready #go {
+	display: flex;
+}
+.slab {
+	position: relative;
+	border: 0;
+	background: none;
+	color: #fff;
+	font:
+		900 calc(var(--u) * 9)/1 'Barlow Condensed',
+		'Arial Narrow',
+		sans-serif;
+	padding: 0.3em 0.62em 0.34em;
+	cursor: pointer;
+	isolation: isolate;
+}
+.slab::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: var(--red);
+	transform: skewX(var(--lean));
+	transition: transform 0.18s var(--snap);
+}
+.slab:hover::before {
+	transform: skewX(var(--lean)) scale(1.05, 1.1);
+}
+.slab:active::before {
+	transform: skewX(var(--lean)) scale(0.97);
+}
+.slab:focus-visible {
+	outline: none;
+}
+.slab:focus-visible::before {
+	box-shadow:
+		0 0 0 4px var(--paper),
+		0 0 0 8px var(--ink);
+}
+.slab.small {
+	font-size: calc(var(--u) * 4.4);
+}
+#full::before {
+	background: var(--ink);
+}
+#cover.ready .slab {
+	animation: slam 0.32s var(--snap) backwards;
+}
+#cover.ready .slab.small {
+	animation-delay: 0.07s;
+}
+@keyframes slam {
+	from {
+		transform: translateX(-60vw);
+	}
+}
+#cover small {
+	margin-top: calc(var(--u) * 3);
+	font-size: max(10px, calc(var(--u) * 1.9));
+	opacity: 0.6;
+}
+[data-device='touch'] #full {
+	display: none;
+}
+@media (max-height: 520px) and (orientation: landscape) {
+	#cover dl {
+		margin-top: calc(var(--u) * 4);
+	}
+	#cover .text {
+		top: calc(var(--u) * 6);
+		bottom: calc(var(--u) * 4);
+	}
+}
+@media (orientation: portrait) {
+	#cover img {
+		height: 46dvh;
+	}
+	#cover .panel {
+		border-color: rgb(23 24 28 / 0.12);
+	}
+	#cover .panel::after {
+		inset: -5px 0 auto 0;
+		width: 100%;
+		height: 5px;
+		transform: scaleX(var(--k));
+	}
+	#cover .text {
+		top: 45dvh;
+		bottom: max(24px, env(safe-area-inset-bottom));
+	}
+	#cover dl {
+		font-size: calc(4.4 * var(--w));
+		gap: calc(2.6 * var(--w)) calc(4 * var(--w));
+		margin-top: calc(8 * var(--w));
+	}
+	#state {
+		font-size: calc(30 * var(--w));
+	}
+	#cover.failed #state {
+		font-size: calc(5 * var(--w));
+		max-width: calc(86 * var(--w));
+	}
+	.slab {
+		font-size: calc(15 * var(--w));
+	}
+	.slab.small {
+		font-size: calc(7 * var(--w));
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	#cover,
+	#cover *,
+	#cover *::before,
+	#cover *::after {
+		animation: none !important;
+		transition: none !important;
+	}
+	#cover img {
+		transform: none;
+	}
+}

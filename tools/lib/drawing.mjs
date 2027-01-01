@@ -2,7 +2,7 @@
 // this. Fails on script errors, on shaders made during play, which stutter, on frames that hand too much to the graphics
 // card, and if levels stay in memory. The counts do not depend on how busy the machine is. How it looks is for tools/look.
 import { openChrome } from './chrome.mjs';
-import { openSite } from './site.mjs';
+import { openSite } from './site.ts';
 
 /** The most a level may take: KB sent and draw calls, per frame. About twice what the dearest level needs. */
 const MOST = { kb: 40, calls: 110 };
