@@ -25,6 +25,7 @@ expect(page.status, 200, 'the page');
 expect(html.includes('id="cover"'), true, 'the loading page is in it');
 expect(page.headers.get('x-powered-by'), null, 'what made it');
 expect((await fetch(`${site.url}nowhere`)).status, 404, 'an address that leads nowhere');
+expect((await fetch(`${site.url}play/wire`)).status, 200, 'the address of a level');
 const scripts = new Set(html.match(/\/_next\/static\/chunks\/[\w.-]+\.js/g));
 for (const script of scripts) {
 	const { headers } = await fetch(new URL(script, site.url));

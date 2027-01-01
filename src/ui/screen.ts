@@ -19,8 +19,6 @@ export interface Row {
 	on?: () => boolean;
 	/** Or a text to type, in place. */
 	field?: Field;
-	/** Set if choosing it starts a run: whether that is a series run, which is then where the menu comes back to. */
-	asSeries?: boolean;
 	/** It cannot be chosen. */
 	locked?: boolean;
 	/** Selecting it already shows something: a finger taps once to see, and once more to choose. */

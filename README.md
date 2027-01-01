@@ -21,7 +21,7 @@
 | Leaderboard, in the menus | `Tab` | Y | BOARD |
 | Pause | `Esc` or `P` | Start | Pause button |
 
-Vaults, wall runs, wires and bars trigger when you run or jump into them. After the exit you can still restart, and `Enter`, A or a tap skips to your result. The first visit starts the first level at once. A series opens when three levels of the one before it are finished, or all together with Settings > All levels. Settings can also calm the camera: turn down Camera motion and turn off Camera roll.
+Vaults, wall runs, wires and bars trigger when you run or jump into them. After the exit you can still restart, and `Enter`, A or a tap skips to your result. Every screen has an address of its own, so Back in the browser works, and a bookmark leads to the same level or board again. The first visit starts the first level at once. A series opens when three levels of the one before it are finished, or all together with Settings > All levels. Settings can also calm the camera: turn down Camera motion and turn off Camera roll.
 
 ## Racing the clock
 

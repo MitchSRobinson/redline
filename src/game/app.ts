@@ -28,13 +28,15 @@ import type { Actions, Mode, Result } from './actions.ts';
 import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
+import type { Place } from './places.ts';
 import { send, sendAll } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
-import { keep, loadRecords, record, seriesBoard } from './records.ts';
+import { isOpen, keep, loadRecords, record, seriesBoard } from './records.ts';
 import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn, seriesRivals } from './runs.ts';
 import { save, settings, storeSettings } from './settings.ts';
 import { type Leg, Tour } from './tour.ts';
+import { Trail } from './trail.ts';
 import { type Work, breather, isWorking, rush, setPlaying, work } from './work.ts';
 
 /** Moves that get their name shown above the flow line. */
@@ -119,6 +121,7 @@ export class App implements Actions, Host {
 	readonly hud: Hud;
 	readonly menu: Menu;
 	readonly quality: Quality;
+	private readonly trail: Trail;
 	readonly stage: Stage;
 	private readonly kit: Kit;
 	private readonly shards: Shards;
@@ -176,6 +179,8 @@ export class App implements Actions, Host {
 	private owed = 0;
 	private last = 0;
 	private loads = 0;
+	/** Goes up with each run that is chosen, and when none is wanted any more: then those before it do not begin. */
+	private choice = 0;
 	/** The level being built. */
 	private coming: { index: number; ready: Promise<boolean> } | null = null;
 	readonly frame: Frame;
@@ -187,6 +192,7 @@ export class App implements Actions, Host {
 		this.quality = new Quality(stage);
 		this.hud = new Hud(ui);
 		this.menu = new Menu(ui, this);
+		this.trail = new Trail(this);
 		this.input = new Input(stage.renderer.domElement as HTMLCanvasElement, this);
 		this.input.onMenu = what => this.menu.key(what);
 		this.input.onLost = () => this.pause();
@@ -341,18 +347,22 @@ export class App implements Actions, Host {
 		this.quality.calm();
 	}
 
-	/** Get the first level ready, behind the loading page. */
+	/** Get a level ready, behind the loading page. */
 	open(progress: (k: number) => void): Promise<void> {
 		return rush(this.prepare(progress));
 	}
 
 	private async prepare(progress: (k: number) => void) {
 		loadRecords();
-		// the first level not finished yet
-		const index = Math.max(
-			0,
-			LEVELS.findIndex(l => !settings.finished.includes(l.id)),
-		);
+		// the one that the address is about, or the first not finished yet
+		const { series, level, row = 0 } = this.trail.place;
+		const index =
+			series !== undefined && isOpen(series)
+				? (level ?? firstOf(series) + clamp(row, 0, SERIES[series].levels.length - 1))
+				: Math.max(
+						0,
+						LEVELS.findIndex(l => !settings.finished.includes(l.id)),
+					);
 		const { stage } = this;
 		this.shared = Promise.all([stage.warm([stage.scene]), stage.post.warmPasses()]).then(() => progress(0.4));
 		await this.load(index);
@@ -364,6 +374,17 @@ export class App implements Actions, Host {
 		progress(1);
 		// what could not be sent last time
 		whenIdle(() => void sendAll());
+	}
+
+	/** The loading page is gone: go where the address says. Whoever has never played starts running at once. */
+	arrive() {
+		const { place } = this.trail;
+		if (place.at === 'title' && !settings.finished.length && !settings.allOpen) void this.play(0);
+		else {
+			this.toMenu();
+			this.menu.goTo(place);
+		}
+		this.trail.start();
 	}
 
 	play(index: number): Promise<void> {
@@ -378,14 +399,18 @@ export class App implements Actions, Host {
 		// the browser hands over the mouse only right after a click
 		this.menu.busy = true;
 		this.input.grab();
-		return this.go(firstOf(series), new Tour(series, await seriesRivals(series)));
+		const choice = ++this.choice;
+		const rivals = await seriesRivals(series);
+		if (choice === this.choice) return this.go(firstOf(series), new Tour(series, rivals));
 	}
 
 	async race(board: string, row: Row) {
 		// the browser hands over the mouse only right after a click
 		this.menu.busy = true;
 		this.input.grab();
+		const choice = ++this.choice;
 		const rivals = await behind(board, row);
+		if (choice !== this.choice) return;
 		this.guest = rivals;
 		const series = SERIES.findIndex((_, i) => seriesBoard(i) === board);
 		if (series >= 0) await this.go(firstOf(series), new Tour(series, rivals ?? bestOfSeries(series)));
@@ -394,7 +419,7 @@ export class App implements Actions, Host {
 				LEVELS.findIndex(l => l.id === board),
 				null,
 			);
-		if (!rivals) this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
+		if (!rivals && this.mode === 'play') this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
 	}
 
 	/** Whom to race when this series run is started over. */
@@ -413,15 +438,17 @@ export class App implements Actions, Host {
 		this.pauseNext = false;
 		this.menu.busy = true;
 		if (!this.autopilot) this.input.grab();
+		const choice = ++this.choice;
 		try {
 			// false if another level was chosen meanwhile
-			if (!(await rush(Promise.all([this.load(index), rival])))[0]) return;
+			if (!(await rush(Promise.all([this.load(index), rival])))[0] || choice !== this.choice) return;
 		} catch (error) {
 			// stay where we are, unless another choice is on its way
-			if (!this.coming) {
+			if (!this.coming && choice === this.choice) {
 				this.menu.busy = false;
 				this.input.release();
 				this.leaveTour();
+				this.moved();
 			}
 			throw error;
 		}
@@ -576,11 +603,43 @@ export class App implements Actions, Host {
 
 	toMenu() {
 		this.started = true;
+		this.choice++;
 		this.menu.busy = false;
 		this.leaveTour();
 		this.guest = null;
 		this.preview(this.levelIndex);
 		this.enter('menu');
+	}
+
+	// --- where the player is ---------------------------------------------------------
+
+	get way(): Place[] {
+		return this.menu.way;
+	}
+
+	get busy(): boolean {
+		return this.menu.busy;
+	}
+
+	moved() {
+		this.trail.follow();
+	}
+
+	/** Back, in the browser. It leaves a run as MENU does, but whoever is just through the exit gets to see the result. */
+	up() {
+		const { mode, tour } = this;
+		if (mode === 'win' && (!tour || tour.done)) this.showResult();
+		else if (mode === 'play' || mode === 'win' || mode === 'pause') this.toMenu();
+		else this.menu.up();
+	}
+
+	goTo(place: Place) {
+		const { mode } = this;
+		const settings = place.at === 'settings';
+		if (settings && mode === 'play') this.pause();
+		else if (mode !== 'menu' && !(settings && mode === 'pause') && !(place.at === 'board' && mode === 'result'))
+			this.toMenu();
+		this.menu.goTo(place);
 	}
 
 	/** Film the recorded run of a level behind the title. */

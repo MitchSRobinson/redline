@@ -24,7 +24,8 @@ A change is finished when `tools/check` says ALL GOOD and, if it is visible, you
 ```
 app/(game)/       the page around the game: layout.tsx (head, picture, interface), cover.tsx (the loading page), early.ts
                   (runs before anything else is here), start.tsx (starts src/main.ts), once.tsx (what React leaves to the
-                  game). Pages without the game get a group of their own, with a layout of its own
+                  game), [[...where]]/page.tsx (a page for each address), about.ts (what a page tells search engines and
+                  chat apps). Pages without the game get a group of their own, with a layout of its own
 app/api/          hands every question to server/
 next.config.ts    one copy of three, and what Next.js should leave alone
 src/main.ts       starts everything behind the loading page
@@ -39,7 +40,8 @@ src/levels/       index.ts (the list), a folder per series with one file per lev
 src/game/         app.ts (modes, level lifecycle, ghosts, hunter), tour.ts (a series run), records.ts (the player's bests),
                   api.ts (what client and server say to each other), online.ts (the boards, from the client), input.ts (keys, mouse, pad, touch), rumble.ts (what
                   the hands feel), film.ts, work.ts (long work in short pieces), runs.ts (ghosts and best runs), quality.ts (adaptive resolution),
-                  settings.ts, get.ts (downloads: use it instead of fetch, because it tries three times)
+                  settings.ts, places.ts (the address and title of every screen), trail.ts (the browser's history),
+                  get.ts (downloads: use it instead of fetch, because it tries three times)
 src/view/         what you see. shading.ts is the look every surface shares; world.ts is what all shaders know;
                   stage.ts, post.ts and shadow.ts draw a frame; scenery.ts puts a level together from
                   blocks, things, props, glass, city and air; runner_view.ts (camera, arms, legs), figure.ts (runners
@@ -61,6 +63,7 @@ build/, .next/    output, ignored by git
 
 - **Two halves:** `src/sim/` runs in fixed steps of 1/120 s and knows nothing of the screen, so Node can play a level in milliseconds. `src/view/` only reads it, once a frame. The simulation reports what happens through `Host` (sounds, debris, words) and `Player.did` (every step, jump and trick); `App`, `RunnerView` and `Audio` react.
 - **The page:** React renders `app/(game)/` once, on the server. The loading page, the canvas and `#ui` are boxes it never looks into again (`once.tsx`), so the game may do there what it likes. Everything the page needs before the game is here is in the page itself. Addresses of files and of the API start with `/`, because a page may lie deeper.
+- **Addresses:** every screen has one, listed in `places.ts`: `/series/air`, `/series/air/run`, `/play/wire`, `/play/wire/board`, `/settings`. The page that somebody arrives on decides where the game opens: `App.arrive()`. From then on the game goes where it likes and calls `moved()`, and `trail.ts` makes the browser's history agree: one entry for each step of the way from the title (`Menu.way`). Back does what BACK on the screen does. Forward and a reload go to the address again, where a level starts from its beginning. Next.js must not hear of any of this, or it would fetch the page of each address: no `<Link>` and no router inside the game.
 - **The server:** `app/api/` gives a request to `server/handler.ts` and its answer back as it is. `DATABASE_URL` names the boards' Postgres. Without it development has boards in memory, and a published game has none. The tools ask for memory with `REDLINE_BOARDS`, whatever the environment says.
 - **Shared runs:** `/api/share` keeps any finished run under a code made up for it, apart from the boards, until its runner is forgotten. Whatever shows one and is kept has to hear of `store.changed`.
 - **The database** changes in numbered steps, which a server takes when it finds a table or a column missing: `steps()` in `store.ts`. Servers from before go on using it, so a step only adds. The check also lets the old server work on the new tables.
@@ -80,7 +83,7 @@ build/, .next/    output, ignored by git
 ## Common jobs
 
 - **Change a level:** edit its file in `src/levels/`; `builder.ts` documents the language. A level also holds the route the autopilot follows (`go`, `jump`, `slide`, ...), so the two change together. Where the way turns, paint it on the floor in good time: `b.text('>>>', ..., true)`. Keep props out of the route; they have no collision, so the runner's eyes would pass through them. Then `tools/check 3 --record`, `tools/pace 3`, `tools/check 3 --record` once more and `tools/bake 3`. A shortcut goes in `if (b.red) { ... } else { ... }`: only the route may differ, never the pieces.
-- **Add a level:** a file in its series' folder and a row in the `index.ts` there. Then record, pace and bake it. A series run is every level of its series.
+- **Add a level:** a file in its series' folder and a row in the `index.ts` there. Then record, pace and bake it. Its addresses come by themselves. A series run is every level of its series.
 - **Add a piece:** a class in `sim/things.ts`, a function in `builder.ts` that places it, and its looks in `view/things.ts`. If play changes it, give it `reset()`, so a fall restores it.
 - **Add a move:** in `player.ts` a state, its tick in `runState()`, a test that starts it, and `emit()`. Then the reactions: `RunnerView.react()`, `Figure`, `Audio.onPlayer()`, `TRICKS` in `app.ts`, `FEELS` in `rumble.ts`.
 - **Add a setting:** a variable in `settings.ts` and a row in `settings_page.ts`.

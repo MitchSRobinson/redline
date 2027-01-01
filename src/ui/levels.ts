@@ -198,7 +198,6 @@ export class SeriesScreen implements Screen {
 					value: () => time(l.id) + medalMark(medalOfLevel(i)),
 					locked: !open,
 					shows: true,
-					asSeries: false,
 					run: () => this.actions.play(i),
 				};
 			}),
@@ -207,7 +206,6 @@ export class SeriesScreen implements Screen {
 				value: () => time(seriesCourse(series).board) + medalMark(medalOfSeries(series)),
 				locked: !open,
 				shows: true,
-				asSeries: true,
 				run: () => this.actions.playSeries(series),
 				cls: 'apart',
 			},

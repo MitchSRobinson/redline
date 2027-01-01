@@ -8,33 +8,11 @@ import { EARLY } from './early.ts';
 import { Once } from './once.tsx';
 import { Start } from './start.tsx';
 
-const DESCRIPTION =
-	'Run, slide and wall-kick across a white city above the clouds, against the clock. The world moves only while you do.';
-
+/** The same for every page. The rest is in about.ts. */
 export const metadata: Metadata = {
 	metadataBase: new URL('https://redline-parkour.vercel.app'),
-	title: 'REDLINE',
-	description: `A first-person parkour game in your browser. ${DESCRIPTION}`,
-	alternates: { canonical: '/' },
 	icons: { icon: { url: '/icon.svg', type: 'image/svg+xml' }, apple: '/icon-180.png' },
 	manifest: '/manifest.webmanifest',
-	// The preview of a shared link. Apps remember a picture by its address: give a new one a new name.
-	openGraph: {
-		type: 'website',
-		siteName: 'REDLINE',
-		locale: 'en_US',
-		url: '/',
-		title: 'REDLINE: first-person parkour in your browser',
-		description: `${DESCRIPTION} Nothing to install.`,
-		images: {
-			url: '/dont-look-down.jpg',
-			type: 'image/jpeg',
-			width: 1600,
-			height: 840,
-			alt: "REDLINE. Don't look down. A red runner leaps between platforms high above the clouds.",
-		},
-	},
-	twitter: { card: 'summary_large_image' },
 	other: { 'mobile-web-app-capable': 'yes', 'apple-mobile-web-app-capable': 'yes' },
 };
 

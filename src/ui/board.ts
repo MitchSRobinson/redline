@@ -105,7 +105,7 @@ export class BoardScreen implements Screen {
 	readonly name = 'board';
 	private readonly menu: Around;
 	private readonly actions: Actions;
-	private course!: Course;
+	course!: Course;
 	private board: Standings | null = null;
 	private state: 'asking' | 'here' | 'away' = 'asking';
 	private from!: { screen: Screen; sel: number };
@@ -158,7 +158,6 @@ export class BoardScreen implements Screen {
 					number: String(r.rank ?? i + 1),
 					mark: medalMark(medalFor(r.ms, course.goals)),
 					value: () => `<small>${i ? gap(r.ms - first) : ''}</small><b>${clock(r.ms)}</b>`,
-					asSeries: !!course.parts,
 					run: () => this.actions.race(course.board, r),
 					locked: !r.tape || !course.open,
 					shows: true,

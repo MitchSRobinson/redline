@@ -63,6 +63,8 @@ Next.js replaces the Vite page, the development server and the hand-made Vercel 
 
 ### Phase 2: race links
 
+**State:** the addresses inside the game are built. Opening `/play/<level>` or `/series/<series>/run`, also by a reload or with Forward, runs it from its start. Only the title is offered to search engines: the other pages look the same to them. Back was tried in Chrome only, and that fullscreen and the mouse survive it needs a person. Sharing and the page of a race come next.
+
 - After a run, the player can share it. Use the device's share sheet where there is one, and copy the link otherwise.
 - The link leads to a page that names the runner, the level and the time, and starts the race with one press. This must work for somebody who has never played.
 - The link has a title and a picture of its own in chat apps.

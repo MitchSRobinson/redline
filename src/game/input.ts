@@ -158,6 +158,11 @@ export class Input {
 		addEventListener('keyup', this.keyUp);
 		addEventListener('mousemove', this.mouseMove);
 		addEventListener('pointerdown', this.pointerDown, true);
+		// the thumb's buttons mean Back and Forward: in a menu that is fine, but nobody means to leave a run with them
+		addEventListener(
+			'mouseup',
+			e => e.button > 2 && (this.mode === 'play' || this.mode === 'win') && e.preventDefault(),
+		);
 		addEventListener('blur', this.away);
 		addEventListener('contextmenu', e => e.preventDefault());
 		document.addEventListener('visibilitychange', () => document.hidden && this.away());
@@ -281,8 +286,9 @@ export class Input {
 	// --- keyboard ----------------------------------------------------------------
 	private readonly keyDown = (e: KeyboardEvent) => {
 		learnKey(e.code, e.key);
-		// the browser's own shortcuts stay its own
-		if (e.ctrlKey || e.metaKey || this.mode === 'loading') return;
+		// the browser's own shortcuts stay its own. Alt with an arrow is Back and Forward, but in a run it is a slip
+		const running = this.mode === 'play' || this.mode === 'win';
+		if (e.ctrlKey || e.metaKey || (e.altKey && !running) || this.mode === 'loading') return;
 		const key = KEYS[e.code];
 		if (!key) {
 			// Tab would move the focus, and Alt opens a menu bar
@@ -296,7 +302,7 @@ export class Input {
 			this.codes.add(e.code);
 			this.held[key]++;
 		}
-		if (this.mode === 'play' || this.mode === 'win') {
+		if (running) {
 			if (!e.repeat) this.press(key);
 			return;
 		}
