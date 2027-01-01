@@ -1,7 +1,7 @@
 import { type EventDispatcher, Group, type Object3D, Vector3 } from 'three/webgpu';
 import { Audio } from '../audio/audio.ts';
-import { LEVELS } from '../levels/index.ts';
-import { MOODS } from '../levels/moods.ts';
+import { LEVELS, SERIES, firstOf } from '../levels/index.ts';
+import { goalsOf, goalsOfSeries, medalFor } from '../levels/medals.ts';
 import { Bot } from '../sim/bot.ts';
 import type { Host } from '../sim/host.ts';
 import type { Death } from '../sim/level.ts';
@@ -12,7 +12,6 @@ import { Session } from '../sim/session.ts';
 import type { Check } from '../sim/things.ts';
 import { Hud } from '../ui/hud.ts';
 import { Menu } from '../ui/menu.ts';
-import { rankOf } from '../ui/ranks.ts';
 import { Figure } from '../view/figure.ts';
 import type { Frame } from '../view/frame.ts';
 import { GuideLine } from '../view/guide_line.ts';
@@ -26,12 +25,16 @@ import type { Stage } from '../view/stage.ts';
 import { Streaks } from '../view/streaks.ts';
 import { applyMood, world } from '../view/world.ts';
 import type { Actions, Mode, Result } from './actions.ts';
+import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
+import { send, sendAll } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
-import { best, ghost, keepBest } from './runs.ts';
-import { settings, storeSettings } from './settings.ts';
+import { keep, loadRecords, record, seriesBoard } from './records.ts';
+import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn, seriesRivals } from './runs.ts';
+import { save, settings, storeSettings } from './settings.ts';
+import { type Leg, Tour } from './tour.ts';
 
 /** Moves that get their name shown above the flow line. */
 const TRICKS: Partial<Record<string, string>> = {
@@ -47,10 +50,13 @@ const TRICKS: Partial<Record<string, string>> = {
 	spring: 'LAUNCH',
 	glass: 'SHATTER',
 };
-/** Seconds between dying and standing at the checkpoint again. */
-const DEATH_TIME = 0.42;
 /** Seconds of slow motion through the exit. */
 const WIN_TIME = 1.05;
+/** The same between two levels of a series: only as long as it takes to see the time. */
+const HOP_TIME = 0.5;
+/** A series run asks before it starts over, unless its first level has only just begun: seconds. */
+const SURE_TIME = 1.5;
+const BARELY = 3;
 /** Falls since the last checkpoint before it says how to see the way, and before it shows it unasked. */
 const FALLS_TO_HINT = 2;
 const FALLS_TO_SHOW = 4;
@@ -65,9 +71,30 @@ const whenIdle = (act: () => void) => {
 	else setTimeout(act, 300);
 };
 
+/** Do something once the next picture is on the screen. */
+const afterFrame = (act: () => void) => requestAnimationFrame(() => setTimeout(act));
+
 /** Tell the renderer that these meshes are gone. It remembers each one for as long as the materials it shared live on. */
 const forget = (root: Object3D) =>
 	root.traverse(o => (o as unknown as EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' }));
+
+/** A level with everything seen of it, ready to be shown. */
+interface Built {
+	index: number;
+	session: Session;
+	scenery: Scenery;
+	view: RunnerView;
+	/** Its clean run. */
+	echo: Run;
+}
+
+/** Who runs instead of the player: the autopilot, or in the checks a tape. */
+export interface Pilot {
+	/** Call before each step of the session. */
+	tick(dt: number): void;
+	died?(why: Death): void;
+	restart?(node: number): void;
+}
 
 /**
  * The game: its modes and the life of a level. The simulation steps in fixed ticks inside a Session; everything seen and
@@ -77,9 +104,11 @@ export class App implements Actions, Host {
 	mode: Mode = 'loading';
 	levelIndex = 0;
 	session!: Session;
-	/** The autopilot runs instead of the player, for pictures and checks. */
+	/** The autopilot runs instead of the player, for pictures and checks. What it does is not kept. */
 	autopilot = false;
-	bot: Bot | null = null;
+	/** For the checks: gets someone else to run each level, whose times do count. */
+	hire: ((session: Session) => Pilot) | null = null;
+	private bot: Pilot | null = null;
 	readonly input: Input;
 	readonly audio: Audio;
 	readonly hud: Hud;
@@ -95,17 +124,29 @@ export class App implements Actions, Host {
 	private readonly line = new GuideLine();
 	/** Everything that belongs to the level being shown. */
 	private readonly place = new Group();
-	private scenery!: Scenery;
-	view!: RunnerView;
+	private now!: Built;
+	/** The next level of a series run, being built while this one is run. */
+	private ahead: { index: number; built: Built | null } | null = null;
+	/** Whom to race when a series run is started over, if that has changed since it began. */
+	private next: { series: number; rivals: Rival[] | null } | null = null;
+	/** How often that has been looked for. */
+	private asked = 0;
+	/** The first level of a series run, kept for starting over. */
+	private home: Built | null = null;
 	/** What every level shares is compiled. */
 	private shared!: Promise<unknown>;
 
-	/** Par, and the run the echo follows: the player's best, or the recorded one. */
-	private par = 0;
+	/** The clean run of this level: the line on Q, and the order of the cores. */
 	private echoRun = new Run();
-	/** Echo time and level time at the last start or respawn. */
-	private echoFrom = 0;
-	private echoSince = 0;
+	/** Whom the runner is racing, and what they are up against if they chose someone on a board. */
+	private rival: Rival = echoOf(0, this.echoRun);
+	private guest: readonly Rival[] | null = null;
+	/** The series run, while there is one. */
+	tour: Tour | null = null;
+	/** Until when R starts a series run over, real seconds. */
+	private sureUntil = -1;
+	/** Pause as soon as the next level of the series is there. */
+	private pauseNext = false;
 
 	private film: Film | null = null;
 	/** The film is playing the level: what it breaks makes no sound. */
@@ -114,8 +155,11 @@ export class App implements Actions, Host {
 	private started = false;
 	/** Seconds since dying, or -1. */
 	private dead = -1;
-	/** Since the last checkpoint. */
+	/** Since the last checkpoint, and the level's time at the last of them. */
 	private falls = 0;
+	private fellAt = 0;
+	/** The runner in the film is down. */
+	private filmedDown = false;
 	/** 1 is normal; less in a hit-stop and in the slow motion of a win. */
 	private slow = 1;
 	/** Real seconds of hit-stop left. */
@@ -188,58 +232,80 @@ export class App implements Actions, Host {
 		if (this.coming?.index === index) return this.coming.ready;
 		const turn = ++this.loads;
 		this.coming = null;
-		if (this.scenery?.index === index) return Promise.resolve(true);
-		const ready = this.build(index, () => turn === this.loads).finally(() => {
-			if (turn === this.loads) this.coming = null;
-		});
+		if (this.now?.index === index) return Promise.resolve(true);
+		if (this.home?.index === index) {
+			this.show(this.home);
+			return Promise.resolve(true);
+		}
+		const ready = this.build(index, () => turn === this.loads)
+			.then(built => {
+				if (built) this.show(built);
+				return built !== null;
+			})
+			.finally(() => {
+				if (turn === this.loads) this.coming = null;
+			});
 		this.coming = { index, ready };
 		return ready;
 	}
 
-	/** Build a level and everything seen of it, out of sight, and then put it in place of the last one. */
-	private async build(index: number, wanted: () => boolean): Promise<boolean> {
-		const [light, par] = await Promise.all([Scenery.light(index), ghost(index)]);
-		if (!wanted()) return false;
+	/** Build a level and everything seen of it, out of sight. Null if it is not wanted any more. */
+	private async build(index: number, wanted: () => boolean): Promise<Built | null> {
+		const [light, echo] = await Promise.all([Scenery.light(index), ghost(index)]);
+		if (!wanted()) return null;
 		const session = new Session(LEVELS[index], this);
 		const { level } = session;
 		// the city is built to fit the sun and the clouds
-		applyMood(MOODS[index], level.minY);
+		applyMood(LEVELS[index].mood, level.minY);
 		const scenery = new Scenery(index, level, this.kit, light);
-		if (this.scenery) applyMood(MOODS[this.levelIndex], this.session.level.minY);
+		if (this.now) applyMood(LEVELS[this.levelIndex].mood, this.session.level.minY);
 		const view = new RunnerView(level.player, this.kit, this.stage.camera);
-		await Promise.all([this.stage.warm(scenery, view.object), this.shared]);
-		if (!wanted()) {
-			scenery.dispose();
-			forget(view.object);
-			return false;
-		}
-		this.stopFilm();
-		this.scenery?.dispose();
-		if (this.view) forget(this.view.object);
-		this.place.clear();
-		this.place.add(scenery, view.object);
-		this.scenery = scenery;
-		this.view = view;
-		this.session = this.frame.session = session;
-		this.levelIndex = index;
-		this.par = par.length;
-		this.echoRun = best(index) ?? par;
-		applyMood(MOODS[index], level.minY);
-		lens.exposure.value = MOODS[index].exposure;
 		level.onDied = why => this.died(why);
-		level.onWon = () => this.won();
+		level.onBack = () => this.back();
 		level.onCheckpoint = c => this.reached(c);
 		level.player.did.push((what, amount) => this.did(what, amount));
+		const built = { index, session, scenery, view, echo };
+		await Promise.all([this.stage.warm(scenery, view.object), this.shared]);
+		if (wanted()) return built;
+		this.drop(built);
+		return null;
+	}
+
+	private drop({ scenery, view }: Built) {
+		scenery.dispose();
+		forget(view.object);
+	}
+
+	/** Put a level in place of the last one. */
+	private show(built: Built) {
+		const old = this.now as Built | undefined;
+		const { index, session, scenery, view } = built;
+		const { level } = session;
+		this.stopFilm();
+		this.now = built;
+		this.place.clear();
+		this.place.add(scenery, view.object);
+		if (old && old !== this.home) this.drop(old);
+		this.session = this.frame.session = session;
+		this.levelIndex = index;
+		this.echoRun = built.echo;
+		applyMood(LEVELS[index].mood, level.minY);
+		lens.exposure.value = LEVELS[index].mood.exposure;
 		this.input.attach(level.player);
 		this.clearAir();
 		this.stage.rehearse(level.player.pos);
-		return true;
+	}
+
+	/** What the runner sees of themselves. */
+	get view(): RunnerView {
+		return this.now.view;
 	}
 
 	private clearAir() {
 		this.shards.clear();
 		this.line.clear();
-		this.hud.clear();
+		// what the last exit of a series run said is still worth reading
+		this.hud.clear(!this.tour?.at);
 		this.dead = -1;
 		this.stopLeft = 0;
 		this.slow = 1;
@@ -257,7 +323,7 @@ export class App implements Actions, Host {
 		this.audio.resume();
 		this.audio.menu = mode === 'menu' || mode === 'result' || (mode === 'settings' && this.settingsFrom === 'menu');
 		this.audio.paused = mode === 'pause' || (mode === 'settings' && this.settingsFrom === 'pause');
-		this.menu.show(mode, { level: this.levelIndex, result: this.result });
+		this.menu.show(mode, { level: this.levelIndex, result: this.result, leg: this.tour ? this.tour.at + 1 : 0 });
 		// you can look around until the slow motion ends
 		if (mode !== 'play' && mode !== 'win') this.input.release();
 		this.quality.calm();
@@ -265,8 +331,12 @@ export class App implements Actions, Host {
 
 	/** Get the first level ready, behind the loading page. */
 	async open(progress: (k: number) => void) {
-		const index = Math.min(settings.unlocked, LEVELS.length) - 1;
-		LEVELS.forEach((_, i) => void ghost(i).then(run => (this.menu.echoes[i] = run.length)));
+		loadRecords();
+		// the first level not finished yet
+		const index = Math.max(
+			0,
+			LEVELS.findIndex(l => !settings.finished.includes(l.id)),
+		);
 		const { stage } = this;
 		this.shared = Promise.all([stage.warm(stage.scene), stage.post.warmPasses()]).then(() => progress(0.4));
 		await this.load(index);
@@ -276,41 +346,186 @@ export class App implements Actions, Host {
 		this.stage.render(this.frame.runner);
 		this.enter('menu');
 		progress(1);
+		// what could not be sent last time
+		whenIdle(() => void sendAll());
 	}
 
-	async play(index: number) {
+	play(index: number): Promise<void> {
+		this.guest = null;
+		return this.go(index, null, this.autopilot ? null : invite(index));
+	}
+
+	async playSeries(series: number): Promise<void> {
+		this.guest = null;
+		if (this.autopilot) return this.go(firstOf(series), new Tour(series, null));
+		this.next = null;
+		// the browser hands over the mouse only right after a click
+		this.menu.busy = true;
+		this.input.grab();
+		return this.go(firstOf(series), new Tour(series, await seriesRivals(series)));
+	}
+
+	async race(board: string, row: Row) {
+		// the browser hands over the mouse only right after a click
+		this.menu.busy = true;
+		this.input.grab();
+		const rivals = await behind(board, row);
+		this.guest = rivals;
+		const series = SERIES.findIndex((_, i) => seriesBoard(i) === board);
+		if (series >= 0) await this.go(firstOf(series), new Tour(series, rivals ?? bestOfSeries(series)));
+		else
+			await this.go(
+				LEVELS.findIndex(l => l.id === board),
+				null,
+			);
+		if (!rivals) this.hud.hint('THIS RUN CANNOT BE HAD RIGHT NOW');
+	}
+
+	/** Whom to race when this series run is started over. */
+	private async findNext(series: number) {
+		const asked = ++this.asked;
+		const rivals = await seriesRivals(series);
+		// until then it is whoever it was. And unless this has been asked again meanwhile
+		if (asked === this.asked) this.next = { series, rivals };
+	}
+
+	/** Go to a level and run it: by itself, or as the first of a series run. `rival` is still on the way. */
+	private async go(index: number, tour: Tour | null, rival: Promise<void> | null = null) {
 		this.started = true;
+		if (tour?.series !== this.tour?.series) this.leaveTour();
+		this.tour = tour;
+		this.pauseNext = false;
 		this.menu.busy = true;
 		if (!this.autopilot) this.input.grab();
 		try {
 			// false if another level was chosen meanwhile
-			if (!(await this.load(index))) return;
+			if (!(await Promise.all([this.load(index), rival]))[0]) return;
 		} catch (error) {
 			// stay where we are, unless another choice is on its way
 			if (!this.coming) {
 				this.menu.busy = false;
 				this.input.release();
+				this.leaveTour();
 			}
 			throw error;
 		}
+		if (tour) this.home = this.now;
+		this.begin();
+		if (tour) this.lookAhead();
+	}
+
+	/** Stand at the start of the level that is shown, ready to run. */
+	private begin() {
+		const { session, tour, levelIndex, echoRun } = this;
 		this.stopFilm();
 		this.falls = 0;
-		this.session.restart();
+		session.flow = tour?.flow ?? 0;
+		session.restart();
 		this.clearAir();
-		if (!this.autopilot) this.echoRun = best(index) ?? this.echoRun;
-		this.bot = this.autopilot ? new Bot(this.session.level) : null;
+		this.bot = this.autopilot ? new Bot(session) : (this.hire?.(session) ?? null);
+		if (this.autopilot) this.rival = echoOf(levelIndex, echoRun);
+		else if (tour) this.rival = tour.rivals?.[tour.at] ?? echoOf(levelIndex, echoRun);
+		else this.rival = this.guest?.[0] ?? rivalOn(levelIndex, echoRun);
 		this.standAt();
-		this.echoFrom = 0;
 		this.view.setVisible(true);
 		this.hud.fade(1);
 		this.enter('play');
 	}
 
+	// --- a series run ----------------------------------------------------------------
+
+	/**
+	 * Build the next level of a series while this one is run, so that nobody waits for it. Putting its city together takes
+	 * the processor a tenth of a second. That goes unseen right at the start, in the white and before the first step, if
+	 * everything it needs has been fetched by then: see packFor().
+	 */
+	private lookAhead() {
+		this.forgetAhead();
+		const { tour } = this;
+		if (!tour || tour.last) return;
+		const ahead: typeof this.ahead = { index: tour.index + 1, built: null };
+		this.ahead = ahead;
+		const wanted = () => this.ahead === ahead;
+		// the player sees the new start first
+		afterFrame(() => {
+			if (!wanted()) return;
+			this.build(ahead.index, wanted).then(
+				built => (ahead.built = built),
+				error => {
+					console.error(error);
+					if (wanted()) this.ahead = null;
+				},
+			);
+		});
+	}
+
+	/** In the slow motion behind an exit: fetch what the level after the next one is made of. */
+	private packFor(index: number) {
+		// used just now, the light of the first level is not the one that makes room
+		void Scenery.light(firstOf(this.tour!.series));
+		void Scenery.light(index);
+		void ghost(index);
+	}
+
+	private forgetAhead() {
+		if (this.ahead?.built) this.drop(this.ahead.built);
+		this.ahead = null;
+	}
+
+	/** Straight on into the next level of the series, as soon as it is ready. */
+	private hop(tour: Tour) {
+		// it could not be built, and there is nothing to go on to
+		if (!this.ahead) return this.toMenu();
+		const { built } = this.ahead;
+		if (!built) return;
+		this.ahead = null;
+		tour.at++;
+		this.show(built);
+		this.begin();
+		this.lookAhead();
+		if (this.pauseNext || document.hidden) this.pause();
+		this.pauseNext = false;
+		if (this.sureUntil > 0) this.askAgain();
+	}
+
+	private leaveTour() {
+		this.forgetAhead();
+		if (this.home && this.home !== this.now) this.drop(this.home);
+		this.home = this.tour = null;
+		this.pauseNext = false;
+	}
+
+	/** Starting a series run over takes back a minute or two, so it is asked twice. */
+	private sure(tour: Tour): boolean {
+		if (this.mode !== 'play' && (this.mode !== 'win' || tour.done)) return true;
+		if (tour.at === 0 && this.mode === 'play' && this.session.level.time < BARELY) return true;
+		const { time } = this.frame;
+		if (time < this.sureUntil) return true;
+		this.sureUntil = time + SURE_TIME;
+		this.askAgain();
+		return false;
+	}
+
+	private askAgain() {
+		this.hud.hint(this.input.label('{restart}  AGAIN TO START THE SERIES OVER'));
+	}
+
 	restart() {
-		void this.play(this.levelIndex);
+		const { tour } = this;
+		if (!tour) return void this.go(this.levelIndex, null);
+		if (!this.sure(tour)) return;
+		this.sureUntil = -1;
+		const { next } = this;
+		const { ghost } = settings;
+		// there is no waiting here: whoever has to be fetched is the one from before, until the next one has come
+		const fetched = next?.series === tour.series ? next.rivals : tour.rivals;
+		const rivals = ghost === 'echo' ? null : ghost === 'best' ? bestOfSeries(tour.series) : fetched;
+		void this.go(firstOf(tour.series), new Tour(tour.series, this.guest ?? rivals));
 	}
 
 	pause() {
+		// between two levels of a series: when the next one is there
+		if (this.mode === 'win' && this.tour && !this.tour.done) this.pauseNext = true;
 		if (this.mode !== 'play' || this.autopilot) return;
 		this.slow = 1;
 		this.stopLeft = 0;
@@ -326,12 +541,8 @@ export class App implements Actions, Host {
 	respawn() {
 		if (this.mode === 'pause') {
 			this.resume();
-			// a fall that has already happened counts once
-			if (this.dead < 0) this.session.level.deaths++;
-			this.back();
-		} else if (this.mode === 'play' && this.dead < 0 && this.session.level.time > 0) {
-			this.session.level.kill('self');
-		}
+			this.session.giveUp();
+		} else if (this.mode === 'play') this.session.giveUp();
 	}
 
 	showLine() {
@@ -345,6 +556,8 @@ export class App implements Actions, Host {
 	toMenu() {
 		this.started = true;
 		this.menu.busy = false;
+		this.leaveTour();
+		this.guest = null;
 		this.preview(this.levelIndex);
 		this.enter('menu');
 	}
@@ -368,6 +581,17 @@ export class App implements Actions, Host {
 	closeSettings() {
 		storeSettings();
 		this.enter(this.settingsFrom);
+		// another ghost may have been chosen, and the boards turned on
+		const { levelIndex, settingsFrom } = this;
+		const choose = () => {
+			if (settingsFrom !== 'pause' || this.levelIndex !== levelIndex || this.tour || this.guest || this.autopilot)
+				return;
+			this.rival = rivalOn(levelIndex, this.echoRun);
+		};
+		choose();
+		void invite(levelIndex).then(choose);
+		if (this.tour) void this.findNext(this.tour.series);
+		void sendAll();
 	}
 
 	settingsChanged() {
@@ -390,6 +614,7 @@ export class App implements Actions, Host {
 		this.view.setVisible(false);
 		this.echo.visible = this.hunter.visible = false;
 		this.film = new Film(this.session, run);
+		this.filmedDown = false;
 		this.director.start(run, this.session.level);
 	}
 
@@ -415,7 +640,7 @@ export class App implements Actions, Host {
 
 	hint(text: string) {
 		// not over the offer of help after a fall
-		const offered = this.falls === FALLS_TO_HINT && this.session.level.time - this.echoSince < OFFER_TIME;
+		const offered = this.falls === FALLS_TO_HINT && this.session.level.time - this.fellAt < OFFER_TIME;
 		if (!this.film && !offered) this.hud.hint(this.input.label(text));
 	}
 
@@ -449,49 +674,57 @@ export class App implements Actions, Host {
 	}
 
 	private died(why: Death) {
-		this.bot?.died(why);
+		this.bot?.died?.(why);
 		if (this.dead >= 0) return;
 		this.dead = 0;
 		const { player } = this.session.level;
 		this.audio.play('death', -3);
 		rumble('death', 1);
-		const chest = along(player.pos, UP, 1);
+		this.shatter(player.pos, player.velocity);
+	}
+
+	/** What is left of a runner who has fallen. */
+	private shatter(feet: Vector3, velocity: Vector3) {
+		const chest = along(feet, UP, 1);
 		this.shards.burst({
 			at: chest,
 			extent: v3(0.3, 0.8, 0.3),
 			count: 40,
 			from: chest,
-			push: player.velocity.clone().multiplyScalar(0.3),
+			push: velocity.clone().multiplyScalar(0.3),
 			power: 5,
 			size: 0.14,
 			life: 2,
 			look: 'black',
 		});
-		player.freeze(true);
 	}
 
-	/** Stand at the last checkpoint again. */
+	/** The runner stands at the last checkpoint again. */
 	private back() {
-		this.session.respawn();
 		this.standAt();
 		this.hud.fade(0.75);
-		this.bot?.restart(this.session.level.spawnNode);
+		this.bot?.restart?.(this.session.level.spawnNode);
 		this.falls++;
 		if (this.falls === FALLS_TO_HINT || this.falls === FALLS_TO_SHOW)
 			this.hud.hint(this.input.label('{line}  SHOWS THE WAY'));
 		if (this.falls >= FALLS_TO_SHOW) this.showLine();
 	}
 
-	/** At a checkpoint: how far ahead of the echo are you? */
+	/** At a checkpoint: how far ahead are you? */
 	private reached(c: Check) {
 		this.falls = 0;
-		const { time } = this.session.level;
-		for (let t = 0; t < this.echoRun.length; t += TICK) {
-			if (!c.holds(this.echoRun.posAt(t, spot))) continue;
-			// recording begins one tick after the clock
-			this.hud.split(time - t - TICK);
-			return;
-		}
+		const { level } = this.session;
+		const i = level.things.filter(t => t.kind === 'check').indexOf(c);
+		// they may have found a way around it
+		const theirs = this.rival.checks[i] ?? -1;
+		if (theirs >= 0) this.compare(level.reachedAt[i], theirs);
+	}
+
+	/** Say how far ahead of the others you are on this level, or in all of a series run so far. */
+	private compare(mine: number, theirs: number) {
+		const { tour } = this;
+		const before = tour ? tour.ms - tour.theirs(tour.legs.length) : 0;
+		this.hud.split(before + mine - theirs, this.rival.name);
 	}
 
 	private standAt() {
@@ -500,37 +733,81 @@ export class App implements Actions, Host {
 		lens.dead.value = 0;
 		this.view.snap();
 		this.hunter.visible = false;
-		// the echo rejoins you at the checkpoint
-		this.echoSince = level.time;
-		this.echoFrom = this.echoRun.timeNearest(level.spawn.pos);
+		this.fellAt = level.time;
 	}
 
+	/** Through the exit, on this very tick: a moment later the slow motion would have changed the flow. */
 	private won() {
-		if (this.film) return;
-		const { level, recording, topSpeed } = this.session;
-		this.audio.play('win');
-		const old = settings.best[this.levelIndex] ?? 0;
-		const newBest = old <= 0 || level.time < old;
-		this.result = {
-			level: this.levelIndex,
-			time: level.time,
-			best: newBest ? level.time : old,
-			newBest,
+		const { session, tour, levelIndex } = this;
+		const { level } = session;
+		const leg: Leg = {
+			ms: level.ms,
+			tape: session.tape.bytes(),
+			flow: session.flowLeft,
 			deaths: level.deaths,
-			topSpeed,
-			rank: rankOf(level.time, this.par),
+			topSpeed: session.topSpeed,
 		};
+		const { id } = LEVELS[levelIndex];
+		this.audio.play('win');
+		if (this.rival.ms) this.compare(leg.ms, this.rival.ms);
+		tour?.legs.push(leg);
 		if (!this.autopilot) {
-			if (newBest) {
-				settings.best[this.levelIndex] = level.time;
-				keepBest(this.levelIndex, recording);
-			}
-			settings.unlocked = Math.max(settings.unlocked, Math.min(this.levelIndex + 2, LEVELS.length));
+			if (!settings.finished.includes(id)) settings.finished.push(id);
 			storeSettings();
+		}
+		if (!tour) this.judge(id, [leg]);
+		else {
+			// the first level starts without flow, so it is a run like any other
+			if (tour.at === 0 && !this.autopilot && keep(id, leg.ms, [leg.tape])) void send(id);
+			if (tour.done) this.judge(seriesBoard(tour.series), tour.legs, tour);
+			else if (tour.at + 2 < tour.levels.length) this.packFor(tour.index + 2);
 		}
 		this.slow = 0.22;
 		this.stopLeft = 0;
 		this.enter('win');
+	}
+
+	/** A run is complete: what is it worth? */
+	private judge(board: string, legs: readonly Leg[], tour: Tour | null = null) {
+		const ms = legs.reduce((n, l) => n + l.ms, 0);
+		const old = record(board)?.ms ?? 0;
+		const newBest = old === 0 || ms < old;
+		const goals = tour ? goalsOfSeries(SERIES[tour.series]) : goalsOf(LEVELS[this.levelIndex]);
+		const result: Result = {
+			board,
+			level: this.levelIndex,
+			series: tour && { index: tour.series, splits: tour.splits },
+			ms,
+			old,
+			newBest,
+			deaths: legs.reduce((n, l) => n + l.deaths, 0),
+			topSpeed: Math.max(...legs.map(l => l.topSpeed)),
+			medal: medalFor(ms, goals),
+			standing: { state: 'off' },
+		};
+		this.result = result;
+		if (this.autopilot) return;
+		const splits = tour ? legs.map(l => l.ms) : undefined;
+		keep(
+			board,
+			ms,
+			legs.map(l => l.tape),
+			splits,
+		);
+		void this.submit(result);
+	}
+
+	/** Send a run to the boards, and tell the result what they say. The game does not wait for it. */
+	private async submit(result: Result) {
+		// also after a slower run, if the best one is still waiting to be sent
+		const waiting = record(result.board)?.sent !== true;
+		if (settings.online && save.enabled) result.standing = { state: waiting ? 'sending' : 'slower' };
+		result.standing = await send(result.board);
+		// the next attempt may have someone else to race by now
+		if (result.series) void this.findNext(result.series.index);
+		else void invite(result.level);
+		if (this.result !== result || (this.mode !== 'win' && this.mode !== 'result')) return;
+		(this.menu as Menu & { standingChanged?(): void }).standingChanged?.();
 	}
 
 	// --- frames --------------------------------------------------------------------------
@@ -554,6 +831,10 @@ export class App implements Actions, Host {
 		f.dt = dt;
 		f.time += dt;
 		this.modeTime += dt;
+		if (this.sureUntil > 0 && f.time >= this.sureUntil) {
+			this.sureUntil = -1;
+			this.hud.hint('');
+		}
 		this.input.update(dt, this.started ? this.mode : 'loading');
 		this.setSlow(dt);
 		const filming = this.film !== null && this.mode !== 'play' && this.mode !== 'win';
@@ -562,12 +843,12 @@ export class App implements Actions, Host {
 		this.fillFrame(filming);
 		if (!filming && this.mode !== 'pause') this.look(dt);
 		if (this.mode === 'pause' || (this.mode === 'settings' && !filming)) f.dt = 0;
-		this.scenery.update(f);
+		this.now.scenery.update(f);
 		this.shards.update(f);
 		this.line.update(f);
 		f.dt = dt;
-		const { mode, levelIndex, echoRun: run } = this;
-		this.hud.update(f, { mode, levelIndex, echoTime: run.length, run });
+		const { mode, levelIndex, echoRun: run, tour } = this;
+		this.hud.update(f, { mode, levelIndex, run, tour });
 		this.menu.update(dt);
 		this.audio.update({
 			dt,
@@ -582,7 +863,10 @@ export class App implements Actions, Host {
 	private setSlow(dt: number) {
 		if (this.mode === 'win') {
 			this.slow = lerp(this.slow, 0.06, ease(3, dt));
-			if (this.modeTime > WIN_TIME) this.showResult();
+			const { tour } = this;
+			if (tour && !tour.done) {
+				if (this.modeTime > HOP_TIME) this.hop(tour);
+			} else if (this.modeTime > WIN_TIME) this.showResult();
 		} else if (this.stopLeft > 0) {
 			this.stopLeft -= dt;
 			if (this.stopLeft <= 0) this.slow = 1;
@@ -598,6 +882,9 @@ export class App implements Actions, Host {
 		// unpacking the light of the next level takes a moment, which nobody feels here
 		const next = this.levelIndex + 1;
 		if (next < LEVELS.length) whenIdle(() => void Scenery.light(next));
+		// and so does playing back a new best run, which the next attempt will want to race
+		const { tour, levelIndex, echoRun } = this;
+		whenIdle(() => void (tour ? this.findNext(tour.series) : rivalOn(levelIndex, echoRun)));
 	}
 
 	private simulate(dt: number) {
@@ -606,11 +893,11 @@ export class App implements Actions, Host {
 			this.owed -= TICK;
 			this.bot?.tick(TICK);
 			this.session.step();
+			if (this.session.level.over && this.mode === 'play') this.won();
 		}
 		if (this.dead < 0) return;
 		this.dead += dt;
 		lens.dead.value = smoothstep(0, 0.12, this.dead);
-		if (this.dead > DEATH_TIME) this.back();
 	}
 
 	private shoot(dt: number) {
@@ -618,6 +905,9 @@ export class App implements Actions, Host {
 		this.hushed = true;
 		this.film?.follow(this.director.time, this.director.step);
 		this.hushed = false;
+		const down = this.film !== null && this.director.down;
+		if (down && !this.filmedDown) this.shatter(this.director.position, v3());
+		this.filmedDown = down;
 	}
 
 	private fillFrame(filming: boolean) {
@@ -650,22 +940,33 @@ export class App implements Actions, Host {
 		// both run between ticks, as the runner does, or they stutter on a fast display
 		if (this.hunter.visible)
 			this.hunter.seek(hunter, hunterBefore < 0 ? hunterAt : lerp(hunterBefore, hunterAt, f.alpha), f.dt);
-		this.moveEcho(f.dt);
+		this.moveGhost(f.dt);
 		f.dt = dt;
 	}
 
-	private moveEcho(dt: number) {
+	/** The ghost keeps to the clock of the race, whatever happens to you. */
+	private moveGhost(dt: number) {
 		const { level, timeBefore } = this.session;
-		const at = this.echoFrom + lerp(timeBefore, level.time, this.frame.alpha) - this.echoSince;
-		const shown = settings.echo && this.echoRun.count > 1 && level.time > 0 && !level.over && at < this.echoRun.length;
+		const { run } = this.rival;
+		// in a series run it is as far ahead or behind as the levels so far have made it
+		const { tour } = this;
+		const lead = tour ? (tour.ms - tour.theirs(tour.at)) / 1000 : 0;
+		// recording begins one tick after the clock
+		const at = lerp(timeBefore, level.time, this.frame.alpha) - TICK + lead;
+		const shown =
+			(settings.ghost !== 'off' || this.guest !== null) &&
+			run.count > 1 &&
+			level.time > 0 &&
+			!level.over &&
+			at >= 0 &&
+			at < run.length &&
+			!run.downAt(at);
 		this.echo.visible = shown;
 		if (!shown) return;
-		this.echo.seek(this.echoRun, at, dt);
+		this.echo.seek(run, at, dt);
 		// it fades when it is in your face
 		const distance = this.echo.chest.distanceTo(this.stage.camera.position);
 		this.echo.fade(clamp((distance - 1.4) / 4, 0, 0.85));
 		this.echo.visible = distance >= 1.4;
 	}
 }
-
-const spot = v3();

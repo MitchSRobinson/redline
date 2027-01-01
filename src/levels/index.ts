@@ -1,34 +1,40 @@
-import type { LevelBuilder } from '../sim/builder.ts';
-import run from './01_run.ts';
-import under from './02_under.ts';
-import walls from './03_walls.ts';
-import shatter from './04_shatter.ts';
-import wire from './05_wire.ts';
-import parity from './06_parity.ts';
-import clock from './07_clock.ts';
-import ascent from './08_ascent.ts';
-import hunted from './09_hunted.ts';
-import redline from './10_redline.ts';
+import air from './air/index.ts';
+import clock from './clock/index.ts';
+import footwork from './footwork/index.ts';
+import parity from './parity/index.ts';
+import redline from './redline/index.ts';
+import type { LevelInfo, Series } from './series.ts';
+import walls from './walls/index.ts';
 
-export interface LevelInfo {
-	name: string;
-	tagline: string;
-	build: (b: LevelBuilder) => void;
+export type { LevelInfo, Series } from './series.ts';
+
+/** The series, in order. Each has a folder with its levels, and lists them in its index.ts. */
+export const SERIES: readonly Series[] = [footwork, walls, air, parity, clock, redline];
+
+/** All levels, in order. A level's index is its place in here. */
+export const LEVELS: readonly LevelInfo[] = SERIES.flatMap(s => s.levels);
+
+/** Level files are named by id. */
+export const levelId = (i: number) => LEVELS[i].id;
+
+/** The series a level is in, and its place in there, both counted from 0. */
+export function placeOf(index: number): { series: number; at: number } {
+	let first = 0;
+	for (let s = 0; s < SERIES.length; first += SERIES[s++].levels.length)
+		if (index < first + SERIES[s].levels.length) return { series: s, at: index - first };
+	throw new Error(`there is no level ${index}`);
 }
 
-/** The levels, in order. To add one, add a file and a row at the end, then record its ghost and bake its light. */
-export const LEVELS: readonly LevelInfo[] = [
-	{ name: 'RUN', tagline: 'Momentum is everything.', build: run },
-	{ name: 'UNDER', tagline: 'Low is fast.', build: under },
-	{ name: 'WALLS', tagline: 'Up is a direction.', build: walls },
-	{ name: 'SHATTER', tagline: 'Break them all. Then leave.', build: shatter },
-	{ name: 'WIRE', tagline: 'Let go at the right time.', build: wire },
-	{ name: 'PARITY', tagline: 'Every jump flips the world.', build: parity },
-	{ name: 'CLOCK', tagline: 'Time moves when you move.', build: clock },
-	{ name: 'ASCENT', tagline: 'Do not look down.', build: ascent },
-	{ name: 'HUNTED', tagline: 'It moves like you.', build: hunted },
-	{ name: 'REDLINE', tagline: 'Everything. Without stopping.', build: redline },
-];
+/** The index of the first level of a series. */
+export const firstOf = (series: number) => LEVELS.indexOf(SERIES[series].levels[0]);
 
-/** Level files are named by number: 01, 02, ... */
-export const levelId = (i: number) => String(i + 1).padStart(2, '0');
+/** Levels as the tools are told about them, by number from 1 or by id: ['3', 'wire']. Everything if none are named. */
+export function chosen(args: readonly string[]): number[] {
+	const named = args.filter(a => !a.startsWith('--'));
+	if (!named.length) return LEVELS.map((_, i) => i);
+	return named.map(a => {
+		const i = /^\d+$/.test(a) ? Number(a) - 1 : LEVELS.findIndex(l => l.id === a);
+		if (!LEVELS[i]) throw new Error(`there is no level ${a}. There are: ${LEVELS.map(l => l.id).join(' ')}`);
+		return i;
+	});
+}

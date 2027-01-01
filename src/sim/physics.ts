@@ -1,4 +1,4 @@
-import { Quaternion, UP, Vector3, clamp } from './math.ts';
+import { Quaternion, UP, Vector3, acos, clamp, cos, hypot } from './math.ts';
 
 /**
  * Collision for a world made only of boxes: rays against boxes, and one upright capsule that slides along them.
@@ -77,7 +77,7 @@ function closestOnBox(b: Body, px: number, py: number, pz: number): number {
 		b.pos.y + b.ax.y * x + b.ay.y * y + b.az.y * z,
 		b.pos.z + b.ax.z * x + b.ay.z * y + b.az.z * z,
 	);
-	return Math.hypot(px - _c.x, py - _c.y, pz - _c.z);
+	return hypot(px - _c.x, py - _c.y, pz - _c.z);
 }
 
 /**
@@ -184,7 +184,7 @@ export class Space {
 			body,
 			point: new Vector3(a.x + dx * best, a.y + dy * best, a.z + dz * best),
 			normal: n.clone().multiplyScalar(sign),
-			distance: Math.hypot(dx, dy, dz) * best,
+			distance: hypot(dx, dy, dz) * best,
 		};
 	}
 
@@ -223,7 +223,7 @@ interface Travel {
 	contacts: Contact[];
 }
 
-const FLOOR_ANGLE = Math.cos((48 * Math.PI) / 180 + 0.01);
+const FLOOR_ANGLE = cos((48 * Math.PI) / 180 + 0.01);
 const SNAP = 0.35;
 const WALL_SLIDE_ANGLE = (8 * Math.PI) / 180;
 const MAX_SLIDES = 5;
@@ -273,6 +273,7 @@ export class Capsule {
 		this.platform = null;
 		this.onFloor = this.onWall = this.onCeiling = false;
 		this.floorNormal.set(0, 1, 0);
+		this.wallNormal.set(0, 0, 0);
 	}
 
 	/** Slide `motion` from where it stands until something is in the way. Moves pos. */
@@ -413,7 +414,7 @@ export class Capsule {
 				let slide = true;
 				if (kinds.wall && intended.dot(this.wallNormal) <= 0 && wasOnFloor && intendedLength > 0) {
 					const n = new Vector3(this.wallNormal.x, 0, this.wallNormal.z).normalize();
-					const angle = Math.acos(clamp(-n.dot(intended) / intendedLength, -1, 1));
+					const angle = acos(clamp(-n.dot(intended) / intendedLength, -1, 1));
 					if (angle < WALL_SLIDE_ANGLE) {
 						// close to head on: stop, rather than creep along the wall
 						motion.set(0, motion.y, 0);
@@ -445,7 +446,7 @@ export class Capsule {
 				}
 				travelled.add(result.travel);
 				if (wasOnFloor && keepSpeed && this.onFloor && !tiny(motion)) {
-					const left = Math.max(0, intendedLength - Math.hypot(travelled.x, travelled.z));
+					const left = Math.max(0, intendedLength - hypot(travelled.x, travelled.z));
 					motion.normalize().multiplyScalar(left);
 				}
 			} else if (first && wasOnFloor && !rising && this.floorBelow()) {

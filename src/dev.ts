@@ -1,7 +1,37 @@
-import type { App } from './game/app.ts';
-import { LEVELS } from './levels/index.ts';
+import type { App, Pilot } from './game/app.ts';
+import { LEVELS, SERIES } from './levels/index.ts';
 import { save, settings } from './game/settings.ts';
+import { autoplay } from './sim/autoplay.ts';
+import { silent } from './sim/host.ts';
 import { Vector3 } from './sim/math.ts';
+import { Session } from './sim/session.ts';
+import { TapeReader } from './sim/tape.ts';
+import { playSeries } from './sim/verify.ts';
+
+/** The autopilot's tapes of some levels, each starting with the flow left from the one before. */
+function record(levels: readonly (typeof LEVELS)[number][]) {
+	let flow = 0;
+	return levels.map(info => {
+		const session = new Session(info, silent, { flow });
+		const { won, tape } = autoplay(info, false, session);
+		if (!won) throw new Error(`the autopilot does not get through ${info.id} with flow ${flow}`);
+		flow = session.flowLeft;
+		return tape;
+	});
+}
+
+/** Does what is on a tape, in place of the player. */
+function follow(session: Session, tape: Uint8Array): Pilot {
+	const reader = new TapeReader(tape);
+	return {
+		tick() {
+			const { level } = session;
+			if (level.over || level.down > 0) return;
+			if (reader.givesUp()) session.giveUp();
+			else reader.play(level.player);
+		},
+	};
+}
 
 /**
  * Handles for tools/look and tools/check, on pages opened with ?dev: window.redline. Nothing here is part of the game.
@@ -17,11 +47,12 @@ export function expose(app: App, heard: Promise<void>) {
 		app,
 		settings,
 		heard,
-		levels: LEVELS.length,
+		levels: LEVELS.map(l => l.id),
 		save,
-		/** Let the autopilot run a level to a moment, and hold the picture there. */
-		async fly(level: number, seconds: number, from?: [number, number, number], to?: [number, number, number]) {
+		/** Let the autopilot run a level, by id or by number from 1, to a moment, and hold the picture there. */
+		async fly(which: number | string, seconds: number, from?: [number, number, number], to?: [number, number, number]) {
 			save.enabled = false;
+			const level = typeof which === 'number' ? which : LEVELS.findIndex(l => l.id === which) + 1;
 			stage.renderer.setAnimationLoop(null);
 			if (app.levelIndex !== level - 1 || !app.autopilot || app.session.level.time > seconds || app.mode !== 'play') {
 				app.autopilot = true;
@@ -31,6 +62,30 @@ export function expose(app: App, heard: Promise<void>) {
 			tools.draw(from, to);
 			await frames(2);
 			return app.session.level.time;
+		},
+		/**
+		 * Run a level, by id, or 'series:<id>' through the game itself, as a player would: what the autopilot did is played
+		 * from its tapes, as fast as the machine can, and the run counts. Unlike fly(), it is kept and sent if
+		 * save.enabled. `stop` holds the picture at a moment on the way. Returns the official time that the tapes should give.
+		 */
+		async replay(board: string, stop: (game: App) => boolean = () => false): Promise<number> {
+			const series = SERIES.findIndex(s => `series:${s.id}` === board);
+			const levels = SERIES[series]?.levels ?? LEVELS.filter(l => l.id === board);
+			const tapes = record(levels);
+			stage.renderer.setAnimationLoop(null);
+			app.autopilot = false;
+			app.hire = session => follow(session, tapes[app.tour?.at ?? 0]);
+			await (series >= 0 ? app.playSeries(series) : app.play(LEVELS.indexOf(levels[0])));
+			while (app.mode !== 'result') {
+				app.advance(1 / 60);
+				// the next level of a series is built meanwhile
+				if (app.mode === 'win') await frames(1);
+				if (stop(app)) break;
+			}
+			app.hire = null;
+			if (app.mode === 'result') tools.roll();
+			else tools.draw();
+			return playSeries(levels, tapes)!.ms;
 		},
 		/** Draw one frame, from the runner's eyes or from a place given relative to the runner. */
 		draw(from?: [number, number, number], to: [number, number, number] = [0, 1, 0]) {

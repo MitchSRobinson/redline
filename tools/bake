@@ -1,20 +1,19 @@
 #!/usr/bin/env node
 // tools/bake             Light every level: sky, bounced sun and red, worked out once and kept in public/light/.
-// tools/bake 3           only level 3 (or "3 8")
+// tools/bake 3           only level 3 (or "3 8", or "wire")
 // tools/bake --check     is the light still right? Fails if a level, its sun or its clouds have changed since it was baked.
 //
 // Run it after changing a level's blocks or props, the direction of its sun, or how deep its clouds lie.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { LEVELS, levelId } from '../src/levels/index.ts';
+import { LEVELS, chosen, levelId } from '../src/levels/index.ts';
 import { HASH } from '../src/view/lightmap.ts';
 import { fill, pack } from './lib/bake-pack.ts';
 import { openScene } from './lib/bake-scene.ts';
 
 const args = process.argv.slice(2);
-const chosen = args.filter(a => /^\d+$/.test(a)).map(a => Number(a) - 1);
-const levels = chosen.length ? chosen.filter(l => LEVELS[l]) : [...LEVELS.keys()];
+const levels = chosen(args);
 const file = level => new URL(`../public/light/${levelId(level)}.bin`, import.meta.url);
 
 /** The hash a level was baked with. */
@@ -28,7 +27,7 @@ function baked(level) {
 
 if (args.includes('--check')) {
 	const old = levels.filter(l => baked(l) !== openScene(l).hash);
-	for (const l of old) console.log(`the light of level ${l + 1} is out of date: run tools/bake ${l + 1}`);
+	for (const l of old) console.log(`the light of ${levelId(l)} is out of date: run tools/bake ${levelId(l)}`);
 	process.exit(old.length ? 1 : 0);
 }
 

@@ -1,6 +1,14 @@
+import type { Medal } from '../levels/medals.ts';
+import type { Row } from './api.ts';
+import type { Standing } from './online.ts';
+
 /** What menus and input may ask of the game. App implements it. */
 export interface Actions {
 	play(level: number): void;
+	/** Run the five levels of a series back to back, on one clock. */
+	playSeries(series: number): void;
+	/** Run a level, or a series, against someone on its board. */
+	race(board: string, row: Row): void;
 	resume(): void;
 	pause(): void;
 	restart(): void;
@@ -23,12 +31,29 @@ export interface Actions {
 
 export type Mode = 'loading' | 'menu' | 'settings' | 'play' | 'pause' | 'win' | 'result';
 
+/** How a run went. */
 export interface Result {
+	/** Where it counts: a level's id, or `series:<id>`. */
+	board: string;
+	/** The level, or the last one of a series run. */
 	level: number;
-	time: number;
-	best: number;
+	/** Set for a series run: which series, and what each level took. */
+	series: { index: number; splits: Split[] } | null;
+	/** The official time, milliseconds. */
+	ms: number;
+	/** The best before this run, or 0. */
+	old: number;
 	newBest: boolean;
 	deaths: number;
 	topSpeed: number;
-	rank: 'S' | 'A' | 'B' | 'C';
+	medal: Medal | null;
+	/** What the server says. It arrives later: App changes it here and calls menu.standingChanged(). */
+	standing: Standing;
+}
+
+/** One level of a series run. */
+export interface Split {
+	ms: number;
+	/** What it took in the best series run so far, or 0. */
+	old: number;
 }

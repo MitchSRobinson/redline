@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// tools/look              What does it look like? The loading page, a level, pause, settings and menu, using real keys.
-// tools/look 3            level 3, played by the autopilot
+// tools/look              What does it look like? The loading page, a level, pause and settings, using real keys; then,
+//                         for a made-up player, the title, a series, boards, results and typing a name.
+// tools/look 3            level 3 (or "wire"), played by the autopilot
 // tools/look 3 2,5.5      level 3 at 2 and 5.5 seconds (past the end: the result screen)
 // tools/look --all        every level at 4 seconds, as one sheet for WebGPU and one for WebGL 2
-// Add --webgl for the fallback that browsers without WebGPU get, or --phone for a phone, played with fingers.
+// Add --webgl for the fallback that browsers without WebGPU get, --phone for a phone, played with fingers, or --half for
+// a window that fills half of a laptop's screen.
 //
 // Builds the game, visits it in a Chrome of its own that runs in the background, and saves to build/look/.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openChrome, sleep } from './lib/chrome.mjs';
+import { pretend, results } from './lib/pretend.mjs';
 import { ROOT, openSite } from './lib/site.mjs';
 
 const SHOTS = path.join(ROOT, 'build/look');
@@ -17,6 +20,8 @@ const [level, seconds = '2,6,10'] = process.argv.slice(2).filter(a => !a.startsW
 const webgl = '?dev&webgl';
 const query = flags.includes('--webgl') ? webgl : '?dev';
 const phone = flags.includes('--phone');
+const half = flags.includes('--half');
+const SIZE = phone ? { width: 844, height: 390, scale: 3, touch: true } : half ? { width: 756, height: 860 } : {};
 
 let failed = false;
 function check(ok, what) {
@@ -26,7 +31,7 @@ function check(ok, what) {
 
 const shot = (page, name) => page.shot(path.join(SHOTS, name + '.jpg'));
 
-/** The way through the menus. */
+/** The first minute of somebody new. */
 async function visit(page) {
 	await sleep(700);
 	/** Choose a row of a menu, counted from 0. */
@@ -49,17 +54,67 @@ async function visit(page) {
 	await choose(3);
 	await sleep(400);
 	await shot(page, '4-settings');
-	await (phone ? page.tapOn('.row:last-child') : page.tap('Escape'));
-	await choose(4, 3);
-	await sleep(1800);
-	await shot(page, '5-menu');
+}
+
+/** The menus as they are after a while: with medals, on the boards. */
+async function visitAgain(page) {
+	const { run, tap, tapOn, until } = page;
+	/** Choose the row with this name. */
+	const choose = async name => {
+		const row = `[...document.querySelectorAll('.row')].findIndex(r => r.querySelector('.name').textContent === '${name}')`;
+		const at = `document.querySelector('.row.on').dataset.row`;
+		if (phone) return tapOn(`.row[data-row="${await run(row)}"]`);
+		for (let i = 0; i < 120 && Number(await run(at)) !== (await run(row)); i++) await tap('ArrowDown');
+		await tap('Enter');
+	};
+	const is = name => until(`document.querySelector('.menu').dataset.at === '${name}'`, 8000, 'the screen: ' + name);
+	const back = () => (phone ? choose('BACK') : tap('Escape'));
+	/** Wait for what slides in and for the board, then take the picture. */
+	const take = async (name, wait = 1300) => sleep(wait).then(() => shot(page, name));
+	await (phone ? tapOn('#run') : tap('Enter'));
+	await is('title');
+	await run(`redline.app.menu.go(redline.app.menu.title, 0)`);
+	await take('5-title', 1800);
+	await (phone ? tapOn('.row') : tap('Enter'));
+	await is('series');
+	await run(`redline.app.menu.go(redline.app.menu.series, 0)`);
+	await take('6-series');
+	await (phone ? tapOn('.corner') : tap('Tab'));
+	await is('board');
+	await take('7-board');
+	await back();
+	await (phone
+		? tapOn('.row.apart')
+		: run(`redline.app.menu.go(redline.app.menu.series, redline.app.menu.rows.length - 2)`));
+	await take('8-series-run');
+	await (phone ? tapOn('.corner') : tap('Tab'));
+	await is('board');
+	await take('9-series-board');
+	await back();
+	await back();
+	await is('title');
+	await choose('SETTINGS');
+	await is('settings');
+	await choose('NAME');
+	await take('10-name');
+	// the autopilot runs through the exit, and the result is another
+	await run(`redline.fly('under', 99).then(() => redline.roll())`);
+	const made = results();
+	for (const [name, result] of Object.entries(made)) {
+		await until(`redline.app.mode === 'result'`, 8000, 'the end of a run');
+		await run(`redline.app.menu.show('result', { result: ${JSON.stringify(result)} })`);
+		await sleep(100);
+		await (phone ? page.fingers('touchStart', [400, 200]).then(() => page.fingers('touchEnd')) : tap('Enter'));
+		await is('result');
+		await take(`${11 + Object.keys(made).indexOf(name)}-result-${name}`, 2200);
+	}
 }
 
 /** Moments of one level. */
 async function moments(page) {
 	await page.run('redline.hideCover()');
 	for (const at of seconds.split(',').map(Number)) {
-		const reached = await page.run(`redline.fly(${level}, ${at})`);
+		const reached = await page.run(`redline.fly(${/^\d+$/.test(level) ? level : `'${level}'`}, ${at})`);
 		if (reached < at - 0.1) await page.run('redline.roll()').then(() => sleep(4500));
 		await shot(page, `level${level}-${at.toFixed(1)}s`);
 	}
@@ -70,11 +125,11 @@ async function sheet(page, name) {
 	await page.run('redline.hideCover()');
 	const levels = await page.run('redline.levels');
 	let html = '<style>body { margin: 0; display: grid; grid: auto / repeat(3, 640px) } img { width: 640px }</style>';
-	for (let n = 1; n <= levels; n++) {
-		await page.run(`redline.fly(${n}, 4)`);
+	for (const id of levels) {
+		await page.run(`redline.fly('${id}', 4)`);
 		html += `<img src="data:image/jpeg;base64,${await page.picture()}">`;
 	}
-	const size = { width: 1920, height: Math.ceil(levels / 3) * 360, deviceScaleFactor: 1, mobile: false };
+	const size = { width: 1920, height: Math.ceil(levels.length / 3) * 360, deviceScaleFactor: 1, mobile: false };
 	await page.send('Emulation.setDeviceMetricsOverride', size);
 	await page.run(`document.open(); document.write(${JSON.stringify(html)}); document.close()`);
 	await page.run('Promise.all([...document.images].map(i => i.decode())).then(() => true)');
@@ -82,10 +137,11 @@ async function sheet(page, name) {
 }
 
 /** Open the game in a browser of its own, take pictures, and see whether it complained. */
-async function open(query, take) {
+async function open(query, take, before = '') {
 	const began = Date.now();
-	const page = await openChrome(phone ? { width: 844, height: 390, scale: 3, touch: true } : {});
+	const page = await openChrome(SIZE);
 	try {
+		if (before) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: before });
 		await page.go(site.url + query);
 		await page.until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
 		check(true, `ready after ${((Date.now() - began) / 1000).toFixed(1)} s`);
@@ -106,7 +162,8 @@ const limit = setTimeout(() => {
 }, 60000);
 if (flags.includes('--all'))
 	await Promise.all([open('?dev', p => sheet(p, 'levels')), open(webgl, p => sheet(p, 'levels-webgl'))]);
-else await open(query, level ? moments : visit);
+else if (level) await open(query, moments);
+else await Promise.all([open(query, visit), open(query, visitAgain, pretend())]);
 clearTimeout(limit);
 site.close();
 if (fs.existsSync(SHOTS)) {

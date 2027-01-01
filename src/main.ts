@@ -47,7 +47,7 @@ async function start() {
 	await cover.ready(begin => (app.input.onStart = begin));
 	void audio.unlock();
 	// whoever has never played starts running at once
-	if (settings.unlocked === 1 && !settings.best[0]) void app.play(0);
+	if (!settings.finished.length && !settings.allOpen) void app.play(0);
 	else app.toMenu();
 }
 

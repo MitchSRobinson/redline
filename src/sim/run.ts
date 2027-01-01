@@ -1,4 +1,4 @@
-import { Vector3, clamp, lerp, lerpAngle, v3 } from './math.ts';
+import { Vector3, atan2, clamp, hypot, lerp, lerpAngle, v3 } from './math.ts';
 import { type Player, ROLL_TIME, State } from './player.ts';
 
 /** Numbers per sample. Ghosts and best runs are stored like this, so changing it makes them unreadable. */
@@ -42,8 +42,10 @@ export function sample(p: Player, jumps: number): number[] {
 	if (p.state === State.WALL) aux = p.wallSide();
 	else if (p.state === State.SWING) aux = p.barAngle;
 	else if (p.rolling > 0) aux = 1 - p.rolling / ROLL_TIME;
-	const yaw = p.speed > 3 ? Math.atan2(-p.velocity.x, -p.velocity.z) : p.yaw;
-	const state = p.state + (p.rolling > 0 ? 0.5 : 0) + (jumps % 2) * 0.25;
+	const yaw = p.speed > 3 ? atan2(-p.velocity.x, -p.velocity.z) : p.yaw;
+	// whoever has fallen hangs in the air until they stand again
+	const doing = p.state === State.FROZEN ? State.AIR : p.state;
+	const state = doing + (p.rolling > 0 ? 0.5 : 0) + (jumps % 2) * 0.25;
 	return [p.pos.x, p.pos.y, p.pos.z, yaw, p.pitch, state, p.stride, p.speed, p.velocity.y, aux];
 }
 
@@ -77,7 +79,7 @@ export class Run {
 		let at = 0;
 		for (let i = 0; i < this.count && i / SAMPLE_HZ <= until; i++) {
 			const k = i * FLOATS;
-			const d = (this.data[k] - to.x) ** 2 + (this.data[k + 1] - to.y) ** 2 + (this.data[k + 2] - to.z) ** 2;
+			const d = hypot(this.data[k] - to.x, this.data[k + 1] - to.y, this.data[k + 2] - to.z);
 			if (d < closest + 0.01) {
 				closest = Math.min(closest, d);
 				at = i;
@@ -95,7 +97,7 @@ export class Run {
 	brokenAt(i: number): boolean {
 		const { data } = this;
 		const [a, b] = [(i - 1) * FLOATS, i * FLOATS];
-		return Math.hypot(data[b] - data[a], data[b + 1] - data[a + 1], data[b + 2] - data[a + 2]) > 3;
+		return hypot(data[b] - data[a], data[b + 1] - data[a + 1], data[b + 2] - data[a + 2]) > 3;
 	}
 
 	private frame(time: number): [number, number, number] {
@@ -120,12 +122,19 @@ export class Run {
 		return lerp(this.world[i / FLOATS], this.world[j / FLOATS], k);
 	}
 
+	/** Was the runner down after a fall? The world waits then. */
+	downAt(time: number): boolean {
+		const d = this.data;
+		const [i] = this.frame(time);
+		return Math.floor(d[i + 5]) === State.AIR && d[i + 7] === 0 && d[i + 8] === 0;
+	}
+
 	/** How fast the runner moved, as the world clock counts it. */
 	paceAt(time: number): number {
 		const d = this.data;
 		const [i, j, k] = this.frame(time);
 		const speed = lerp(d[i + 7], d[j + 7], k);
-		return Math.floor(d[i + 5]) === State.SCRIPT ? Math.max(speed, 7) : Math.hypot(speed, lerp(d[i + 8], d[j + 8], k));
+		return Math.floor(d[i + 5]) === State.SCRIPT ? Math.max(speed, 7) : hypot(speed, lerp(d[i + 8], d[j + 8], k));
 	}
 
 	/** Everything about the runner `time` seconds in. False if there is nothing recorded. */

@@ -1,4 +1,5 @@
 import { type EventDispatcher, Group, type Material, type Mesh, type Texture } from 'three/webgpu';
+import { levelId } from '../levels/index.ts';
 import type { Level } from '../sim/level.ts';
 import { Air } from './air.ts';
 import { buildBlocks, openLight } from './blocks.ts';
@@ -10,9 +11,14 @@ import { loadLight } from './light.ts';
 import { Props } from './props.ts';
 import { Things } from './things.ts';
 
-/** The light of the levels used last, newest at the end. Each takes up to 8 MB, so only a few are kept. */
+/**
+ * The light of the levels used last, newest at the end. Each takes up to 8 MB, so only a few are kept: what a series run
+ * needs at once is its first level, this one, and the next two.
+ */
 const lights = new Map<number, Promise<Texture>>();
-const KEPT = 3;
+const KEPT = 4;
+/** Each level has a city of its own, whatever its number. */
+const seedOf = (index: number) => [...levelId(index)].reduce((n, c) => Math.imul(n, 31) + c.charCodeAt(0), 7) >>> 0;
 /** The level in the scene. Its light stays. */
 let shown = -1;
 
@@ -34,7 +40,7 @@ export class Scenery extends Group {
 		this.air = new Air(level);
 		this.props = new Props(level, kit);
 		this.blocks = buildBlocks(level.solids, light);
-		this.city = buildCity(level, index + 1);
+		this.city = buildCity(level, seedOf(index));
 		this.add(this.blocks, this.city, this.air, this.props, this.things, this.panes.object);
 		// built out of sight, and maybe never shown
 		this.addEventListener('added', () => {

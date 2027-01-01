@@ -2,7 +2,7 @@ import { clamp } from '../sim/math.ts';
 import { add, setClass, setHidden, setTransform } from './dom.ts';
 
 /** What the buttons on the glass ask for, once per touch. */
-export type Press = 'jump' | 'crouch' | 'pause' | 'line' | 'respawn';
+export type Press = 'jump' | 'crouch' | 'pause' | 'restart' | 'line' | 'respawn';
 
 /** How far the stick reaches from where the thumb came down, in CSS pixels. */
 const REACH = 58;
@@ -172,10 +172,13 @@ interface Finger {
 	at: number;
 }
 
+/** An arrow going round. */
+const AGAIN = '<svg viewBox="0 0 24 24"><path d="M19.5 12A7.5 7.5 0 1 1 16 5.6M10.5 5.2H17V-1"/></svg>';
 const BUTTONS = [
 	['jump', 'JUMP'],
 	['crouch', 'SLIDE'],
 	['pause', ''],
+	['restart', AGAIN],
 	['line', 'LINE'],
 	['respawn', 'RETRY'],
 ] as const;

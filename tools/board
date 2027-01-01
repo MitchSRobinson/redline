@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// tools/board                    how many runners each board has
+// tools/board wire               the board of a level, or of a series: "series:walls"
+// tools/board show <id>          a runner, by the 16 letters in front of their name, and where they stand
+// tools/board remove <id>        takes a runner off every board, with their tapes and their name
+// Add --prod or --preview for the boards of the published game. Without either: those of development.
+//
+// It talks to the database that DATABASE_URL in the environment names. To get that, in a folder that "vercel link" knows:
+//   vercel env pull build/boards.env --environment=preview && node --env-file=build/boards.env tools/board --prod
+// Production and preview have the same database, so the file is good for both. Delete it afterwards: it has the password.
+// The boards at the edge follow within six minutes, and a tape that was removed within an hour.
+import { boardKey, boardNames } from '../server/handler.ts';
+import { defaultName } from '../server/names.ts';
+import { storeFrom } from '../server/store.ts';
+
+const args = process.argv.slice(2);
+const [what, id] = args.filter(a => !a.startsWith('--'));
+const stage = args.includes('--prod') ? 'production' : args.includes('--preview') ? 'preview' : 'dev';
+const leave = why => {
+	console.error(why);
+	process.exit(1);
+};
+const known = ['--prod', '--preview'];
+if (args.some(a => a.startsWith('--') && !known.includes(a))) leave('There is only --prod and --preview.');
+const store = storeFrom({ ...process.env, VERCEL_ENV: stage });
+if (!store) leave('No database: set DATABASE_URL. The top of this file says how.');
+
+const time = ms => (ms / 1000).toFixed(3).padStart(8);
+
+/** Prints where a runner stands. False if nowhere. */
+async function show(runner) {
+	let name = '';
+	const lines = [];
+	for (const board of boardNames()) {
+		const { rank, best, total } = await store.rank(boardKey(board), runner);
+		if (!rank) continue;
+		const kept = await store.tapes(boardKey(board), runner, best);
+		name ||= kept?.name ?? '';
+		lines.push(`${board.padEnd(18)} ${time(best)}  ${rank} of ${total}${kept ? '  tape' : ''}`);
+	}
+	console.log(lines.length ? [name || defaultName(runner), ...lines].join('\n') : 'on no board');
+	return lines.length > 0;
+}
+
+try {
+	console.log(`the boards of ${stage}`);
+	if (what === 'show' || what === 'remove') {
+		if (!/^[0-9a-f]{16}$/.test(id ?? '')) leave('Which runner? 16 letters and digits, as a board shows them.');
+		const there = await show(id);
+		if (what === 'remove') {
+			await store.forget(id);
+			if (there) console.log('REMOVED');
+		}
+	} else if (what) {
+		if (!boardNames().includes(what)) leave(`No such board. There are: ${boardNames().join(' ')}`);
+		const { total, rows } = await store.board(boardKey(what), 100);
+		for (const [i, r] of rows.entries())
+			console.log(
+				`${String(i + 1).padStart(3)} ${time(r.ms)}  ${r.id}  ${(r.name || defaultName(r.id)).padEnd(16)}` +
+					`${r.tape ? '  tape' : ''}${r.splits.length ? `  ${r.splits.map(s => time(s).trim()).join(' + ')}` : ''}`,
+			);
+		console.log(`${total} runners`);
+	} else {
+		for (const board of boardNames()) {
+			const { total } = await store.rank(boardKey(board), '0000000000000000');
+			console.log(`${board.padEnd(18)} ${String(total).padStart(6)}`);
+		}
+	}
+} catch (e) {
+	leave(`The database is away: ${e.message}`);
+}

@@ -1,4 +1,4 @@
-import { Quaternion, TAU, UP, Vector3, along, clamp, flat, flatDistance, mod, smoothstep, v3, yawed } from './math.ts';
+import { TAU, UP, Vector3, along, clamp, cos, flat, flatDistance, mod, smoothstep, turned, v3, yawed } from './math.ts';
 import { Body } from './physics.ts';
 import { RADIUS, type Player } from './player.ts';
 import type { Level } from './level.ts';
@@ -12,7 +12,7 @@ import type { Level } from './level.ts';
  * `rewind()`, run when the level starts over, for what a fall leaves alone.
  */
 
-const quatOf = (yaw: number) => new Quaternion().setFromAxisAngle(UP, yaw);
+const quatOf = (yaw: number) => turned(UP, yaw);
 
 export abstract class Thing {
 	abstract readonly kind: string;
@@ -58,6 +58,8 @@ export function nearBox(pos: Vector3, yaw: number, half: Vector3, p: Player, pad
 export class Core extends Thing {
 	readonly kind = 'core';
 	taken = false;
+	/** A checkpoint was reached with it. Without one, a fall puts it back: falling is never a way home. */
+	safe = false;
 
 	override tick = () => {
 		if (this.taken) return;
@@ -66,8 +68,12 @@ export class Core extends Thing {
 		if (Math.abs(y - this.pos.y) < 1.75 && flatDistance(p.pos, this.pos) < 1.6) this.take();
 	};
 
+	override reset = () => {
+		this.taken = this.safe;
+	};
+
 	override rewind = () => {
-		this.taken = false;
+		this.taken = this.safe = false;
 	};
 
 	private take() {
@@ -93,6 +99,8 @@ export class Exit extends Thing {
 	done = false;
 	/** Seconds until it may say LOCKED again. */
 	private nag = 0;
+	/** Where the runner was one tick ago, seen from here. */
+	private last: Vector3 | null = null;
 
 	refresh(first = false) {
 		const open = this.level.coresLeft <= 0;
@@ -117,6 +125,10 @@ export class Exit extends Thing {
 		this.nag = 0;
 	};
 
+	override reset = () => {
+		this.last = null;
+	};
+
 	override tick = (dt: number) => {
 		const { level } = this;
 		const p = level.player;
@@ -126,14 +138,36 @@ export class Exit extends Thing {
 			level.host.sound('land_hard', -8, 0.7);
 			level.host.hint(`LOCKED.   ${level.coresLeft} CORE${level.coresLeft === 1 ? '' : 'S'} LEFT`);
 		}
-		if (this.done || !this.open) return;
+		const from = this.last;
 		const l = this.toLocal(p.pos);
-		l.y += 0.9;
-		if (Math.abs(l.x) < 2.3 && l.y > -1 && l.y < 5.6 && Math.abs(l.z) < 0.9) {
-			this.done = true;
-			level.finish(along(this.pos, UP, 1.9), this.yaw);
-		}
+		this.last = l;
+		if (this.done || !this.open || share(l, l) !== 0) return;
+		this.done = true;
+		level.finish(along(this.pos, UP, 1.9), this.yaw, from ? share(from, l) : 1);
 	};
+}
+
+/** Half the doorway of an exit, and how high its middle is above the runner's feet. */
+const DOOR = v3(2.3, 3.3, 0.9);
+const DOOR_Y = 1.4;
+
+/** On the way from a to b, both seen from the exit: the share of it, 0..1, at which the doorway is entered. */
+function share(a: Vector3, b: Vector3): number {
+	let enter = 0;
+	let leave = 1;
+	for (const axis of ['x', 'y', 'z'] as const) {
+		const from = a[axis] - (axis === 'y' ? DOOR_Y : 0);
+		const by = b[axis] - a[axis];
+		const half = DOOR[axis];
+		if (by === 0) {
+			if (Math.abs(from) >= half) return 1;
+			continue;
+		}
+		const [t0, t1] = [(-half - from) / by, (half - from) / by];
+		enter = Math.max(enter, Math.min(t0, t1));
+		leave = Math.min(leave, Math.max(t0, t1));
+	}
+	return enter <= leave ? enter : 1;
 }
 
 /** A pane that breaks if you hit it fast enough and stops you if not. */
@@ -210,6 +244,7 @@ export class Glass extends Thing {
 	override reset = () => {
 		this.broken = false;
 		this.body.enabled = true;
+		this.brokenAt = this.cooldown = 0;
 	};
 }
 
@@ -236,12 +271,18 @@ export class Platform extends Thing {
 
 	/** Where it is at world time t. */
 	at(t: number, out = v3()): Vector3 {
-		return out.lerpVectors(this.a, this.b, 0.5 - 0.5 * Math.cos((t / this.period + this.phase) * TAU));
+		return out.lerpVectors(this.a, this.b, 0.5 - 0.5 * cos((t / this.period + this.phase) * TAU));
 	}
 
 	override early = (dt: number) => {
 		this.at(this.level.clock.time, this.pos);
 		this.body.moveTo(this.pos, dt);
+	};
+
+	override rewind = () => {
+		this.at(0, this.pos);
+		this.body.moveTo(this.pos, 1);
+		this.body.velocity.set(0, 0, 0);
 	};
 }
 
@@ -284,9 +325,9 @@ export class Hazard extends Thing {
 	at(t: number, out = v3()): Vector3 {
 		if (this.move === 'spin') return out.copy(this.a);
 		const u = this.cycle(t);
-		if (this.move === 'slide') return out.lerpVectors(this.a, this.b, 0.5 - 0.5 * Math.cos(u * TAU));
+		if (this.move === 'slide') return out.lerpVectors(this.a, this.b, 0.5 - 0.5 * cos(u * TAU));
 		let k = 0;
-		if (u < 0.1) k = Math.pow(u / 0.1, 3);
+		if (u < 0.1) k = (u / 0.1) * (u / 0.1) * (u / 0.1);
 		else if (u < 0.28) k = 1;
 		else if (u < 0.8) k = 1 - smoothstep(0.28, 0.8, u);
 		return out.lerpVectors(this.a, this.b, k);
@@ -299,6 +340,8 @@ export class Hazard extends Thing {
 
 	override rewind = () => {
 		this.last = this.cycle(0);
+		this.at(0, this.pos);
+		this.yaw = this.baseYaw;
 	};
 
 	override early = () => {
