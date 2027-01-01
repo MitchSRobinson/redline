@@ -70,9 +70,9 @@ Vercel follows the repository: every pushed branch gets a preview, and what is m
 `redline-boards`, a free Upstash Redis from the Vercel Marketplace, connected to production and preview, each with boards of its own. Without a database the game plays the same and simply shows no boards. It was made like this:
 
 ```sh
-vercel integration accept-terms upstash --scope mitch-9727
-vercel integration add upstash/upstash-kv --name redline-boards --billing-plan free --meta primaryRegion=iad1 --meta autoUpgrade=false --no-connect --scope mitch-9727
-vercel integration resource connect redline-boards redline-parkour -e production -e preview --yes --scope mitch-9727
+vercel integration accept-terms upstash --scope mitchsrobinsons-projects
+vercel integration add upstash/upstash-kv --name redline-boards --billing-plan free --meta primaryRegion=iad1 --meta autoUpgrade=false --no-connect --scope mitchsrobinsons-projects
+vercel integration resource connect redline-boards redline-parkour -e production -e preview --yes --scope mitchsrobinsons-projects
 ```
 
 Upstash may delete a free database that nobody has used for about 30 days.

@@ -11,4 +11,4 @@ case "$1" in
 	*) sed -n 's/^# //p' "$0"; exit 1 ;;
 esac
 tools/check && node tools/lib/output.mjs && cd build/deploy || exit 1
-exec vercel deploy --prebuilt $PROD --scope mitch-9727 --project redline-parkour     # the owner's personal account
+exec vercel deploy --prebuilt $PROD --scope mitchsrobinsons-projects --project redline-parkour     # the owner's personal account
