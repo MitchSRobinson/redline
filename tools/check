@@ -7,7 +7,7 @@
 # Each move is logged in build/check/<level>.log, named as in the level file; a level that fails prints the end of its log.
 # What each level costs the graphics card is in build/check/drawing.log, and each check of the controls in controls.log.
 # menus.log says how long the picture, and each film, had to wait while going through the menus.
-# server.log lists what was tried on the server that keeps the boards.
+# server.log lists what was tried on the server that keeps the boards, and kept.log how often its pages ask the database.
 # moves.log says how far a slide jump and a wall kick carry a runner who does not aim.
 cd "$(dirname "$0")/.." || exit 1
 [ -d node_modules ] || pnpm install || exit 1
@@ -24,6 +24,7 @@ node tools/lib/levels.ts "$@" > $LOG/levels.log 2>&1 & LEVELS=$!
 node tools/lib/engines.mjs > $LOG/engines.log 2>&1 & ENGINES=$!
 if wait $BUILD; then
 	node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
+	node tools/lib/kept.ts > $LOG/kept.log 2>&1 & KEPT=$!
 	node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
 else
 	# the rest can still say what it thinks
@@ -37,6 +38,8 @@ cat $LOG/levels.log
 if [ "$BUILD" ]; then
 	wait $SERVER || BAD=1
 	grep -v "^  pass" $LOG/server.log
+	wait $KEPT || BAD=1
+	grep -v "^  [pW]" $LOG/kept.log
 fi
 wait $ENGINES || BAD=1
 cat $LOG/engines.log

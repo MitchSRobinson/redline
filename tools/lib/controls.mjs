@@ -1,9 +1,9 @@
-// Drives the real game with real key, mouse and touch events and a pretend gamepad: nine players, each in a browser
+// Drives the real game with real key, mouse and touch events and a pretend gamepad: ten players, each in a browser
 // of their own, two at a time, and one who has trouble getting the game at all. tools/check runs this. Mouse look is only
 // checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
-import { shared } from './shared.ts';
+import { shared, unseen } from './shared.ts';
 import { openSite } from './site.ts';
 import { PLACES, pathOf, titleOf } from '../../src/game/places.ts';
 import { LEVELS } from '../../src/levels/index.ts';
@@ -542,28 +542,30 @@ async function touch(site) {
 	await measure();
 	ok(!cut.length, `every row of the menus can be reached on a small screen ${cut}`.trim());
 
-	// the page that says most, on phones both ways and in half a screen
-	await run('window.old = true');
-	await page.go(`${site.url}race/${shared.changed.code}?dev`);
-	await became('!window.old', 8000);
-	await page.loaded();
+	// the pages that say most, on phones both ways and in half a screen
 	const tight = [];
-	for (const [width, height] of [
-		[390, 844],
-		[360, 640],
-		[756, 860],
-		[667, 331],
-		[844, 340],
-	]) {
-		await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
-		await run('redline.frames(2)');
-		const fits = await run(`{
-			const at = what => document.querySelector('#cover ' + what).getBoundingClientRect();
-			at('.thumbs').bottom <= at('#run').top && at('#run').bottom <= ${height} && at('.why').right <= ${width};
-		}`);
-		if (!fits) tight.push(`${width}x${height}`);
+	for (const path of [`play/${unseen.board}/vs/${unseen.id}`, `race/${shared.changed.code}`]) {
+		await run('window.old = true');
+		await page.go(`${site.url}${path}?dev`);
+		await became('!window.old', 8000);
+		await page.loaded();
+		for (const [width, height] of [
+			[390, 844],
+			[360, 640],
+			[756, 860],
+			[667, 331],
+			[844, 340],
+		]) {
+			await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+			await run('redline.frames(2)');
+			const fits = await run(`{
+				const at = what => document.querySelector('#cover ' + what).getBoundingClientRect();
+				at('.thumbs').bottom <= at('#run').top && at('#run').bottom <= ${height} && at('.why').right <= ${width};
+			}`);
+			if (!fits) tight.push(`${path.split('/')[0]} ${width}x${height}`);
+		}
 	}
-	ok(!tight.length, `the page of a shared run fits on phones ${tight}`.trim());
+	ok(!tight.length, `the page of a race fits on phones ${tight}`.trim());
 	await tapOn('#run');
 	ok((await inMode('play')) && (await run('location.pathname.startsWith("/race/")')), 'and one tap starts it');
 	page.noErrors('touch');
@@ -679,7 +681,7 @@ async function boards(site) {
 		ok(kept === true, 'it is not sent again');
 		const row = await run(`fetch('/api/board?' + new URLSearchParams({
 			b: '${board}', rev: JSON.parse(localStorage['redline.records'])['${board}'].rev,
-		})).then(a => a.json()).then(b => b.rows.find(r => r.ms === ${ms}))`);
+		})).then(a => a.json()).then(b => b.rows.findLast(r => r.ms === ${ms}))`);
 		ok(row?.tape, 'it is on the board, with its tape');
 		if (!row) continue;
 		await run(`redline.app.race('${board}', ${JSON.stringify(row)})`);
@@ -959,10 +961,10 @@ async function addresses(site) {
 	await fresh.close();
 }
 
-/** What the tests of shared runs have in common. */
-async function openLink(site, which, save) {
+/** What the tests of races have in common. */
+async function openLink(site, path, save) {
 	const before = `localStorage.redline ??= '${JSON.stringify(save)}';`;
-	const page = await openGame(site, { width: 960, height: 540, path: `race/${shared[which].code}`, before });
+	const page = await openGame(site, { width: 960, height: 540, path, before });
 	const { run, tap, became, inMode, selected, loaded } = page;
 	const wire = () =>
 		run(`performance.getEntriesByType('resource').filter(r => r.name.includes('/api/')).map(r => r.name).join()`);
@@ -995,13 +997,92 @@ async function openLink(site, which, save) {
 		await became('!window.old', 8000);
 		await loaded();
 	};
-	return { ...page, wire, cover, against, race, choose, answer, go, to: code => go(`${site.url}race/${code}`) };
+	/** As `go`, without coming from elsewhere. */
+	const reload = async () => {
+		await run('window.old = true; location.reload()');
+		await became('!window.old', 8000);
+		await loaded();
+	};
+	const to = code => go(`${site.url}race/${code}`);
+	return { ...page, wire, cover, against, race, choose, answer, go, to, reload };
+}
+
+/** Races against those on the boards, each of which has an address. */
+async function rivals(site) {
+	const { fast, slow, series } = shared;
+	const on = ({ board, id }) => `/${board.startsWith('series:') ? board.replace(':', '/') : `play/${board}`}/vs/${id}`;
+	const page = await openLink(site, on(fast).slice(1), { ghost: 'off', online: false });
+	const { run, tap, app, became, inMode, playing, wire, cover, against, race, choose, go, reload } = page;
+	const path = () => run('location.pathname');
+	const at = place => go(site.url + on(place).slice(1));
+	const told = await cover();
+	ok(told === `CAN YOU BEAT ${fast.name} 0:13.925 ON 11 WIRE`, `a run on a board has a page too (${told})`);
+	await run('redline.save.enabled = true');
+	await tap('Enter');
+	ok(await against(fast), 'and one press races it, on a level that is not open');
+	ok((await run('document.title')) === `RACE ${fast.name} ON 11 WIRE / REDLINE`, 'which the tab says');
+	const lost = await race(false);
+	ok(lost.says === `YOU LOST TO ${fast.name} BY ${lost.by}`, `the result says who won (${lost.says})`);
+	await choose('RUN IT AGAIN');
+	ok(await against(fast), 'and once more it is against the same');
+	await run('history.back()');
+	ok(await became(`document.querySelector('.menu').dataset.at === 'title'`), 'Back leaves it, to the title');
+	await run('history.forward()');
+	ok((await against(fast)) && (await path()) === on(fast), 'Forward is the race again');
+	await reload();
+	const again = await cover();
+	await tap('Enter');
+	ok(again === told && (await against(fast)), 'and so is a reload');
+	const closed = await run(`!redline.settings.finished.length && !redline.settings.opened.length`);
+	ok(closed && (await wire()) === '', 'that opens no level, and with ONLINE off asks the server for nothing');
+
+	await at(unseen);
+	const without = await cover();
+	const words = 'ONLY THE FIRST 50 ON A BOARD HAVE A GHOST. IT CAN BE RUN WITHOUT.';
+	ok(without === `THE RUN OF ${unseen.name} 1:39.050 ON 02 HURDLE ${words}`, `a run without a ghost is (${without})`);
+	await tap('Enter');
+	await playing(2);
+	ok(await against({ name: 'ECHO' }), 'and its level can be run');
+	await at({ board: 'under', id: 'f'.repeat(16) });
+	const gone = await cover();
+	ok(
+		gone === 'GONE WHOEVER THIS WAS IS NOT ON THE BOARD NOW. 03 UNDER IS STILL HERE',
+		`so can that of somebody who is not there (${gone})`,
+	);
+	await tap('Enter');
+	await playing(3);
+	ok(await against({ name: 'ECHO' }), 'like any other');
+	await at(series);
+	await tap('Enter');
+	await playing(11);
+	ok((await against({ name: series.name })) && (await app('tour !== null')), 'a series run can be raced as well');
+
+	// from the board
+	await run(`redline.settings.online = true; redline.settings.finished = ['run', 'hurdle']; redline.app.toMenu()`);
+	await inMode('menu');
+	await run(`redline.app.menu.goTo({ at: 'board', series: 0, level: 1 })`);
+	await became(`document.querySelectorAll('.page .row').length > 20`);
+	await choose(slow.name);
+	ok(
+		(await against(slow)) && (await became(`location.pathname === '${on(slow)}'`)),
+		'a race from a board has its address',
+	);
+	await run('history.back()');
+	const back = await became(`document.querySelector('.menu').dataset.at === 'series'`);
+	await run('history.forward()');
+	ok(back && (await against(slow)), 'so Back and Forward lead out of it and into it');
+	await reload();
+	const same = await cover();
+	await tap('Enter');
+	ok(same.startsWith(`CAN YOU BEAT ${slow.name} `) && (await against(slow)), `and a reload, by its page (${same})`);
+	page.noErrors('races against those on a board');
+	await page.close();
 }
 
 /** Somebody who has never played, and wants nothing sent, follows links to shared runs. */
 async function links(site) {
 	// GHOST off says nothing of a race that was asked for
-	const page = await openLink(site, 'fast', { ghost: 'off', online: false });
+	const page = await openLink(site, `race/${shared.fast.code}`, { ghost: 'off', online: false });
 	const { run, tap, key, app, became, inMode, wire, cover, against, race, answer, choose, to } = page;
 	const path = `/race/${shared.fast.code}`;
 	const told = await cover();
@@ -1160,7 +1241,7 @@ async function links(site) {
 
 /** Somebody who has played before wins a race, gives the link to their own run away, and follows it. */
 async function sharing(site) {
-	const page = await openLink(site, 'slow', { finished: ['run', 'hurdle', 'under'] });
+	const page = await openLink(site, `race/${shared.slow.code}`, { finished: ['run', 'hurdle', 'under'] });
 	const { run, tap, app, became, playing, inMode, against, race, answer, choose, go, to, cover } = page;
 	await run('redline.save.enabled = true');
 	// stands in for what the browser does with a link, and for the connection
@@ -1327,7 +1408,7 @@ const limit = setTimeout(() => {
 	process.exit(1);
 }, 150000);
 // two browsers at a time: more of them only hold each other up, and everything else on the machine
-const parts = [menus, addresses, links, keys, sharing, races, boards, pad, touch, downloads];
+const parts = [menus, addresses, links, keys, sharing, rivals, races, boards, pad, touch, downloads];
 const player = async () => {
 	for (let part; (part = parts.shift());) await part(site).catch(e => ok(false, `${part.name}: ${e.message}`));
 };

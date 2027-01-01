@@ -71,7 +71,13 @@ async function start(args: string[], cwd: string, more: Record<string, string>) 
 		server.stderr.on('data', listen);
 		server.on('exit', () => no(new Error(`the server did not start:\n${said}`)));
 	});
-	return { url, close: () => server.kill(), later: () => server.kill('SIGUSR2') };
+	return {
+		url,
+		/** At once: if the next server gets the same port, nobody may still be talking to this one. */
+		close: () => void server.kill('SIGKILL'),
+		/** Nine days pass there: see postgres.ts. */
+		later: () => server.kill('SIGUSR2'),
+	};
 }
 
 /** Where the game is built as it is now. The tools run side by side, so each builds its own, unless there is one for all. */

@@ -35,6 +35,7 @@ for (const script of scripts) {
 const old = await fetch(`${site.url}index.html`, { redirect: 'manual' });
 expect(old.headers.get('location'), '/', 'where /index.html leads');
 expect((await fetch(`${site.url}race/${shared.tie.code}`)).status, 500, 'a shared run without a database');
+expect((await fetch(`${site.url}play/wire/vs/${shared.fast.id}`)).status, 500, 'a run on a board without one');
 site.close();
 // the font and the runner in the picture have to be there as well, and a preview links to itself
 const host = 'a-preview.vercel.app';
@@ -48,6 +49,10 @@ for (const [what, tag] of [
 	expect(told.includes(tag), true, `the page of a shared run, in a preview, with ${what}`);
 const picture = await fetch(`${preview.url}${race}/picture.png`);
 expect(`${picture.status} ${picture.headers.get('content-type')}`, '200 image/png', 'the picture of a shared run');
+const rival = `play/wire/vs/${shared.fast.id}`;
+const there = await (await fetch(preview.url + rival)).text();
+expect(there.includes(`>${shared.fast.name}</p>`), true, 'the page of a run on a board');
+expect(there.includes(`<link rel="canonical" href="https://${host}/${rival}"/>`), true, 'its address');
 preview.close();
 
 const list = name =>

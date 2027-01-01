@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // tools/look              What does it look like? The loading page, a level, pause and settings, using real keys; then,
 //                         for a made-up player, the title, a series, boards, results and typing a name; and the
-//                         pages of shared runs, with the picture that chats show of them, and the races against them.
+//                         pages of races, with the picture that chats show of a shared run, and how the races end.
 // tools/look 3            level 3 (or "wire"), played by the autopilot
 // tools/look 3 2,5.5      level 3 at 2 and 5.5 seconds (past the end: the result screen)
 // tools/look --all        every level at 4 seconds, as one sheet for WebGPU and one for WebGL 2
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openChrome, sleep } from './lib/chrome.mjs';
 import { pretend, results } from './lib/pretend.mjs';
-import { shared } from './lib/shared.ts';
+import { shared, unseen } from './lib/shared.ts';
 import { ROOT, openSite } from './lib/site.ts';
 
 const SHOTS = path.join(ROOT, 'build/look');
@@ -112,11 +112,11 @@ async function visitAgain(page) {
 	}
 }
 
-/** Links to shared runs: the page, the picture, and how a race ends. */
+/** Links to shared runs, and to runs on the boards: the page, the picture, and how a race ends. */
 async function races(page) {
 	const press = key => (phone ? page.tapOn('#run') : page.tap(key));
-	const arrive = async (code, name) => {
-		await page.go(`${site.url}race/${code}${query}`);
+	const arrive = async (where, name) => {
+		await page.go(`${site.url}${where}${query}`);
 		await page.until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
 		await sleep(700);
 		await shot(page, `race-${name}`);
@@ -130,7 +130,7 @@ async function races(page) {
 		await sleep(4200);
 		await shot(page, `race-${name}`);
 	};
-	await arrive(shared.slow.code, '1-page');
+	await arrive(`race/${shared.slow.code}`, '1-page');
 	for (const which of ['slow', 'series', 'fast', 'changed']) {
 		const picture = await fetch(`${site.url}race/${shared[which].code}/picture.png`);
 		check(picture.ok, `a picture for chats: ${which}`);
@@ -150,10 +150,13 @@ async function races(page) {
 	}
 	await page.until(`document.querySelector('.row.share .value').textContent === 'LINK COPIED'`, 8000, 'a link');
 	await shot(page, 'race-4-shared');
-	await arrive(shared.series.code, '5-series');
+	await arrive(`race/${shared.series.code}`, '5-series');
 	await race('6-series-lost', true);
-	await arrive(shared.changed.code, '7-changed');
-	await arrive('gone', '8-gone');
+	await arrive(`race/${shared.changed.code}`, '7-changed');
+	await arrive('race/gone', '8-gone');
+	await arrive(`series/air/vs/${shared.series.id}`, '9-on-a-board');
+	await arrive(`play/${unseen.board}/vs/${unseen.id}`, '10-without-ghost');
+	await arrive(`play/under/vs/${unseen.id}`, '11-not-on-the-board');
 }
 
 /** Moments of one level. */

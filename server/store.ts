@@ -27,12 +27,32 @@ export interface Store {
 	unshare(code: string): Promise<boolean>;
 	/** For the owner: how much is shared, by everyone or by one runner, and the newest hundred of it. */
 	shares(id?: string): Promise<Shares>;
+	/** All that is shared, the newest first. */
+	links(): Promise<Link[]>;
+	/** Where there is something of a runner: on which boards, and in which shared runs. */
+	traces(id: string): Promise<Required<Pick<News, 'boards' | 'codes'>>>;
 	/** Bytes that all shared runs may take. */
 	readonly room: number;
 	/** What nobody outside knows, to tell the codes made here from made-up ones. '' if there is none. */
 	readonly secret: string;
-	/** Called with the codes of shared runs that have just ended, or whose runner is called something else from now on. */
-	changed: (codes: string[]) => void;
+	/** production, preview or dev. */
+	readonly stage: string;
+	/** Called with whatever has just changed, for those who keep some of it: see kept.ts. */
+	changed: (news: News) => void;
+}
+
+/** What has changed. A run that is no best changes nothing. */
+export interface News {
+	/** Boards, as `on`: another run stands on them, or somebody on them is called something else. */
+	boards?: string[];
+	/** Shared runs: new ones, those that have ended, and those whose runner is called something else. */
+	codes?: string[];
+	/** A runner who has been forgotten. */
+	gone?: string;
+	/** A runner for whom something may have changed or not: the answer of the database got lost. */
+	unsure?: string;
+	/** Anything may have changed: see tools/board. */
+	all?: boolean;
 }
 
 export interface Counting {
@@ -72,7 +92,17 @@ export type Shared = Omit<Judging, 'run'>;
 export interface Shares {
 	total: number;
 	bytes: number;
-	rows: { code: string; on: string; id: string; name: string; ms: number; bytes: number }[];
+	rows: (Link & { bytes: number })[];
+}
+
+/** A shared run without what it takes to race it. */
+export interface Link {
+	code: string;
+	on: string;
+	id: string;
+	/** '' if they have not chosen one. */
+	name: string;
+	ms: number;
 }
 
 /** How many runs one runner may share. The one after that ends the oldest. */
@@ -113,11 +143,12 @@ const DEADLOCK = '40P01';
 export class PostgresStore implements Store {
 	protected readonly sql: Sql;
 	readonly secret: string;
+	readonly stage: string;
 	private readonly schema: string;
 	/** Days that a board is kept after the last run on it. */
 	private readonly keep: number;
 	readonly room: number;
-	changed: (codes: string[]) => void = () => {};
+	changed: (news: News) => void = () => {};
 	/** Counters that are full, so that whoever goes on asking costs nothing. */
 	private readonly full = new Set<string>();
 	private minute = 0;
@@ -129,6 +160,7 @@ export class PostgresStore implements Store {
 		if (!/^[a-z0-9_]+$/.test(stage)) throw new Error(`not a stage: ${stage}`);
 		this.sql = neon(url);
 		this.secret = url;
+		this.stage = stage;
 		this.schema = `redline_${stage}`;
 		this.keep = stage === 'production' ? 90 : 7;
 		this.room = roomIn(stage);
@@ -325,22 +357,35 @@ export class PostgresStore implements Store {
 			and not exists (select from ${shared} where board = ${on} and run = ${run} and runner <> ${id})`;
 	}
 
-	/** Put into the statement that says what a runner is called: what they share, if that is news. */
+	/** Put into the statement that says what a runner is called: where there is another name until now. */
 	private renamed(id: string, name: string): Statement {
-		const { names, shared } = this.tables;
+		const { names, bests, shared } = this.tables;
 		return this.sql`array(select code from ${shared} join ${names} using (runner)
-			where runner = ${id} and name <> ${name})`;
+				where runner = ${id} and name <> ${name}) as codes,
+			array(select board from ${bests} join ${names} using (runner)
+				where runner = ${id} and name <> ${name}) as boards`;
 	}
 
-	private tell(codes: string[]) {
-		if (codes.length) this.changed(codes);
+	private tell({ boards = [], codes = [], ...more }: News) {
+		if (boards.length || codes.length || more.unsure) this.changed({ boards, codes, ...more });
+	}
+
+	/** To change something of a runner. Without an answer it may have been done all the same. */
+	private async change(id: string, ...statements: Statement[]): Promise<Rows[]> {
+		try {
+			return await this.ask(...statements);
+		} catch (e) {
+			this.tell({ unsure: id });
+			throw e;
+		}
 	}
 
 	async judge({ on, id, ms, run, tapes, splits, name }: Judging): Promise<Judged | 'copied'> {
 		const { sql } = this;
 		const { boards, names, bests, sent } = this.tables;
 		const today = new Date().getUTCDate();
-		const said = await this.ask(
+		const said = await this.change(
+			id,
 			this.lock(id),
 			sql`delete from ${boards} where board = ${on} and seen < ${this.expired}`,
 			// locks it: from here on nobody else is judged on this board, and nobody on it is forgotten
@@ -367,7 +412,7 @@ export class PostgresStore implements Store {
 			), noted as (
 				insert into ${sent} select ${on}, ${run}, ${id} from better on conflict do nothing
 			)
-			select exists (select from fair) as fair, ${this.renamed(id, name)} as renamed`,
+			select exists (select from fair) as fair, exists (select from better) as better, ${this.renamed(id, name)}`,
 			// at most one runner has just been pushed out
 			sql`update ${bests} set tapes = null where board = ${on} and tapes is not null and runner =
 				(select runner from ${bests} where board = ${on} order by ms, seq offset ${TAPES} limit 1)`,
@@ -375,9 +420,9 @@ export class PostgresStore implements Store {
 			...(today === this.swept ? [] : this.sweep()),
 		);
 		this.swept = today;
-		const [[{ fair, renamed }], , [{ rank, best, total }]] = said.slice(3);
-		if (!fair) return 'copied';
-		this.tell(renamed);
+		const [[news], , [{ rank, best, total }]] = said.slice(3);
+		if (!news.fair) return 'copied';
+		this.tell({ codes: news.codes, boards: news.better ? [...new Set([on, ...news.boards])] : news.boards });
 		return { rank, best, total };
 	}
 
@@ -429,7 +474,7 @@ export class PostgresStore implements Store {
 
 	async rename(id: string, name: string) {
 		const { names } = this.tables;
-		const [[{ renamed }]] = await this.ask(this.sql`select ${this.renamed(id, name)} as renamed`);
+		const [[renamed]] = await this.ask(this.sql`select ${this.renamed(id, name)}`);
 		try {
 			await this.ask(this.sql`update ${names} set name = ${name} where runner = ${id}`);
 		} finally {
@@ -439,29 +484,41 @@ export class PostgresStore implements Store {
 
 	async forget(id: string) {
 		const { boards, names, bests, sent, shared } = this.tables;
-		let [ended] = await this.ask(this.sql`select code from ${shared} where runner = ${id}`);
+		const all = await this.traces(id);
 		try {
 			const said = await this.ask(
 				this.lock(id),
 				// whoever is being judged on one of these gets an answer that still holds
 				this.sql`select from ${boards} where board in (select board from ${bests} where runner = ${id})
 					order by board for update`,
-				this.sql`delete from ${bests} where runner = ${id}`,
+				this.sql`delete from ${bests} where runner = ${id} returning board`,
 				this.sql`delete from ${sent} where runner = ${id}`,
 				this.sql`delete from ${shared} where runner = ${id} returning code`,
 				this.sql`delete from ${names} where runner = ${id}`,
 			);
-			ended = said[4];
+			// some may have come in between
+			all.boards = [...new Set([...all.boards, ...said[2].map(r => r.board)])];
+			all.codes = [...new Set([...all.codes, ...said[4].map(r => r.code)])];
 		} finally {
-			this.tell(ended.map(r => r.code));
+			this.tell({ ...all, gone: id });
 		}
+	}
+
+	async traces(id: string) {
+		const { bests, shared } = this.tables;
+		const [boards, codes] = await this.ask(
+			this.sql`select board from ${bests} where runner = ${id}`,
+			this.sql`select code from ${shared} where runner = ${id}`,
+		);
+		return { boards: boards.map(r => r.board as string), codes: codes.map(r => r.code as string) };
 	}
 
 	async share({ on, id, ms, run, tapes, splits, name }: Judging, code: string) {
 		const { sql } = this;
 		const { names, shared } = this.tables;
 		const bytes = sizeOf(tapes);
-		const [, [stays], ended, [{ kept, copied }]] = await this.ask(
+		const [, [stays], ended, [{ kept, copied }]] = await this.change(
+			id,
 			this.lock(id),
 			// two who share the same run at once: the second waits here for the first, and then has nothing to add
 			sql`with fair as (
@@ -476,13 +533,14 @@ export class PostgresStore implements Store {
 			insert into ${shared} as s
 			select ${code}, ${on}, ${run}, ${id}, ${ms}, ${splits}::int[], ${tapes}::text[], ${bytes}, now() from fits
 			on conflict (board, run) do update set seen = excluded.seen where s.runner = excluded.runner
-			returning ${this.renamed(id, name)} as renamed`,
+			returning ${this.renamed(id, name)}`,
 			sql`delete from ${shared} where code in
 				(select code from ${shared} where runner = ${id} order by seen desc offset ${SHARES}) returning code`,
 			sql`select (select code from ${shared} where board = ${on} and run = ${run} and runner = ${id}) as kept,
 				not exists (${this.fair(on, run, id)}) as copied`,
 		);
-		this.tell([...(stays?.renamed ?? []), ...ended.map(r => r.code)]);
+		const codes = [...(stays?.codes ?? []), ...ended.map(r => r.code), ...(kept === code ? [code] : [])];
+		this.tell({ codes, boards: stays?.boards });
 		return kept ? { code: kept as string } : copied ? 'copied' : 'full';
 	}
 
@@ -497,8 +555,17 @@ export class PostgresStore implements Store {
 
 	async unshare(code: string) {
 		const [ended] = await this.ask(this.sql`delete from ${this.tables.shared} where code = ${code} returning code`);
-		this.tell(ended.map(r => r.code));
+		this.tell({ codes: ended.map(r => r.code) });
 		return ended.length > 0;
+	}
+
+	async links() {
+		const { names, shared } = this.tables;
+		const [rows] = await this.ask(
+			this.sql`select code, board as on, runner as id, name, ms from ${shared} s join ${names} using (runner)
+				where s.seen >= ${this.ended} order by s.seen desc`,
+		);
+		return rows as Link[];
 	}
 
 	async shares(id = ''): Promise<Shares> {

@@ -101,6 +101,12 @@ export interface SharedRun {
 	tapes: string[];
 }
 
+/**
+ * What the page of a race has in it, so that the game need not ask: a shared run, or without a `code` the one that somebody
+ * has on a board now. No tapes if that left no ghost, and no name either if they are not there.
+ */
+export type RaceSent = Omit<SharedRun, 'code'> & { code?: string };
+
 export interface Refusal {
 	/**
 	 * stale: this page is older than the server's levels, so reload. invalid: the run does not get to the exit, or the

@@ -3,7 +3,7 @@ import { TIMES } from '../levels/times.ts';
 import type { LevelInfo } from '../levels/series.ts';
 import { Run } from '../sim/run.ts';
 import { playSeries } from '../sim/verify.ts';
-import type { Row, SharedRun } from './api.ts';
+import type { RaceSent, Row } from './api.ts';
 import { get } from './get.ts';
 import { type Standings, boardOf, myId, tapesBehind } from './online.ts';
 import { type Place, runOf } from './places.ts';
@@ -169,28 +169,27 @@ export async function behind(board: string, row: Row): Promise<Rival[] | null> {
 	return tapes && play(`${board} ${row.id} ${row.ms}`, called(row), levelsOf(board), () => tapes);
 }
 
-/** A shared run that somebody came here to race. */
+/** A run of somebody's that has an address, for a race against it. */
 export interface Challenge {
-	code: string;
 	/** Its address, and the level or series it is about. */
 	place: Place;
-	/** Its runner, level by level. Null if the level has changed since: the run does not work there any more. */
+	/** Its runner, level by level. Null if it cannot be raced: it left no ghost, or the level has changed since. */
 	rivals: Rival[] | null;
 }
 
 /**
- * The shared run that this page was made for: it is in the page, so that nothing has to be asked for. Null if it is gone,
- * and undefined on a page that is about something else.
+ * The run that this page was made for: it is in the page, so that nothing has to be asked for. Null if it was shared and is
+ * gone, and undefined on a page that is about something else.
  */
 export function challenge(): Challenge | null | undefined {
 	const text = document.getElementById('race')?.textContent;
-	const run = text && (JSON.parse(text) as SharedRun | null);
+	const run = text && (JSON.parse(text) as RaceSent | null);
 	if (!run) return text ? null : undefined;
-	const { code, board, name, tapes } = run;
-	const place: Place = { ...runOf(board), at: 'race', code, name };
-	const same = run.rev === revOfBoard(board);
-	const rivals = same ? play(`${board} ${code}`, called(run), levelsOf(board), () => tapes.map(fromText)) : null;
-	return { code, place, rivals };
+	const { code, board, id, name, ms, tapes } = run;
+	const place: Place = { ...runOf(board), at: 'race', name, ...(code ? { code } : { runner: id }) };
+	const works = tapes.length > 0 && run.rev === revOfBoard(board);
+	const key = `${board} ${code ?? `${id} ${ms}`}`;
+	return { place, rivals: works ? play(key, called(run), levelsOf(board), () => tapes.map(fromText)) : null };
 }
 
 function topOf(level: number): Rival | null {

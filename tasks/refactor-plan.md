@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 and the smoother menus are built and tried on preview deployments. They wait for the owner's play test.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 and the smoother menus are built and tried on preview deployments, and phase 3 has begun. They wait for the owner's play test.
 
 ## Goals
 
@@ -75,7 +75,7 @@ Different from what was planned, or worth knowing:
 
 - The page of a run that is gone says so with status 200 and not 404. For a 404 Next.js sends a page of its own without the game in it. It is kept out of search engines all the same.
 - A time run through a link on a level that is not open is kept and sent like any other, with its medal. It does not count as finished, so it opens nothing.
-- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. Codes that only the server can make up, and a limit for each server on all others, keep made-up links from waking the database.
+- The page cannot tell who asks without being made anew for each of them, so there is no limit for each address. A list of all shared runs that the server keeps, and codes that only it can make up, keep made-up links from waking the database.
 - The picture of a race is drawn with its own small copy of the font as TTF, and a small cut of the runner, since Next.js reads no WOFF2. It has about 220 KB.
 - The code has grown to 538 KB, and stays below the limit of 545.
 
@@ -90,6 +90,13 @@ Different from what was planned, or worth knowing:
 **Done when:** a link pasted into a real chat app shows the right preview, and opens the right race on a desktop and a phone. Cover the cases of a changed level, a deleted run and a locked level.
 
 ### Phase 3: public pages
+
+**State:** begun on the branch `public-pages`. What the pages stand on is built: whole boards, runners and ghosts that are kept and only asked for again after a change (`server/kept.ts`), the word of `tools/board` to the site, and `/play/<level>/vs/<runner>` and `/series/<series>/vs/<runner>` to race a run on a board. The checks count what reaches the database, with boards of 20,000 runners. It has not been tried on Vercel or Neon. Still to do: the pages themselves, and what search engines are told.
+
+Different from what was planned, or worth knowing:
+
+- All shared runs are kept as one list, and not one for each runner: see `docs/SPEEDRUN.md` for the hours.
+- The game's own boards still come from `/api/board`, which asks the database after a quiet minute. They could be made from what is kept as well.
 
 - A page for each board, showing all runners and not only the first 100, with search by name.
 - A page for each runner, with their name, medals, best times, ranks and shared runs.

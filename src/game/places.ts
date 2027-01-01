@@ -2,15 +2,16 @@ import { LEVELS, SERIES, firstOf } from '../levels/index.ts';
 
 /** A screen that has an address. The server has a page for each, and the game opens where that page says. */
 export interface Place {
-	/** At `play` a level or a series is run, paused or just finished. So it is at `race`, against a run that was shared. */
+	/** At `play` a level or a series is run, paused or just finished. So it is at `race`, against somebody's run. */
 	at: 'title' | 'series' | 'play' | 'board' | 'settings' | 'race';
 	/** Which series it is about, and which level: none if it is about all of them, as one run. */
 	series?: number;
 	level?: number;
 	/** The row that is selected there. It is not part of the address. */
 	row?: number;
-	/** At `race`: which shared run, and whose. */
+	/** At `race`: which shared run, or else whose run on the board, and what they are called. */
 	code?: string;
+	runner?: string;
 	name?: string;
 }
 
@@ -27,12 +28,13 @@ export const PLACES: readonly Place[] = [
 	]),
 ];
 
-export function pathOf({ at, series, level, code }: Place): string {
-	if (at === 'race') return `/race/${code}`;
+export function pathOf({ at, series, level, code, runner }: Place): string {
+	if (code) return `/race/${code}`;
 	if (at === 'settings') return '/settings';
 	if (series === undefined) return '/';
-	if (level !== undefined) return `/play/${LEVELS[level].id}${at === 'board' ? '/board' : ''}`;
-	return `/series/${SERIES[series].id}${at === 'board' ? '/board' : at === 'play' ? '/run' : ''}`;
+	const more = at === 'board' ? '/board' : at === 'race' ? `/vs/${runner}` : '';
+	if (level !== undefined) return `/play/${LEVELS[level].id}${more}`;
+	return `/series/${SERIES[series].id}${at === 'play' ? '/run' : more}`;
 }
 
 /** What a tab, a bookmark or the history calls it. */
@@ -41,7 +43,7 @@ export function titleOf(place: Place): string {
 	if (at === 'settings') return 'SETTINGS / REDLINE';
 	if (series === undefined) return 'REDLINE';
 	const how = at === 'board' ? ' BOARD' : at === 'play' && level === undefined ? ' RUN' : '';
-	return `${at === 'race' ? `RACE ${name} ON ` : ''}${courseAt(place)}${how} / REDLINE`;
+	return `${at === 'race' && name ? `RACE ${name} ON ` : ''}${courseAt(place)}${how} / REDLINE`;
 }
 
 /** The level or the series it is about, with its number. */
@@ -53,7 +55,11 @@ const byPath = new Map(PLACES.map(p => [pathOf(p), p]));
 /** The place behind an address, or the title. Whose run is raced is for the page to say. */
 export function placeAt(path: string): Place {
 	const [, code] = /^\/race\/([^/]+)\/?$/.exec(path) ?? [];
-	return code ? { at: 'race', code } : (byPath.get(path.replace(/(.)\/$/, '$1')) ?? { at: 'title' });
+	if (code) return { at: 'race', code };
+	const [, what, id, runner] = /^\/(play|series)\/([^/]+)\/vs\/([^/]+)\/?$/.exec(path) ?? [];
+	const on = what && runOf(what === 'play' ? id : `series:${id}`);
+	if (on) return { ...on, at: 'race', runner };
+	return byPath.get(path.replace(/(.)\/$/, '$1')) ?? { at: 'title' };
 }
 
 /** Where a board's level or series is run. Undefined if there is no such board any more. */

@@ -5,13 +5,17 @@
 // tools/board remove <id>        takes a runner off every board, with their tapes, what they share and their name
 // tools/board shared             how much is shared with race links, and the newest hundred
 // tools/board unshare <code>     ends one shared run, by the end of its link: /race/<code>
+// tools/board tell               has the site look at everything anew, if it could not be told before
 // Add --prod or --preview for the boards of the published game. Without either: those of development.
 //
 // It talks to the database that DATABASE_URL in the environment names. To get that, in a folder that "vercel link" knows:
 //   vercel env pull build/boards.env --environment=preview && node --env-file=build/boards.env tools/board --prod
 // Production and preview have the same database, so the file is good for both. Delete it afterwards: it has the password.
-// The boards at the edge follow within six minutes, and a tape that was removed within an hour, a shared run within two.
-import { boardKey, boardNames } from '../server/handler.ts';
+//
+// The public pages keep what they have read, so the site is told what has changed: the published one with --prod, and with
+// --preview the one whose address is in REDLINE_SITE. If it cannot be reached, its pages may show it for eight days more.
+// The game's own boards follow within six minutes, and a tape that was removed within an hour.
+import { boardKey, boardNames, signed } from '../server/handler.ts';
 import { defaultName } from '../server/names.ts';
 import { storeFrom } from '../server/store.ts';
 
@@ -26,6 +30,27 @@ const known = ['--prod', '--preview'];
 if (args.some(a => a.startsWith('--') && !known.includes(a))) leave('There is only --prod and --preview.');
 const store = storeFrom({ ...process.env, VERCEL_ENV: stage });
 if (!store) leave('No database: set DATABASE_URL. The top of this file says how.');
+
+const SITE = process.env.REDLINE_SITE || (stage === 'production' ? 'https://redline-parkour.vercel.app' : '');
+
+/** Tells the site what has changed. What has been done here is done, whether it hears of it or not. */
+async function tell(news) {
+	let why = 'REDLINE_SITE does not say where it is';
+	if (SITE) {
+		const body = JSON.stringify(signed(store, news));
+		const headers = { 'content-type': 'application/json' };
+		const signal = AbortSignal.timeout(15_000);
+		const answer = await fetch(new URL('/api/told', SITE), { method: 'POST', headers, body, signal }).catch(() => null);
+		if (answer?.ok && answer.headers.get('content-type')?.includes('json')) return console.log('THE SITE KNOWS');
+		why = answer ? `${SITE} answers ${answer.status}` : `${SITE} cannot be reached`;
+	}
+	console.log(`THE SITE DOES NOT KNOW: ${why}. Its pages may show this for eight days more.`);
+	console.log(
+		`Once it can be told: tools/board tell${stage === 'dev' ? '' : ` --${stage === 'production' ? 'prod' : 'preview'}`}`,
+	);
+}
+const told = [];
+store.changed = news => void told.push(tell(news));
 
 const time = ms => (ms / 1000).toFixed(3).padStart(8);
 
@@ -72,6 +97,8 @@ try {
 	} else if (what === 'unshare') {
 		if (!id) leave('Which run? The letters at the end of its link.');
 		console.log((await store.unshare(id)) ? 'ENDED' : 'no run is shared by this code');
+	} else if (what === 'tell') {
+		await tell({ all: true });
 	} else if (what) {
 		if (!boardNames().includes(what)) leave(`No such board. There are: ${boardNames().join(' ')}`);
 		const { total, rows } = await store.board(boardKey(what), 100);
@@ -87,6 +114,8 @@ try {
 			console.log(`${board.padEnd(18)} ${String(total).padStart(6)}`);
 		}
 	}
+	await Promise.all(told);
 } catch (e) {
+	await Promise.all(told);
 	leave(`The database is away: ${e.message}`);
 }

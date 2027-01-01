@@ -18,7 +18,7 @@ const PICTURE = {
  * only: to them all the others are the same loading page, and what is on a board will be on a page of its own. A page that
  * is about one run has more to `say`.
  */
-export function about(place: Place, say?: { title: string; description: string; picture: typeof PICTURE }): Metadata {
+export function about(place: Place, say?: { title: string; description: string; picture?: typeof PICTURE }): Metadata {
 	const url = pathOf(place);
 	const title = titleOf(place);
 	return {

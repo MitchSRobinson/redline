@@ -1,10 +1,10 @@
-import { createHash, createHmac, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Board, NameKept, Rank, Refusal, RunJudged, RunShared, SharedRun, TapeSent } from '../src/game/api.ts';
 import { LARGEST, LONGEST } from '../src/game/api.ts';
 import { LEVELS, type LevelInfo, SERIES } from '../src/levels/index.ts';
 import { type Played, playSeries, revOf, revOfAll } from '../src/sim/verify.ts';
 import { defaultName, tidyName } from './names.ts';
-import { Away, type Judging, type Store, sizeOf } from './store.ts';
+import { Away, type Judging, type News, type Store, sizeOf } from './store.ts';
 
 /**
  * The server: src/game/api.ts says what it is asked and what it answers. Whatever comes in may be made up, so all of it
@@ -20,6 +20,10 @@ const A_DAY = 5_000_000;
 /** Bytes of a request: five tapes in base64 and what is around them, or a token and a name. */
 const LARGEST_RUN = Math.ceil(LARGEST / 3) * 4 * 5 + 1000;
 const LARGEST_CHANGE = 1000;
+/** What tools/board tells may be about a hundred shared runs, and boards of older versions. */
+const LARGEST_NEWS = 50_000;
+/** Seconds that the clock of whoever runs tools/board may be off, and that somebody could send the same again. */
+const APART = 120;
 
 /** At the edge a board is as good as new for a minute, and shown for five more while a new one is fetched. */
 const FOR_A_MOMENT = 'public, max-age=5, s-maxage=60, stale-while-revalidate=300';
@@ -287,6 +291,36 @@ async function forget(store: Store, request: Request): Promise<Response> {
 	return json({});
 }
 
+/**
+ * Only somebody who has the address of the database can say this. The key is not that address itself, and what is meant for
+ * one stage is worth nothing to another.
+ */
+function proofOf({ secret, stage }: Store, at: number, news: News): string {
+	const key = createHmac('sha256', secret).update('tools/board').digest();
+	return createHmac('sha256', key)
+		.update(JSON.stringify([stage, at, news]))
+		.digest('hex');
+}
+
+/** What tools/board sends after it has changed something by itself. */
+export function signed(store: Store, news: News) {
+	const at = Math.floor(Date.now() / 1000);
+	return { at, news, proof: proofOf(store, at, news) };
+}
+
+/** POST /api/told: tools/board has changed something, and pages are kept here that do not know it yet. */
+async function told(store: Store, request: Request): Promise<Response> {
+	const { at, news, proof } = await bodyOf(request, LARGEST_NEWS);
+	// without a secret anyone could say so
+	if (!store.secret || typeof at !== 'number' || !news || typeof proof !== 'string') throw invalid();
+	const wanted = Buffer.from(proofOf(store, at, news));
+	const got = Buffer.from(proof);
+	if (got.length !== wanted.length || !timingSafeEqual(got, wanted)) throw invalid(403);
+	if (Math.abs(Date.now() / 1000 - at) > APART) throw invalid(403);
+	store.changed(news);
+	return json({});
+}
+
 const ANSWERS: Record<string, ['GET' | 'POST', (store: Store, request: Request, url: URL) => Promise<Response>]> = {
 	run: ['POST', run],
 	board: ['GET', board],
@@ -296,6 +330,7 @@ const ANSWERS: Record<string, ['GET' | 'POST', (store: Store, request: Request, 
 	shared: ['GET', shared],
 	name: ['POST', rename],
 	forget: ['POST', forget],
+	told: ['POST', told],
 };
 
 /** The server with these boards behind it, or null if there are none: then every answer is that they are away. */

@@ -2,6 +2,8 @@ import {
 	type Counting,
 	type Judged,
 	type Judging,
+	type Link,
+	type News,
 	type Place,
 	roomIn,
 	SHARES,
@@ -38,10 +40,11 @@ export class MemoryStore implements Store {
 	private readonly names = new Map<string, string>();
 	private readonly counts = new Map<string, number>();
 	/** By code, whoever was last shared at the end. */
-	private readonly links = new Map<string, Judging>();
+	private readonly given = new Map<string, Judging>();
 	readonly room = roomIn('dev');
 	readonly secret = '';
-	changed: (codes: string[]) => void = () => {};
+	readonly stage = 'dev';
+	changed: (news: News) => void = () => {};
 	/** Whoever plays on this machine may ask as often as they like. */
 	private readonly patient: boolean;
 
@@ -58,23 +61,27 @@ export class MemoryStore implements Store {
 	}
 
 	/** What a runner shares, the oldest first. */
-	private linksOf = (id: string) => [...this.links].filter(([, r]) => r.id === id).map(([code]) => code);
+	private linksOf = (id: string) => [...this.given].filter(([, r]) => r.id === id).map(([code]) => code);
 
 	private copied = (on: string, run: string, id: string) =>
 		(this.boards.get(on)?.sent.get(run) ?? id) !== id ||
-		[...this.links.values()].some(r => r.on === on && r.run === run && r.id !== id);
+		[...this.given.values()].some(r => r.on === on && r.run === run && r.id !== id);
 
+	private boardsOf = (id: string) => [...this.boards].filter(([, b]) => b.runners.has(id)).map(([on]) => on);
+
+	/** Gives where there was another name until now. */
 	private call(id: string, name: string) {
 		const before = this.names.get(id);
 		this.names.set(id, name);
-		if (before !== undefined && before !== name) this.tell(this.linksOf(id));
+		const same = before === undefined || before === name;
+		return same ? { boards: [], codes: [] } : { boards: this.boardsOf(id), codes: this.linksOf(id) };
 	}
 
 	private bytes = (id = '') =>
-		[...this.links.values()].reduce((n, r) => n + (!id || r.id === id ? sizeOf(r.tapes) : 0), 0);
+		[...this.given.values()].reduce((n, r) => n + (!id || r.id === id ? sizeOf(r.tapes) : 0), 0);
 
-	private tell(codes: string[]) {
-		if (codes.length) this.changed(codes);
+	private tell({ boards = [], codes = [], ...more }: News) {
+		if (boards.length || codes.length) this.changed({ boards, codes, ...more });
 	}
 
 	private sorted(on: string): [string, Entry][] {
@@ -86,7 +93,8 @@ export class MemoryStore implements Store {
 		if (!board) this.boards.set(on, (board = { seq: 0, runners: new Map(), sent: new Map() }));
 		if (this.copied(on, run, id)) return 'copied';
 		const old = board.runners.get(id);
-		if (!old || ms < old.ms) {
+		const better = !old || ms < old.ms;
+		if (better) {
 			board.sent.set(run, id);
 			const runs = [...(old?.runs ?? []), run];
 			board.runners.set(id, { ms, seq: ++board.seq, splits, tapes: null, runs });
@@ -95,7 +103,8 @@ export class MemoryStore implements Store {
 			if (rank < TAPES) now[rank][1].tapes = tapes;
 			if (now[TAPES]) now[TAPES][1].tapes = null;
 		}
-		this.call(id, name);
+		const { boards, codes } = this.call(id, name);
+		this.tell({ codes, boards: better ? [...new Set([on, ...boards])] : boards });
 		return this.rank(on, id);
 	}
 
@@ -120,49 +129,59 @@ export class MemoryStore implements Store {
 	}
 
 	async rename(id: string, name: string) {
-		if (this.names.has(id)) this.call(id, name);
+		if (this.names.has(id)) this.tell(this.call(id, name));
+	}
+
+	async traces(id: string) {
+		return { boards: this.boardsOf(id), codes: this.linksOf(id) };
 	}
 
 	async forget(id: string) {
+		const all = await this.traces(id);
 		this.names.delete(id);
 		for (const { runners, sent } of this.boards.values()) {
 			for (const run of runners.get(id)?.runs ?? []) sent.delete(run);
 			runners.delete(id);
 		}
-		const codes = this.linksOf(id);
-		for (const code of codes) this.links.delete(code);
-		this.tell(codes);
+		for (const code of all.codes) this.given.delete(code);
+		this.tell({ ...all, gone: id });
 	}
 
 	async share(run: Judging, code: string) {
 		const { on, id, name } = run;
 		if (this.copied(on, run.run, id)) return 'copied';
-		const before = this.linksOf(id).find(c => this.links.get(c)?.on === on && this.links.get(c)?.run === run.run);
+		const before = this.linksOf(id).find(c => this.given.get(c)?.on === on && this.given.get(c)?.run === run.run);
 		if (!before && this.bytes() + sizeOf(run.tapes) > this.room) return 'full';
 		const kept = before ?? code;
-		this.links.delete(kept);
-		this.links.set(kept, run);
-		this.call(id, name);
+		this.given.delete(kept);
+		this.given.set(kept, run);
+		const { boards, codes } = this.call(id, name);
+		this.tell({ boards, codes: before ? codes : [...new Set([kept, ...codes])] });
 		const [oldest, ...others] = this.linksOf(id);
 		if (others.length >= SHARES) await this.unshare(oldest);
 		return { code: kept };
 	}
 
 	async shared(code: string) {
-		const kept = this.links.get(code);
+		const kept = this.given.get(code);
 		if (!kept) return null;
 		const { run, ...rest } = kept;
 		return { ...rest, name: this.names.get(rest.id) ?? '' };
 	}
 
 	async unshare(code: string) {
-		const there = this.links.delete(code);
-		if (there) this.tell([code]);
+		const there = this.given.delete(code);
+		if (there) this.tell({ codes: [code] });
 		return there;
 	}
 
+	async links(): Promise<Link[]> {
+		const all = [...this.given].reverse();
+		return all.map(([code, { on, id, ms }]) => ({ code, on, id, name: this.names.get(id) ?? '', ms }));
+	}
+
 	async shares(id = ''): Promise<Shares> {
-		const all = [...this.links].reverse().filter(([, r]) => !id || r.id === id);
+		const all = [...this.given].reverse().filter(([, r]) => !id || r.id === id);
 		const rows = all.map(([code, r]) => {
 			return { code, on: r.on, id: r.id, name: this.names.get(r.id) ?? '', ms: r.ms, bytes: sizeOf(r.tapes) };
 		});

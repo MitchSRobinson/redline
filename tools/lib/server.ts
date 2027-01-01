@@ -302,10 +302,15 @@ async function tryShares(store: Store) {
 	// whoever is still there from before has sent the same runs
 	for (const b of [level!.id, `series:${series?.id}`])
 		for (const { id } of (await store.board(boardKey(b), 100)).rows) await store.forget(id);
-	/** The codes whose pages are out of date. */
+	/** The codes whose pages are out of date, and the boards. */
 	const told: string[] = [];
-	store.changed = codes => void told.push(...codes);
+	const boards: string[] = [];
+	store.changed = more => {
+		told.push(...(more.codes ?? []));
+		boards.push(...(more.boards ?? []));
+	};
 	const news = (wanted: string[], what: string) => same(told.splice(0).sort(), wanted.toSorted(), what);
+	const moved = (times: number, what: string) => same(boards.splice(0), Array(times).fill(boardKey(level!.id)), what);
 
 	const both = await Promise.all([1, 2].map(() => ask(handle, 'share', sent(ann, slow.tape, 'ann'), from)));
 	const { code } = both[0].said;
@@ -330,11 +335,13 @@ async function tryShares(store: Store) {
 		Array(2).fill([409, { error: 'copied' }]),
 		'nobody else can share it, or send it to the board',
 	);
+	moved(0, 'nor is any board told of it');
 	const own = await ask(handle, 'run', sent(ann, slow.tape, 'ANN'), from);
 	same([own.said.rank, own.said.ms], [1, slow.ms], 'but its runner can');
 	const again = await ask(handle, 'share', sent(ann, slow.tape, 'ANN'), from);
 	same(again.said, wanted, 'and gets the same code when it is on the board');
 	await ask(handle, 'run', sent(ann, fast, 'ANN'), from);
+	moved(2, 'the board is told of a first run, and of a better one');
 	same((await find(code)).said.ms, slow.ms, 'it is still there when its runner is faster');
 	const best = await ask(handle, 'share', sent(ann, fast, 'ANN'), from);
 	same([best.said.ms, best.said.code !== code], [fastest, true], 'and that run has a code of its own');
@@ -342,19 +349,25 @@ async function tryShares(store: Store) {
 	const other = await ask(handle, 'share', sent(ann, lateRun().tape), from);
 	same([early.status, other.said], [200, { error: 'copied' }], 'a run that somebody has sent is theirs to share');
 
-	news([], 'nothing of this changes what a page says');
 	const pages = [code, best.said.code];
+	news(pages, 'each is told once, by sharing it');
+	boards.length = 0;
 	await ask(handle, 'name', { token: ann.token, name: 'Dr. No' }, from);
 	same((await find(code)).said.name, 'DR. NO', 'a shared run has the name that its runner has now');
 	news(pages, 'and whoever keeps the page is told');
+	moved(1, 'or the board');
 	await ask(handle, 'run', sent(ann, slow.tape, 'LATER'), from);
 	same((await find(code)).said.name, 'LATER', 'also if the name came along with a run');
 	news(pages, 'which is told too');
+	moved(1, 'even if that is no best');
 	await ask(handle, 'share', sent(ann, slow.tape), elsewhere());
 	same((await find(code)).said.name, ann.called, 'or with sharing one');
 	news(pages, 'and that');
 	await ask(handle, 'name', { token: ann.token, name: '' }, from);
 	news([], 'the same name again is no news');
+	boards.length = 0;
+	await ask(handle, 'run', sent(ann, slow.tape), from);
+	moved(0, 'nor is a worse run');
 
 	const all = await store.shares(ann.id);
 	same([all.total, all.rows.map(r => r.code)], [2, [code, best.said.code]], 'the owner sees what a runner shares');
@@ -366,6 +379,7 @@ async function tryShares(store: Store) {
 	await ask(handle, 'forget', { token: ann.token }, elsewhere());
 	await gone(code, 'of a runner who leaves, no shared run is left');
 	news([code], 'and that is told');
+	moved(1, 'with the board they were on');
 	const back = await ask(handle, 'share', sent(ann, slow.tape), elsewhere());
 	ok(back.status === 200 && back.said.code !== code, 'if they come back, the same run has another code');
 	await gone(code, 'and the old one stays dead');
@@ -415,7 +429,7 @@ async function tryShares(store: Store) {
 	await put(SHARES);
 	const left = await Promise.all([0, 1, 2, SHARES].map(async n => (await store.shared(`${who(1)} ${n}`))?.ms));
 	same(left, [1000, undefined, 1002, 1000 + SHARES], 'after a hundred, the one that was shared longest ago ends');
-	news([`${who(1)} 1`], 'which is told');
+	news([`${who(1)} 1`, `${who(1)} ${SHARES}`], 'which is told');
 	same((await store.shares(who(1))).total, SHARES, 'so there are a hundred');
 	same((await store.shared(`${who(2)} 0`))?.ms, 1000, 'and nobody else has lost any');
 	await Promise.all([1, 2].map(n => store.forget(who(n))));
@@ -893,7 +907,7 @@ async function tryPages(url: string, code: string, tell: (what: string, more?: o
  * The same with a database behind the published server, which may be slow, and is used by others too. `query` looks into
  * it, and `late` holds an answer back.
  */
-async function tryKept({ url, late }: Awaited<ReturnType<typeof openPostgres>>, query: Query) {
+async function tryKept({ url, late, asked }: Awaited<ReturnType<typeof openPostgres>>, query: Query) {
 	const site = await serveWith(built(), url);
 	const post = async (what: string, body: object) => {
 		const headers = { 'content-type': 'application/json', 'x-real-ip': elsewhere().from };
@@ -950,28 +964,30 @@ async function tryKept({ url, late }: Awaited<ReturnType<typeof openPostgres>>, 
 	]);
 
 	// whoever makes codes up is in nobody's way
+	asked.length = 0;
 	const made = await Promise.all(
 		Array.from({ length: 100 }, () => fetch(`${site.url}race/${newCode()}`).then(a => a.status)),
 	);
 	same(
-		[...new Set(made)].sort(),
-		[200, 500],
-		`of a hundred codes that are made up, ${made.filter(s => s === 200).length} are looked up`,
+		[[...new Set(made)], asked.length <= 1],
+		[[200], true],
+		`a hundred codes that are made up are ${asked.length} questions to the database`,
 	);
 	const fay = await share('FAY');
 	same([await fay.open(), await fay.picture()], ['FAY', 200], 'and a link that was made here still works');
 
-	// tools/board is another program, and the page does not hear of it
+	// somebody else has changed the database, and the page does not hear of it. Dan's is told for the second time by now
+	await new Promise(done => setTimeout(done, 1500));
+	await dan.open();
 	same(await dan.picture(), 200, 'a picture is kept too');
 	await query(`delete from redline_dev.shared where code = '${dan.code}'`);
 	same(await dan.open(), 'DAN', 'a run that the owner takes away is there for a while');
-	site.later();
-	await new Promise(done => setTimeout(done, 300));
-	same([await dan.open(), await dan.picture()], ['GONE', 404], 'but hours later nobody gets to see it');
 	// its secret was another one then: a new password for the database
 	const old = withTail('b'.repeat(9), 'an older secret');
 	await query(`update redline_dev.shared set code = '${old}' where code = '${fay.code}'`);
-	await new Promise(done => setTimeout(done, 100));
+	site.later();
+	await new Promise(done => setTimeout(done, 300));
+	same([await dan.open(), await dan.picture()], ['GONE', 404], 'but after eight days nobody gets to see it');
 	const html = await fetch(`${site.url}race/${old}`).then(a => a.text());
 	ok(html.includes('FAY'), 'a code from before the secret was another one works as well');
 	await query('drop schema redline_dev cascade');
@@ -1358,7 +1374,7 @@ async function tryTool(url: string) {
 	const mine = [/^ANN$/m, /1 of 1 {2}tape/, new RegExp(code), new RegExp(other), /shares 2 runs, 0\.0 MB/];
 	await says(['show', id], mine, 'a runner, with what they share');
 	await says(['shared'], [new RegExp(`${code}.* ${id} {2}ANN`), /shares 2 runs, 0\.0 of 50 MB/], 'all that is shared');
-	await says(['unshare', code], [/ENDED/], 'and ends one shared run');
+	await says(['unshare', code], [/ENDED/, /DOES NOT KNOW/], 'and ends one shared run, which it cannot tell anybody');
 	same([await store.shared(code), (await store.shared(other))?.ms], [null, fastest], 'and no other');
 	await says(['unshare', code], [/no run/], 'which it can do once');
 	await says(['remove', id], [/REMOVED/], 'it removes a runner');

@@ -1,6 +1,6 @@
 // A real Postgres for tools/lib/server.ts, in this very process (PGlite), behind what Neon says over HTTP. It does one
 // thing after another: only the real database, "node tools/lib/server.ts neon", has many at once.
-// Another process finds it when this file is the first that it imports. On SIGUSR2, three hours pass there.
+// Another process finds it when this file is the first that it imports. On SIGUSR2, nine days pass there.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PGlite } from '@electric-sql/pglite';
@@ -23,10 +23,13 @@ interface Late {
 export async function openPostgres() {
 	const db = await PGlite.create();
 	const late: Late[] = [];
+	/** The questions so far, each with what it asked first. */
+	const asked: string[] = [];
 	const web = http.createServer(async (request, response) => {
 		const parts: Buffer[] = [];
 		for await (const part of request) parts.push(part);
 		const { queries } = JSON.parse(Buffer.concat(parts).toString()) as { queries: Query[] };
+		asked.push(queries[0].query);
 		const answer = (status: number, said: object) => {
 			response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(said));
 		};
@@ -51,6 +54,7 @@ export async function openPostgres() {
 		url: urlAt(web),
 		db,
 		late,
+		asked,
 		async close() {
 			web.closeAllConnections();
 			web.close();
@@ -72,7 +76,7 @@ globalThis.fetch = (what, how) => {
 };
 
 let later = 0;
-process.on('SIGUSR2', () => (later += 3 * 3_600_000));
+process.on('SIGUSR2', () => (later += 9 * 86_400_000));
 for (const clock of [Date, performance]) {
 	const now = clock.now.bind(clock);
 	clock.now = () => now() + later;
