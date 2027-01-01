@@ -2,6 +2,7 @@
 // node tools/lib/site.ts <folder> only builds, for several tools that then share it: REDLINE_DIST=<folder>.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -10,21 +11,33 @@ const env = (more: Record<string, string>): NodeJS.ProcessEnv => {
 	return { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', ...more };
 };
 
-/** Build the game into a folder inside the project. */
-export function build(folder: string) {
+/** Build the game into a folder inside the project. `alone` also sets apart what the server needs: see serveAlone(). */
+export function build(folder: string, alone = false) {
 	const { status, stdout, stderr } = spawnSync(process.execPath, [NEXT, 'build'], {
 		cwd: ROOT,
-		env: env({ REDLINE_DIST: folder }),
+		env: env({ REDLINE_DIST: folder, REDLINE_ALONE: alone ? '1' : '' }),
 		encoding: 'utf8',
 	});
 	if (status !== 0) throw new Error(`the game does not build:\n${stdout}${stderr}`);
 }
 
 /** Serve what is in a folder. `boards` is "memory", or nothing for a server that has none. */
-export async function serve(folder: string, boards = 'memory') {
+export const serve = (folder: string, boards = 'memory') =>
+	start([NEXT, 'start', '-H', '127.0.0.1', '-p', '0'], ROOT, { REDLINE_DIST: folder, REDLINE_BOARDS: boards });
+
+/** The same far from the project and its node_modules, as it will be up there: what was left behind is missing now. */
+export function serveAlone(folder: string, boards = 'memory') {
+	const away = fs.mkdtempSync(path.join(os.tmpdir(), 'redline-'));
+	process.on('exit', () => fs.rmSync(away, { recursive: true, force: true }));
+	fs.cpSync(path.join(ROOT, folder, 'standalone'), away, { recursive: true, verbatimSymlinks: true });
+	fs.cpSync(path.join(ROOT, folder, 'static'), path.join(away, folder, 'static'), { recursive: true });
+	return start(['server.js'], away, { HOSTNAME: '127.0.0.1', PORT: '0', REDLINE_BOARDS: boards });
+}
+
+/** Resolves when the server answers. */
+async function start(args: string[], cwd: string, more: Record<string, string>) {
 	// whatever database this machine knows of, no tool may touch it
-	const more = { REDLINE_DIST: folder, REDLINE_BOARDS: boards, DATABASE_URL: '' };
-	const server = spawn(process.execPath, [NEXT, 'start', '-H', '127.0.0.1', '-p', '0'], { cwd: ROOT, env: env(more) });
+	const server = spawn(process.execPath, args, { cwd, env: env({ ...more, DATABASE_URL: '' }) });
 	process.on('exit', () => server.kill('SIGKILL'));
 	const url = await new Promise<string>((ok, no) => {
 		let said = '';

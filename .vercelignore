@@ -1,0 +1,11 @@
+# Vercel's tool does not read .gitignore, and would send all of this
+build/
+node_modules/
+.next/
+next-env.d.ts
+*.tmp
+.DS_Store
+.vercel/
+.claude/
+.env*
+*.env

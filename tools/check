@@ -21,23 +21,31 @@ npx tsc --noEmit > $LOG/types.log & TYPES=$!
 node tools/lib/moves.ts > $LOG/moves.log 2>&1 & MOVES=$!
 node tools/lib/levels.ts "$@" > $LOG/levels.log 2>&1 & LEVELS=$!
 node tools/lib/engines.mjs > $LOG/engines.log 2>&1 & ENGINES=$!
-wait $BUILD || { echo "BUILD"; cat $LOG/build.log; echo "NOT RIGHT YET"; exit 1; }
-node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
-node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
+if wait $BUILD; then
+	node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
+	node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
+else
+	# the rest can still say what it thinks
+	BUILD=; BAD=1; echo "BUILD"; cat $LOG/build.log
+fi
 wait $TYPES || { BAD=1; echo "TYPES"; cat $LOG/types.log; }
 wait $MOVES || BAD=1
 grep -v "^  pass" $LOG/moves.log
 wait $LEVELS || BAD=1
 cat $LOG/levels.log
-wait $SERVER || BAD=1
-grep -v "^  pass" $LOG/server.log
+if [ "$BUILD" ]; then
+	wait $SERVER || BAD=1
+	grep -v "^  pass" $LOG/server.log
+fi
 wait $ENGINES || BAD=1
 cat $LOG/engines.log
 tools/bake --check || BAD=1
-wait $DRAWING || BAD=1
-grep -v "^  W" $LOG/drawing.log
+if [ "$BUILD" ]; then
+	wait $DRAWING || BAD=1
+	grep -v "^  W" $LOG/drawing.log
+fi
 # after the drawing, not beside it: this many browsers at once only hold each other up
-if [ -z "$1" ]; then
+if [ "$BUILD" ] && [ -z "$1" ]; then
 	node tools/lib/controls.mjs > $LOG/controls.log 2>&1 || BAD=1
 	grep -v "^  pass" $LOG/controls.log
 fi

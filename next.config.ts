@@ -14,8 +14,12 @@ export default {
 			'three/tsl': 'three/src/Three.TSL.js',
 		},
 	},
+	// for tools/deploy --build: a folder with nothing but what the server is known to need
+	output: process.env.REDLINE_ALONE ? 'standalone' : undefined,
 	poweredByHeader: false,
-	// the server answers /api/board/ itself, as it does all nonsense
+	// where the game was before Next.js, as well
+	redirects: async () => [{ source: '/index.html', destination: '/', permanent: true }],
+	// the server answers /api/board/ itself, as it does all nonsense that can be read: to /api/%ff Next.js says 500
 	skipTrailingSlashRedirect: true,
 	devIndicators: false,
 	// next would write into AGENTS.md

@@ -1,6 +1,9 @@
 #!/bin/sh
 # tools/play     serves the latest code at http://localhost:8060, to play in a browser. Reload after a change. Ctrl+C stops it.
+# If something else is there already, it takes the next port and says which.
 cd "$(dirname "$0")/.." || exit 1
 [ -d node_modules ] || pnpm install || exit 1
 export NEXT_TELEMETRY_DISABLED=1 REDLINE_BOARDS=memory
-exec npx next dev -H 127.0.0.1 -p 8060
+PORT=8060
+while nc -z localhost $PORT 2> /dev/null; do PORT=$((PORT + 1)); done
+exec npx next dev -H 127.0.0.1 -p $PORT
