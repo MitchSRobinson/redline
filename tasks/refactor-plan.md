@@ -2,7 +2,7 @@
 
 Move the game from Vite to Next.js, then add what that makes easier: links to a run that anyone can race, public boards and profiles, and accounts.
 
-Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 are built. Both wait for a preview deployment and the owner's play test, and phase 1 for a yes to a slightly longer loading time. Nothing of the later phases has been started.
+Read `AGENTS.md` first. It explains how the game works and what "finished" means here. Phases 1 and 2 and the smoother menus are built and tried on preview deployments. They wait for the owner's play test.
 
 ## Goals
 
