@@ -1,7 +1,16 @@
-import { ColorManagement, type Object3D, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
+import {
+	ColorManagement,
+	type Mesh,
+	type Object3D,
+	PerspectiveCamera,
+	Scene,
+	type Texture,
+	WebGPURenderer,
+} from 'three/webgpu';
+import { type Work, work } from '../game/work.ts';
 import { Vector3 } from '../sim/math.ts';
 import { Post, lens, showAll } from './post.ts';
-import { drawShadows } from './shadow.ts';
+import { CASTS, drawShadows } from './shadow.ts';
 import { buildClouds, buildSky } from './sky.ts';
 
 /** Let the canvas show Display P3 colours. False if it cannot. */
@@ -62,10 +71,46 @@ export class Stage {
 
 	/**
 	 * Compile the shaders of things, in the scene or not yet, so that nothing stutters when it first appears. Pictures can
-	 * go on being drawn meanwhile.
+	 * go on being drawn meanwhile. Stops if they are not `wanted` any more, and then they can be disposed of.
 	 */
-	async warm(...things: Object3D[]) {
-		for (const thing of things) await this.post.warm(thing, this.scene, this.camera);
+	async warm(things: readonly Object3D[], wanted = () => true) {
+		const meshes: Object3D[] = [];
+		for (const thing of things) {
+			thing.updateMatrixWorld();
+			thing.traverse(o => void ((o as Mesh).isMesh && meshes.push(o)));
+		}
+		const ready: Promise<unknown>[] = [];
+		const { post, scene, camera } = this;
+		const shadow = (mesh: Object3D) => this.warmShadow(mesh);
+		const steps = function* (): Work<void> {
+			for (const mesh of meshes) {
+				// some have a shader of their own, which takes this long to put together
+				yield 3;
+				ready.push(post.warm(mesh, scene, camera));
+				if (!mesh.layers.isEnabled(CASTS)) continue;
+				yield 3;
+				shadow(mesh);
+			}
+		};
+		await work(steps(), wanted);
+		await Promise.all(ready);
+	}
+
+	/**
+	 * The same for its shadow. That can only be compiled by drawing it, so the map gets drawn with nothing else in the
+	 * scene. The next picture draws it again.
+	 */
+	private warmShadow(mesh: Object3D) {
+		const { scene } = this;
+		const { children } = scene;
+		scene.children = [mesh];
+		showAll(mesh, () => drawShadows(this.renderer, scene, scene.position, this.ahead));
+		scene.children = children;
+	}
+
+	/** Hand a texture to the graphics card before it is first seen. */
+	upload(texture: Texture) {
+		this.renderer.initTexture(texture);
 	}
 
 	/** Draw everything once, out of sight, even what is hidden, so that all of it is on the graphics card. */

@@ -42,6 +42,7 @@ import {
 	vec3,
 	vec4,
 } from 'three/tsl';
+import type { Work } from '../game/work.ts';
 import type { Solid } from '../sim/builder.ts';
 import type { Level } from '../sim/level.ts';
 import { Quaternion, TAU, UP, Vector3, clamp as limit, lerp, seeded, v3, yawed } from '../sim/math.ts';
@@ -65,7 +66,7 @@ import {
 	waterline,
 } from './shading.ts';
 import { CASTS } from './shadow.ts';
-import { world } from './world.ts';
+import { type Weather, world } from './world.ts';
 
 /**
  * The city around a level: white towers in a sea of clouds. Only for the eye, so it keeps 20 m away from the route, and
@@ -175,7 +176,7 @@ class Tower {
 	/** Distance to the route. */
 	readonly away: number;
 
-	constructor(at: Vector3, yaw: number, w: number, l: number, detail: number, away: number, r: Dice) {
+	constructor(at: Vector3, yaw: number, w: number, l: number, detail: number, away: number, r: Dice, cloudTop: number) {
 		this.x = at.x;
 		this.y = at.y;
 		this.z = at.z;
@@ -186,7 +187,7 @@ class Tower {
 		this.detail = detail;
 		this.away = away;
 		this.r = r;
-		this.deep = at.y - world.cloudTop.value + 26;
+		this.deep = at.y - cloudTop + 26;
 		const [cw, ch, gx, gy] = r.pick([PUNCHED, PUNCHED, RIBBON, RIBBON, FINS, CURTAIN, CURTAIN, LOFTS, SLITS]);
 		this.skin = [cw * r(0.9, 1.25), ch * r(0.95, 1.1), gx, gy];
 		this.tone = r.chance(0.16) ? r(0.7, 0.82) : r(0.9, 1.02);
@@ -658,6 +659,7 @@ interface Leg {
 /** The level as the city sees it: what to stay away from, and which way the runner looks. */
 class Site {
 	readonly level: Level;
+	readonly weather: Weather;
 	/** Everything solid, and the route itself in steps. */
 	readonly solids: Block[];
 	readonly route: Vector3[] = [];
@@ -668,8 +670,9 @@ class Site {
 	readonly views: { from: Vector3; to: Vector3; wide: number }[] = [];
 	private readonly flocks: Flock[];
 
-	constructor(level: Level) {
+	constructor(level: Level, weather: Weather) {
 		this.level = level;
+		this.weather = weather;
 		const bodies = level.things.flatMap(t => ('body' in t ? [t.body] : []));
 		this.solids = [...level.solids.map(s => s.body), ...bodies].map(({ min: a, max: b }) => ({
 			...{ x0: a.x, x1: b.x, z0: a.z, z1: b.z },
@@ -748,7 +751,7 @@ class Site {
 
 	/** The highest something may be here without taking the runner's sun, or crowding it. */
 	sunlit(r: Rect): number {
-		const sun = world.sunDir.value;
+		const { sun } = this.weather;
 		const flat = Math.hypot(sun.x, sun.z);
 		const rise = sun.y / flat;
 		const { x, z, half } = middle(r);
@@ -786,7 +789,8 @@ class Site {
 }
 
 /** The landmarks at the end of the views, then towers in rings, larger and simpler with distance. */
-function skyline(site: Site, r: Dice): Tower[] {
+function* skyline(site: Site, r: Dice): Work<Tower[]> {
+	const { cloudTop } = site.weather;
 	const towers: Tower[] = [];
 	const plots: { x: number; z: number; w: number; l: number; yaw: number }[] = [];
 	const free = (x: number, z: number, w: number, l: number, yaw: number, street: number) =>
@@ -810,7 +814,7 @@ function skyline(site: Site, r: Dice): Tower[] {
 		towers.push(t);
 	};
 
-	site.legs.forEach(({ to, dir }, i) => {
+	for (const [i, { to, dir }] of site.legs.entries()) {
 		const size = i ? 62 : 46;
 		const height = i ? 74 : 128;
 		// straight ahead, or as little to the side as leaves the sun free, and past everything there is to run on
@@ -823,10 +827,11 @@ function skyline(site: Site, r: Dice): Tower[] {
 			if (site.sunlit(plot) < to.y + height + 60 || site.around(plot).away < 100) continue;
 			site.views.push({ from: site.legs[i].from, to: p.clone(), wide: size / 2 + 12 });
 			p.y = to.y + height;
-			raise(new Tower(p, Math.atan2(-dir.x, -dir.z), size, i ? 26 : size, 1, 150, r), i ? gate : needle);
+			raise(new Tower(p, Math.atan2(-dir.x, -dir.z), size, i ? 26 : size, 1, 150, r, cloudTop), i ? gate : needle);
 			break;
 		}
-	});
+		yield;
+	}
 
 	// where the city is tallest
 	const heart = site.route[Math.floor(site.route.length / 2)];
@@ -849,7 +854,7 @@ function skyline(site: Site, r: Dice): Tower[] {
 	const { bounds: b } = site;
 	let cranes = 0;
 	for (const ring of rings)
-		for (let gx = b.x0 - ring.to; gx < b.x1 + ring.to; gx += ring.pitch)
+		for (let gx = b.x0 - ring.to; gx < b.x1 + ring.to; gx += ring.pitch) {
 			for (let gz = b.z0 - ring.to; gz < b.z1 + ring.to; gz += ring.pitch) {
 				const x = gx + r(-0.2, 0.2) * ring.pitch;
 				const z = gz + r(-0.2, 0.2) * ring.pitch;
@@ -864,7 +869,7 @@ function skyline(site: Site, r: Dice): Tower[] {
 				if (away < Math.max(ring.from, 24) || away > ring.to || r.chance(0.1)) continue;
 				if (!free(x, z, w, l, yaw, ring.street)) continue;
 				let top: number;
-				const under = Math.max(world.cloudTop.value + 12, low - r(12, 28));
+				const under = Math.max(cloudTop + 12, low - r(12, 28));
 				if (away < 34) top = r.chance(0.7) ? under : high + r(16, 44);
 				else if (away < 78) top = r.chance(0.42) ? under : high + r(14, 56);
 				else {
@@ -877,8 +882,8 @@ function skyline(site: Site, r: Dice): Tower[] {
 				const most = site.ceiling(plot);
 				if (top > most) top = away < 78 ? Math.min(most, under) : most - r(0, 14);
 				if (away < 78 && top > low - 8 && top < high + 12) continue;
-				if (top < world.cloudTop.value + 3) continue;
-				const shows = top - world.cloudTop.value;
+				if (top < cloudTop + 3) continue;
+				const shows = top - cloudTop;
 				const kinds: Kind[] = ['slab', 'slab', 'steps', 'split'];
 				if (shows > 34) kinds.push('setback', 'setback', 'twin', 'bundle', 'drum', 'wedge');
 				if (shows > 60) kinds.push('obelisk', 'setback', 'bundle');
@@ -888,8 +893,11 @@ function skyline(site: Site, r: Dice): Tower[] {
 				const detail = away < 58 ? 2 : away < 230 ? 1 : 0;
 				const kind = r.pick(kinds);
 				if (kind === 'frame') cranes++;
-				raise(new Tower(v3(x, top, z), yaw, w, l, detail, away, r), KINDS[kind]);
+				raise(new Tower(v3(x, top, z), yaw, w, l, detail, away, r, cloudTop), KINDS[kind]);
+				yield;
 			}
+			yield;
+		}
 	return towers;
 }
 
@@ -911,54 +919,67 @@ function room(q: Part): Block {
 }
 
 /** Things on the level's own towers, below their roofs and out of the runner's way, and what holds up its loose blocks. */
-function dress(site: Site, r: Dice): Tower[] {
-	const { level, solids, route } = site;
-	return level.solids.map((s, own) => {
-		const { body, size } = s;
-		const box = solids[own];
-		const others = solids.filter((_, i) => i !== own);
-		const free = (q: Part, gap: number) => {
-			const a = room(q);
-			return !others.some(o => o.y0 < a.y1 + 1 && o.y1 > a.y0 - 2 && apart(a, o) < gap);
-		};
-		const m = massOf(s);
-		// its own bulk is what shades its far side
-		m.sunward = m;
-		const t = new Tower(v3(m.x, m.top, m.z), m.yaw, m.w, m.l, 2, 0, r);
-		if (s.tower) {
-			hang(t, m);
-			const beside = route.filter(p => apart(box, spot(p)) > 0 && apart(box, spot(p)) < 2.6);
-			const open = t.parts.filter(q => free(q, 1) && !route.some(p => apart(room(q), spot(p)) < 3.4));
-			t.parts.length = 0;
-			// where the route runs along its walls they stay bare
-			if (beside.length < 14)
-				for (const f of [1, 6, 11]) {
-					const ledge = t.piece(0, -f * 3.1, 0, m.w + 0.4, 0.24, m.l + 0.4, { skin: BLANK, tone: 0.98 }, m);
-					if (!free(ledge, 0.3)) t.parts.pop();
-				}
-			t.parts.push(...open);
-			return t;
-		}
-		// loose blocks stand on slender columns, unless they rest on something
-		if (body.tilted || others.some(o => o.y1 > box.y0 - 0.4 && o.y0 < box.y0 - 0.1 && apart(o, box) < 0.05)) return t;
-		const long = Math.max(m.w, m.l);
-		const thick = Math.min(0.7, Math.min(m.w, m.l) * 0.7);
-		for (const k of long > 7 ? [-0.32, 0.32] : [0]) {
-			const [x, z] = m.w > m.l ? [k * long, 0] : [0, k * long];
-			const h = t.deep - size.y;
-			const column = t.piece(x, -size.y - h / 2, z, thick, h, thick, { skin: BLANK, tone: 0.9 });
-			if (free(column, 1.4)) t.piece(x, -size.y - 0.35, z, thick * 1.7, 0.7, thick * 1.7, { ...PALE, tone: 0.85 });
-			else t.parts.pop();
-		}
+function* dress(site: Site, r: Dice): Work<Tower[]> {
+	const { level } = site;
+	const towers: Tower[] = [];
+	for (const own of level.solids.keys()) {
+		towers.push(dressed(site, own, r));
+		yield;
+	}
+	return towers;
+}
+
+function dressed(site: Site, own: number, r: Dice): Tower {
+	const { level, solids, route, weather } = site;
+	const s = level.solids[own];
+	const { body, size } = s;
+	const box = solids[own];
+	const others = solids.filter((_, i) => i !== own);
+	const free = (q: Part, gap: number) => {
+		const a = room(q);
+		return !others.some(o => o.y0 < a.y1 + 1 && o.y1 > a.y0 - 2 && apart(a, o) < gap);
+	};
+	const m = massOf(s);
+	// its own bulk is what shades its far side
+	m.sunward = m;
+	const t = new Tower(v3(m.x, m.top, m.z), m.yaw, m.w, m.l, 2, 0, r, weather.cloudTop);
+	if (s.tower) {
+		hang(t, m, weather.cloudTop);
+		const spots = route.map(spot);
+		const beside = spots.filter(p => apart(box, p) > 0 && apart(box, p) < 2.6);
+		const open = t.parts.filter(q => {
+			const taken = room(q);
+			return free(q, 1) && !spots.some(p => apart(taken, p) < 3.4);
+		});
+		t.parts.length = 0;
+		// where the route runs along its walls they stay bare
+		if (beside.length < 14)
+			for (const f of [1, 6, 11]) {
+				const ledge = t.piece(0, -f * 3.1, 0, m.w + 0.4, 0.24, m.l + 0.4, { skin: BLANK, tone: 0.98 }, m);
+				if (!free(ledge, 0.3)) t.parts.pop();
+			}
+		t.parts.push(...open);
 		return t;
-	});
+	}
+	// loose blocks stand on slender columns, unless they rest on something
+	if (body.tilted || others.some(o => o.y1 > box.y0 - 0.4 && o.y0 < box.y0 - 0.1 && apart(o, box) < 0.05)) return t;
+	const long = Math.max(m.w, m.l);
+	const thick = Math.min(0.7, Math.min(m.w, m.l) * 0.7);
+	for (const k of long > 7 ? [-0.32, 0.32] : [0]) {
+		const [x, z] = m.w > m.l ? [k * long, 0] : [0, k * long];
+		const h = t.deep - size.y;
+		const column = t.piece(x, -size.y - h / 2, z, thick, h, thick, { skin: BLANK, tone: 0.9 });
+		if (free(column, 1.4)) t.piece(x, -size.y - 0.35, z, thick * 1.7, 0.7, thick * 1.7, { ...PALE, tone: 0.85 });
+		else t.parts.pop();
+	}
+	return t;
 }
 
 /** Balconies, coolers, pipes and banners between the windows of one of the level's towers. See blockMaterial. */
-function hang(t: Tower, m: Mass) {
+function hang(t: Tower, m: Mass, cloudTop: number) {
 	const { r } = t;
 	const [cell, floor] = [1.5, 3.1];
-	const deep = Math.floor((m.top - world.cloudTop.value) / floor);
+	const deep = Math.floor((m.top - cloudTop) / floor);
 	for (let side = 0; side < 4; side++) {
 		const long = run(m, side);
 		const cells = Math.floor(long / cell / 2 - 1);
@@ -978,8 +999,8 @@ function hang(t: Tower, m: Mass) {
 }
 
 /** Cables that sag from the walls of the level's towers to their neighbours, well below the roofs. */
-function cables(site: Site, city: Tower[], r: Dice): Tower {
-	const lines = new Tower(v3(), 0, 1, 1, 2, 0, r);
+function* cables(site: Site, city: Tower[], r: Dice): Work<Tower> {
+	const lines = new Tower(v3(), 0, 1, 1, 2, 0, r, site.weather.cloudTop);
 	const string = (a: Vector3, b: Vector3) => {
 		const [parts, sag] = [9, a.distanceTo(b) * r(0.06, 0.12)];
 		const at = (i: number) =>
@@ -991,6 +1012,7 @@ function cables(site: Site, city: Tower[], r: Dice): Tower {
 	};
 	for (const { body, tower } of site.level.solids) {
 		if (!tower) continue;
+		yield;
 		const { min: lo, max: hi, pos } = body;
 		const near = city.filter(t => t.away < 40 && t.y > hi.y - 22 && Math.hypot(t.x - pos.x, t.z - pos.z) < 62);
 		for (const t of near.slice(0, 2)) {
@@ -1010,8 +1032,7 @@ function cables(site: Site, city: Tower[], r: Dice): Tower {
 }
 
 /** For each volume, find the one that takes most of its sun. */
-function shadows(towers: Tower[], level: Level) {
-	const sun = world.sunDir.value;
+function* shadows(towers: Tower[], { level, weather: { sun } }: Site): Work<void> {
 	const flat = Math.hypot(sun.x, sun.z);
 	const masses = towers.flatMap(t => t.masses.filter(m => m.w > 5 && m.l > 5));
 	for (const s of level.solids) if (s.tower) masses.push(massOf(s));
@@ -1031,6 +1052,7 @@ function shadows(towers: Tower[], level: Level) {
 		return enter < Math.min(rx - qx, rz - qz) ? m.top - enter * sun.y : -Infinity;
 	};
 	for (const t of towers) {
+		yield;
 		const near = blockers.filter(({ m }) => {
 			const [dx, dz] = [m.x - t.x, m.z - t.z];
 			const along = (dx * sun.x + dz * sun.z) / flat;
@@ -1104,11 +1126,12 @@ function drumShape(): BufferGeometry {
 const FIELDS = ['place', 'turn', 'extent', 'shape', 'skin', 'sunward', 'above', 'tops'] as const;
 const NOWHERE = -1e4;
 
-function draw(parts: Part[], shape: BufferGeometry, material: NodeMaterial): Mesh {
+function* draw(parts: Part[], shape: BufferGeometry, material: NodeMaterial): Work<Mesh> {
 	const stride = FIELDS.length * 4;
 	const data = new Float32Array(parts.length * stride);
 	const shadow = (m?: Mass) => (m ? [m.x, m.z, m.w / 2, m.l / 2] : [0, 0, 0, 0]);
-	parts.forEach((p, i) => {
+	for (const [i, p] of parts.entries()) {
+		if (i % 200 === 0) yield;
 		const { slew, mass, turn: q, taper = [1, 1] } = p;
 		const [a, b] = [mass?.sunward, mass?.above];
 		data.set(
@@ -1125,7 +1148,7 @@ function draw(parts: Part[], shape: BufferGeometry, material: NodeMaterial): Mes
 			],
 			i * stride,
 		);
-	});
+	}
 	const g = new InstancedBufferGeometry();
 	g.index = shape.index;
 	for (const name of ['position', 'normal']) g.setAttribute(name, shape.attributes[name]);
@@ -1439,9 +1462,9 @@ const DRAWS = BANDS.flatMap(band =>
 );
 
 /** Cut what stands in the clouds at a floor just above them. The lower half goes to `feet`, the rest is returned. */
-function wade(parts: Part[], feet: Part[]): Part[] {
-	const line = waterline();
-	const end = world.cloudTop.value - 6;
+function wade(parts: Part[], feet: Part[], cloudTop: number): Part[] {
+	const line = waterline(cloudTop);
+	const end = cloudTop - 6;
 	return parts.filter(p => {
 		const top = p.y + p.h / 2;
 		const bottom = p.y - p.h / 2;
@@ -1478,25 +1501,30 @@ function wade(parts: Part[], feet: Part[]): Part[] {
 }
 
 /** The city around a level. The same seed always gives the same city. */
-export function buildCity(level: Level, seed: number): Group {
+export function* buildCity(level: Level, seed: number, weather: Weather): Work<Group> {
 	const r = dice(seed * 7 + 3);
-	const site = new Site(level);
-	const city = skyline(site, r).sort((a, b) => a.away - b.away);
-	const own = dress(site, r);
-	shadows(city, level);
-	const all = [...own, cables(site, city, r), ...city];
-	const feet: Part[] = [];
-	const parts: Record<Band, Part[]> = {
-		near: all.filter(t => t.away < 46).flatMap(t => wade(t.parts, feet)),
-		far: all.filter(t => t.away >= 46).flatMap(t => (t.detail ? wade(t.parts, feet) : t.parts)),
-		// far ones first, so the clouds between them show
-		mist: feet.reverse(),
-	};
+	const site = new Site(level, weather);
+	yield;
+	const city = (yield* skyline(site, r)).sort((a, b) => a.away - b.away);
+	const own = yield* dress(site, r);
+	yield* shadows(city, site);
+	const all = [...own, yield* cables(site, city, r), ...city];
+	const parts: Record<Band, Part[]> = { near: [], far: [], mist: [] };
+	// the near ones first, whose feet are then drawn last
+	for (const near of [true, false])
+		for (const t of all) {
+			if (t.away < 46 !== near) continue;
+			const dry = near || t.detail ? wade(t.parts, parts.mist, weather.cloudTop) : t.parts;
+			parts[near ? 'near' : 'far'].push(...dry);
+			yield;
+		}
+	// far ones first, so the clouds between them show
+	parts.mist.reverse();
 	const group = new Group();
 	const box = new BoxGeometry(2, 2, 2);
 	const drum = drumShape();
 	for (const { band, round, material } of DRAWS) {
-		const mesh = draw(
+		const mesh = yield* draw(
 			parts[band].filter(p => !!p.round === round),
 			round ? drum : box,
 			material(),

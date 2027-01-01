@@ -1,4 +1,4 @@
-import { type EventDispatcher, Group, type Object3D, Vector3 } from 'three/webgpu';
+import { Group, type Texture, Vector3 } from 'three/webgpu';
 import { Audio } from '../audio/audio.ts';
 import { LEVELS, SERIES, firstOf } from '../levels/index.ts';
 import { goalsOf, goalsOfSeries, medalFor } from '../levels/medals.ts';
@@ -23,7 +23,7 @@ import { Scenery } from '../view/scenery.ts';
 import { Shards, dust } from '../view/shards.ts';
 import type { Stage } from '../view/stage.ts';
 import { Streaks } from '../view/streaks.ts';
-import { applyMood, world } from '../view/world.ts';
+import { applyMood, weatherOf, world } from '../view/world.ts';
 import type { Actions, Mode, Result } from './actions.ts';
 import type { Row } from './api.ts';
 import { Film } from './film.ts';
@@ -35,6 +35,7 @@ import { keep, loadRecords, record, seriesBoard } from './records.ts';
 import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn, seriesRivals } from './runs.ts';
 import { save, settings, storeSettings } from './settings.ts';
 import { type Leg, Tour } from './tour.ts';
+import { type Work, breather, isWorking, rush, work } from './work.ts';
 
 /** Moves that get their name shown above the flow line. */
 const TRICKS: Partial<Record<string, string>> = {
@@ -71,13 +72,6 @@ const whenIdle = (act: () => void) => {
 	else setTimeout(act, 300);
 };
 
-/** Do something once the next picture is on the screen. */
-const afterFrame = (act: () => void) => requestAnimationFrame(() => setTimeout(act));
-
-/** Tell the renderer that these meshes are gone. It remembers each one for as long as the materials it shared live on. */
-const forget = (root: Object3D) =>
-	root.traverse(o => (o as unknown as EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' }));
-
 /** A level with everything seen of it, ready to be shown. */
 interface Built {
 	index: number;
@@ -86,6 +80,16 @@ interface Built {
 	view: RunnerView;
 	/** Its clean run. */
 	echo: Run;
+}
+
+/** A level that is being built while another is run. */
+interface Ahead {
+	index: number;
+	built: Built | null;
+	/** When it is built, or has failed. */
+	ready: Promise<void>;
+	/** The runner is through the exit, and there is nowhere to go yet. */
+	awaited: boolean;
 }
 
 /** Who runs instead of the player: the autopilot, or in the checks a tape. */
@@ -126,7 +130,7 @@ export class App implements Actions, Host {
 	private readonly place = new Group();
 	private now!: Built;
 	/** The next level of a series run, being built while this one is run. */
-	private ahead: { index: number; built: Built | null } | null = null;
+	private ahead: Ahead | null = null;
 	/** Whom to race when a series run is started over, if that has changed since it began. */
 	private next: { series: number; rivals: Rival[] | null } | null = null;
 	/** How often that has been looked for. */
@@ -253,27 +257,31 @@ export class App implements Actions, Host {
 	private async build(index: number, wanted: () => boolean): Promise<Built | null> {
 		const [light, echo] = await Promise.all([Scenery.light(index), ghost(index)]);
 		if (!wanted()) return null;
+		const built = await work(this.assemble(index, light, echo), wanted);
+		if (!built) return null;
+		await Promise.all([this.stage.warm([built.scenery, built.view.object], wanted), this.shared]);
+		// to show it takes a few milliseconds more
+		await breather();
+		if (wanted()) return built;
+		built.scenery.dispose();
+		return null;
+	}
+
+	private *assemble(index: number, light: Texture, echo: Run): Work<Built> {
+		const { mood } = LEVELS[index];
 		const session = new Session(LEVELS[index], this);
 		const { level } = session;
-		// the city is built to fit the sun and the clouds
-		applyMood(LEVELS[index].mood, level.minY);
-		const scenery = new Scenery(index, level, this.kit, light);
-		if (this.now) applyMood(LEVELS[this.levelIndex].mood, this.session.level.minY);
+		yield;
+		const scenery = yield* Scenery.build(index, level, weatherOf(mood, level.minY), this.kit, light);
+		yield;
 		const view = new RunnerView(level.player, this.kit, this.stage.camera);
 		level.onDied = why => this.died(why);
 		level.onBack = () => this.back();
 		level.onCheckpoint = c => this.reached(c);
 		level.player.did.push((what, amount) => this.did(what, amount));
-		const built = { index, session, scenery, view, echo };
-		await Promise.all([this.stage.warm(scenery, view.object), this.shared]);
-		if (wanted()) return built;
-		this.drop(built);
-		return null;
-	}
-
-	private drop({ scenery, view }: Built) {
-		scenery.dispose();
-		forget(view.object);
+		yield 2;
+		this.stage.upload(light);
+		return { index, session, scenery, view, echo };
 	}
 
 	/** Put a level in place of the last one. */
@@ -285,7 +293,6 @@ export class App implements Actions, Host {
 		this.now = built;
 		this.place.clear();
 		this.place.add(scenery, view.object);
-		if (old && old !== this.home) this.drop(old);
 		this.session = this.frame.session = session;
 		this.levelIndex = index;
 		this.echoRun = built.echo;
@@ -294,6 +301,9 @@ export class App implements Actions, Host {
 		this.input.attach(level.player);
 		this.clearAir();
 		this.stage.rehearse(level.player.pos);
+		// not before: shaders that only the last level used would be thrown away, and then made once more for this one. The
+		// body seen in its view stays, as every level uses the same.
+		if (old && old !== this.home) void breather().then(() => old.scenery.dispose());
 	}
 
 	/** What the runner sees of themselves. */
@@ -330,7 +340,11 @@ export class App implements Actions, Host {
 	}
 
 	/** Get the first level ready, behind the loading page. */
-	async open(progress: (k: number) => void) {
+	open(progress: (k: number) => void): Promise<void> {
+		return rush(this.prepare(progress));
+	}
+
+	private async prepare(progress: (k: number) => void) {
 		loadRecords();
 		// the first level not finished yet
 		const index = Math.max(
@@ -338,7 +352,7 @@ export class App implements Actions, Host {
 			LEVELS.findIndex(l => !settings.finished.includes(l.id)),
 		);
 		const { stage } = this;
-		this.shared = Promise.all([stage.warm(stage.scene), stage.post.warmPasses()]).then(() => progress(0.4));
+		this.shared = Promise.all([stage.warm([stage.scene]), stage.post.warmPasses()]).then(() => progress(0.4));
 		await this.load(index);
 		progress(0.8);
 		this.startFilm(await ghost(index));
@@ -399,7 +413,7 @@ export class App implements Actions, Host {
 		if (!this.autopilot) this.input.grab();
 		try {
 			// false if another level was chosen meanwhile
-			if (!(await Promise.all([this.load(index), rival]))[0]) return;
+			if (!(await rush(Promise.all([this.load(index), rival])))[0]) return;
 		} catch (error) {
 			// stay where we are, unless another choice is on its way
 			if (!this.coming) {
@@ -435,28 +449,24 @@ export class App implements Actions, Host {
 	// --- a series run ----------------------------------------------------------------
 
 	/**
-	 * Build the next level of a series while this one is run, so that nobody waits for it. Putting its city together takes
-	 * the processor a tenth of a second. That goes unseen right at the start, in the white and before the first step, if
-	 * everything it needs has been fetched by then: see packFor().
+	 * Build the next level of a series while this one is run, so that nobody waits for it. A little is done after each
+	 * picture, starting with the white and the moment before the first step if everything it needs has been fetched by then:
+	 * see packFor().
 	 */
 	private lookAhead() {
 		this.forgetAhead();
 		const { tour } = this;
 		if (!tour || tour.last) return;
-		const ahead: typeof this.ahead = { index: tour.index + 1, built: null };
+		const ahead: Ahead = { index: tour.index + 1, built: null, ready: Promise.resolve(), awaited: false };
 		this.ahead = ahead;
 		const wanted = () => this.ahead === ahead;
-		// the player sees the new start first
-		afterFrame(() => {
-			if (!wanted()) return;
-			this.build(ahead.index, wanted).then(
-				built => (ahead.built = built),
-				error => {
-					console.error(error);
-					if (wanted()) this.ahead = null;
-				},
-			);
-		});
+		ahead.ready = this.build(ahead.index, wanted).then(
+			built => void (ahead.built = built),
+			error => {
+				console.error(error);
+				if (wanted()) this.ahead = null;
+			},
+		);
 	}
 
 	/** In the slow motion behind an exit: fetch what the level after the next one is made of. */
@@ -468,7 +478,7 @@ export class App implements Actions, Host {
 	}
 
 	private forgetAhead() {
-		if (this.ahead?.built) this.drop(this.ahead.built);
+		this.ahead?.built?.scenery.dispose();
 		this.ahead = null;
 	}
 
@@ -476,8 +486,12 @@ export class App implements Actions, Host {
 	private hop(tour: Tour) {
 		// it could not be built, and there is nothing to go on to
 		if (!this.ahead) return this.toMenu();
-		const { built } = this.ahead;
-		if (!built) return;
+		const { built, ready, awaited } = this.ahead;
+		if (!built) {
+			this.ahead.awaited = true;
+			if (!awaited) void rush(ready);
+			return;
+		}
 		this.ahead = null;
 		tour.at++;
 		this.show(built);
@@ -490,7 +504,7 @@ export class App implements Actions, Host {
 
 	private leaveTour() {
 		this.forgetAhead();
-		if (this.home && this.home !== this.now) this.drop(this.home);
+		if (this.home && this.home !== this.now) this.home.scenery.dispose();
 		this.home = this.tour = null;
 		this.pauseNext = false;
 	}
@@ -818,7 +832,8 @@ export class App implements Actions, Host {
 		this.last = now;
 		if (this.mode === 'loading' || !this.session) return;
 		this.quality.check();
-		if (this.mode !== 'pause') this.quality.watch(raw);
+		// while it works on another level, the pixels are not to blame for a late picture
+		if (this.mode !== 'pause' && !isWorking()) this.quality.watch(raw);
 		this.advance(clamp(raw, 0, 0.05));
 		// a paused world stands still, so its last picture will do
 		if (this.mode === 'pause' && this.modeTime > SETTLED && !this.stage.stale) return;

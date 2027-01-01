@@ -1,5 +1,6 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, type Texture } from 'three/webgpu';
 import { get } from '../game/get.ts';
+import { type Work, work } from '../game/work.ts';
 import { levelId } from '../levels/index.ts';
 import { HASH, MIPS, PAD, guess } from './lightmap.ts';
 
@@ -11,7 +12,7 @@ interface Picture {
 	height: number;
 }
 
-function unpack(file: ArrayBuffer): Texture {
+function* unpack(file: ArrayBuffer): Work<Texture> {
 	const [width, height, count] = new Uint16Array(file, 0, 3);
 	const places = new Uint16Array(file, 6, count * 4);
 	const light = new Uint8Array(file, 6 + count * 8);
@@ -30,9 +31,10 @@ function unpack(file: ArrayBuffer): Texture {
 				let to = ((y0 + y) * width + x0 - PAD) * 4 + c;
 				for (let x = -PAD; x < right; x++, to += 4) map[to] = bytes[row + Math.max(0, Math.min(w - 1, x))];
 			}
+			yield;
 		}
 	const sizes: Picture[] = [{ data: map, width, height }];
-	for (let i = 0; i < MIPS; i++) sizes.push(halved(sizes[i]));
+	for (let i = 0; i < MIPS; i++) sizes.push(yield* halved(sizes[i]));
 	const t = new DataTexture(map, width, height, RGBAFormat);
 	t.mipmaps = sizes;
 	t.magFilter = LinearFilter;
@@ -42,20 +44,23 @@ function unpack(file: ArrayBuffer): Texture {
 	return t;
 }
 
-function halved({ data, width, height }: Picture): Picture {
+function* halved({ data, width, height }: Picture): Work<Picture> {
 	const w = width / 2;
 	const h = height / 2;
 	const half = new Uint8Array(w * h * 4);
-	for (let y = 0, to = 0; y < h; y++)
+	for (let y = 0, to = 0; y < h; y++) {
+		if (y % 64 === 0) yield;
 		for (let i = y * 2 * width * 4, end = i + width * 4; i < end; i += 8)
 			for (let c = i; c < i + 4; c++)
 				half[to++] = (data[c] + data[c + 4] + data[c + width * 4] + data[c + width * 4 + 4] + 2) >> 2;
+	}
 	return { data: half, width: w, height: h };
 }
 
-/** The light of a level, counted from 0, for buildBlocks(). */
+/** The light of a level, counted from 0, for showLight(). */
 export async function loadLight(level: number): Promise<Texture> {
 	const file = await get(`light/${levelId(level)}.bin`);
 	const packed = new Blob([file.slice(HASH)]).stream();
-	return unpack(await new Response(packed.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+	const plain = await new Response(packed.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+	return (await work(unpack(plain)))!;
 }

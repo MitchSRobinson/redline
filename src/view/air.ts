@@ -86,9 +86,9 @@ const MOTES = 1000;
 const DROPS = 3000;
 
 export class Air extends Group {
-	constructor(level: Level) {
+	constructor(level: Level, rain: boolean) {
 		super();
-		this.add(birds(level), motes(world.rain.value ? DROPS : MOTES));
+		this.add(birds(level), motes(rain ? DROPS : MOTES));
 	}
 
 	/** Everything here follows `world.wtime` and the camera by itself. */

@@ -50,6 +50,7 @@ import {
 	vec3,
 	vec4,
 } from 'three/tsl';
+import type { Work } from '../game/work.ts';
 import type { Solid } from '../sim/builder.ts';
 import type { Level } from '../sim/level.ts';
 import {
@@ -1333,25 +1334,41 @@ class Lamps {
 
 /** Every interactive piece of a level except its glass. */
 export class Things extends Group {
-	private readonly decks: Decks | null;
-	private readonly flips: Flips | null;
-	private readonly hazards: Hazards | null;
-	private readonly springs: Springs | null;
+	private decks: Decks | null = null;
+	private flips: Flips | null = null;
+	private hazards: Hazards | null = null;
+	private springs: Springs | null = null;
 	private readonly crystals: Crystals;
 	private readonly lines: Lines;
 	private readonly lamps: Lamps;
 	private readonly beam = buildBeam();
 	private readonly exit: Exit;
 
-	constructor(level: Level, kit: Kit) {
+	private constructor(level: Level, kit: Kit) {
 		super();
+		this.exit = level.exit;
+		this.crystals = new Crystals(level.cores, level.exit, kit);
+		this.lines = new Lines(
+			level.things.filter(t => t.kind === 'check'),
+			level.exit,
+		);
+		this.lamps = new Lamps(level.cores, level.exit);
+	}
+
+	static *build(level: Level, kit: Kit): Work<Things> {
+		const all = new Things(level, kit);
+		yield;
+		yield* all.furnish(level, kit);
+		return all;
+	}
+
+	private *furnish(level: Level, kit: Kit): Work<void> {
 		type Kinds = {
 			mover: Platform;
 			crumble: Crumble;
 			flip: Flip;
 			hazard: Hazard;
 			spring: Spring;
-			check: Check;
 			zip: Zip;
 			bar: Bar;
 		};
@@ -1365,15 +1382,15 @@ export class Things extends Group {
 			all('hazard'),
 			all('spring'),
 		];
-		this.exit = level.exit;
 		this.decks = movers.length + crumbles.length ? new Decks(movers, crumbles, fixtures) : null;
+		yield;
 		this.flips = flips.length ? new Flips(flips) : null;
 		this.hazards = hazards.length ? new Hazards(hazards, level.solids, fixtures, marks) : null;
+		yield;
 		this.springs = springs.length ? new Springs(springs, fixtures, kit) : null;
-		this.crystals = new Crystals(level.cores, level.exit, kit);
-		this.lines = new Lines(all('check'), level.exit);
-		this.lamps = new Lamps(level.cores, level.exit);
+		yield;
 		const wires = buildWires(all('zip'), all('bar'), fixtures, kit);
+		yield;
 		const meshes = [
 			this.decks?.boxes.mesh,
 			this.hazards?.boxes.mesh,
@@ -1407,6 +1424,5 @@ export class Things extends Group {
 	/** Let go of the geometry. The materials are kept for the next level. */
 	dispose() {
 		for (const o of this.children) (o as Mesh).geometry.dispose();
-		for (const l of world.lamps.array!) (l as Vector4).set(0, 0, 0, 0);
 	}
 }

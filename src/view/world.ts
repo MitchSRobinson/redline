@@ -54,10 +54,28 @@ export const world = {
 /** RED, as light. Nearly pure, so it stays red in the sun, in the haze and in bloom. */
 export const RED = new Color(1, 0.008, 0.004);
 
-export function applyMood(m: Mood, lowest: number) {
+/** What a level is built to fit. A level is built while another is in view, so this does not come from `world`. */
+export interface Weather {
+	/** Toward the sun. */
+	sun: Vector3;
+	cloudTop: number;
+	rain: boolean;
+}
+
+/** The weather of a mood, over a level whose lowest point this is. */
+export function weatherOf(m: Mood, lowest: number): Weather {
 	const el = (m.sun.elevation * Math.PI) / 180;
 	const az = (m.sun.azimuth * Math.PI) / 180;
-	world.sunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+	return {
+		sun: new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)),
+		cloudTop: lowest - m.cloudDepth,
+		rain: !!m.rain,
+	};
+}
+
+export function applyMood(m: Mood, lowest: number) {
+	const { sun, cloudTop, rain } = weatherOf(m, lowest);
+	world.sunDir.value.copy(sun);
 	const put = (u: { value: Color }, hex: string, k = 1) => u.value.set(hex).multiplyScalar(k);
 	put(world.sunColor, m.sun.color, m.sun.strength);
 	put(world.zenith, m.zenith);
@@ -67,7 +85,7 @@ export function applyMood(m: Mood, lowest: number) {
 	put(world.haze, m.haze);
 	put(world.glow, m.glow, m.glowStrength);
 	world.hazeDensity.value = m.density;
-	world.cloudTop.value = lowest - m.cloudDepth;
+	world.cloudTop.value = cloudTop;
 	world.lights.value = m.lights;
-	world.rain.value = m.rain ? 1 : 0;
+	world.rain.value = rain ? 1 : 0;
 }

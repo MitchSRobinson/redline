@@ -93,7 +93,7 @@ export const misty = Fn(([p]: [Vec3]) => {
 });
 
 /** Towers are cut here, just above the clouds: what is below is drawn see-through, to dissolve into them. */
-export const waterline = () => world.cloudTop.value + 21;
+export const waterline = (cloudTop: number) => cloudTop + 21;
 
 /** A lamp behind a window: 0 for most, and for the rest its strength. `id` is a number of the window's own, 0..1. */
 export const lamplight = Fn(([id]: [Float]) =>
