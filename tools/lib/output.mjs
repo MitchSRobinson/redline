@@ -35,6 +35,8 @@ write('functions/api.func/.vc-config.json', {
 	shouldAddHelpers: false,
 	supportsResponseStreaming: true,
 	maxDuration: 15,
+	// London, next to the database (README.md): the two move together
+	regions: ['lhr1'],
 });
 write('config.json', {
 	version: 3,
