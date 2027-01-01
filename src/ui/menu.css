@@ -520,6 +520,21 @@
 .page.settings .foot {
 	--top: calc(100dvh - var(--u) * 4 - var(--step));
 }
+/* beside BACK there is the way to the public pages */
+.page.board .foot {
+	display: flex;
+	gap: 1.6em;
+}
+.page.board .foot .row {
+	width: auto;
+	padding-right: 0.9em;
+}
+.page.board .foot .row + .row {
+	padding-left: 0.7em;
+}
+.page.board .foot .row + .row::before {
+	left: 0;
+}
 .page.board .none {
 	position: absolute;
 	left: var(--left);
@@ -562,6 +577,25 @@
 .runner .key {
 	-webkit-text-stroke: 0;
 	margin-right: 0.3em;
+}
+.runner .who {
+	font-size: calc(var(--u) * 2.9);
+}
+.runner .who button {
+	padding: 0.4em 0 0.2em 1em;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	-webkit-text-stroke: inherit;
+	paint-order: inherit;
+	cursor: pointer;
+}
+.runner .who button::after {
+	content: '';
+	display: block;
+	height: 0.14em;
+	background: var(--red);
 }
 
 /* --- pause and settings ------------------------------------------------------- */
@@ -1005,6 +1039,9 @@
 		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 7);
 		--size: 23px;
 	}
+	.page.title {
+		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 8);
+	}
 	.page.title h1 {
 		top: 14px;
 	}
@@ -1123,6 +1160,15 @@
 	.page.board .foot .row::before {
 		left: 0;
 	}
+	/* BACK stays in the corner */
+	.page.board .foot {
+		flex-direction: row-reverse;
+		gap: 0;
+	}
+	.page.board .foot .row,
+	.page.board .foot .row + .row {
+		padding: 0 16px;
+	}
 	.note {
 		left: calc(var(--left) + 170px);
 		top: 10px;
@@ -1186,7 +1232,8 @@
 		font-size: 26px;
 	}
 	.runner .splits,
-	.runner .how {
+	.runner .how,
+	.runner .who {
 		font-size: 14px;
 	}
 	.page.result {
@@ -1500,7 +1547,8 @@
 		font-size: calc(7 * var(--w));
 	}
 	.runner .splits,
-	.runner .how {
+	.runner .how,
+	.runner .who {
 		font-size: calc(3.2 * var(--w));
 	}
 	.runner .splits {

@@ -37,6 +37,13 @@ export const serve = (folder: string, boards: Boards = 'memory') =>
 type Boards = 'memory' | '';
 const SERVE = [NEXT, 'start', '-H', '127.0.0.1', '-p', '0'];
 
+/** The same with many more on its boards: see crowd.ts. */
+export const serveCrowd = (folder: string) =>
+	start(['--import', path.join(import.meta.dirname, 'crowd.ts'), ...SERVE], ROOT, {
+		REDLINE_DIST: folder,
+		REDLINE_BOARDS: 'memory',
+	});
+
 /** The same with the database of postgres.ts behind it, at this address. */
 export const serveWith = (folder: string, database: string) =>
 	start(['--import', path.join(import.meta.dirname, 'postgres.ts'), ...SERVE], ROOT, {

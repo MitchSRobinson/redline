@@ -29,7 +29,7 @@ import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
 import { type Place, pathOf, runOf } from './places.ts';
-import { send, sendAll } from './online.ts';
+import { send, sendAll, settled } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
 import { isOpen, keep, loadRecords, record, revOfBoard, seriesBoard } from './records.ts';
@@ -710,6 +710,15 @@ export class App implements Actions, Host {
 			this.startFilm(run);
 			this.hud.fade(0.7);
 		});
+	}
+
+	/** Another page is loaded, so nothing may be on its way from this one: a run that has just been finished, or a name. */
+	async leave(page: string) {
+		this.menu.busy = true;
+		const choice = ++this.choice;
+		await settled();
+		// Back takes it back
+		if (choice === this.choice) location.assign(page);
 	}
 
 	openSettings(row = '') {

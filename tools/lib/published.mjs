@@ -7,8 +7,10 @@ import { shared } from './shared.ts';
 import { ROOT, build, serveAlone } from './site.ts';
 
 const OUT = 'build/deploy';
-/** KB of code, compressed. It was 529 when this was written, and 557 when three.js was not trimmed well. */
+/** KB of code for the game, compressed. It was 529 when this was written, and 557 when three.js was not trimmed well. */
 const MOST = 545;
+/** KB of code for each of the public pages: 1 of its own, and Next.js, which the game needs as well. */
+const MOST_OF_PAGE = 142;
 const wrong = [];
 const expect = (got, wanted, what) => {
 	if (got !== wanted) wrong.push(`${what}: ${got}, not ${wanted}`);
@@ -36,6 +38,13 @@ const old = await fetch(`${site.url}index.html`, { redirect: 'manual' });
 expect(old.headers.get('location'), '/', 'where /index.html leads');
 expect((await fetch(`${site.url}race/${shared.tie.code}`)).status, 500, 'a shared run without a database');
 expect((await fetch(`${site.url}play/wire/vs/${shared.fast.id}`)).status, 500, 'a run on a board without one');
+expect((await fetch(`${site.url}boards`)).status, 500, 'the boards without one');
+const lost = await fetch(`${site.url}boards/nowhere`);
+expect(
+	`${lost.status} ${/<h1.*?>(.*?)</.exec(await lost.text())?.[1]}`,
+	'404 NOTHING HERE.',
+	'a board that there is not',
+);
 site.close();
 // the font and the runner in the picture have to be there as well, and a preview links to itself
 const host = 'a-preview.vercel.app';
@@ -53,7 +62,30 @@ const rival = `play/wire/vs/${shared.fast.id}`;
 const there = await (await fetch(preview.url + rival)).text();
 expect(there.includes(`>${shared.fast.name}</p>`), true, 'the page of a run on a board');
 expect(there.includes(`<link rel="canonical" href="https://${host}/${rival}"/>`), true, 'its address');
+// so do the public pages
+const board = 'boards/hurdle';
+const runner = `runners/${shared.slow.id}`;
+const pages = {};
+for (const where of ['boards', board, `${board}?q=two`, 'boards/series/air', runner, 'nowhere'])
+	pages[where] = await (await fetch(preview.url + where)).text();
+expect(
+	pages[board].includes(`<link rel="canonical" href="https://${host}/${board}"/>`),
+	true,
+	'the address of a board',
+);
+for (const where of ['boards/picture/hurdle', 'boards/picture/hunted', `${runner}/picture.png`]) {
+	const a = await fetch(preview.url + where);
+	expect(`${a.status} ${a.headers.get('content-type')}`, '200 image/png', `the picture /${where}`);
+}
 preview.close();
+// what is settled while it is built: nothing of a preview is to be listed
+process.env.VERCEL_ENV = 'preview';
+const { default: config } = await import('../../next.config.ts');
+expect(
+	JSON.stringify((await config.headers()).map(h => h.source)),
+	'["/:path*"]',
+	'what of a preview is not to be listed',
+);
 
 const list = name =>
 	fs
@@ -63,16 +95,38 @@ const list = name =>
 for (const line of list('.gitignore'))
 	if (!list('.vercelignore').includes(line)) wrong.push(`.vercelignore lacks ${line}, so Vercel would be sent it`);
 
+/** Every file of code that a page may ask for, and how many KB they are. */
 const chunks = path.join(ROOT, OUT, 'static/chunks');
-// one is for browsers that know no modules, and the others never ask for it
-const [, ancient] = html.match(/([\w.-]+\.js)" noModule/) ?? [];
-const code = fs.readdirSync(chunks).filter(f => f.endsWith('.js') && f !== ancient);
+const codeOf = name => fs.readFileSync(path.join(chunks, name), 'utf8');
+const files = fs.readdirSync(chunks).filter(f => f.endsWith('.js'));
+function codeFor(page) {
+	// one is for browsers that know no modules, and the others never ask for it
+	const [, ancient] = page.match(/([\w.-]+\.js)" noModule/) ?? [];
+	const found = new Set();
+	const look = text => {
+		for (const f of files.filter(f => f !== ancient && !found.has(f) && text.includes(f))) {
+			found.add(f);
+			look(codeOf(f));
+		}
+	};
+	look(page);
+	return { found, size: Math.round([...found].reduce((n, f) => n + zlib.gzipSync(codeOf(f)).length, 0) / 1000) };
+}
+const game = codeFor(html);
 // the simulation's vectors and the renderer's are the same class
-const copies = code.flatMap(f => fs.readFileSync(path.join(chunks, f), 'utf8').match(/\.isVector3\s*=/g) ?? []).length;
+const copies = [...game.found].flatMap(f => codeOf(f).match(/\.isVector3\s*=/g) ?? []).length;
 expect(copies, 1, 'copies of three.js');
-const bytes = code.reduce((n, f) => n + zlib.gzipSync(fs.readFileSync(path.join(chunks, f))).length, 0);
-const size = Math.round(bytes / 1000);
-if (size > MOST) wrong.push(`the code: ${size} KB, more than ${MOST}`);
+if (game.size > MOST) wrong.push(`the code of the game: ${game.size} KB, more than ${MOST}`);
+let most = 0;
+for (const [where, page] of Object.entries(pages)) {
+	const { found, size } = codeFor(page);
+	most = Math.max(most, size);
+	if (size > MOST_OF_PAGE) wrong.push(`the code of /${where}: ${size} KB, more than ${MOST_OF_PAGE}`);
+	if ([...found].some(f => /isVector3|redline\.tape/.test(codeOf(f)))) wrong.push(`/${where} loads some of the game`);
+}
 for (const w of wrong) console.log(`NOT AS IT SHOULD BE  ${w}`);
-if (!wrong.length) console.log(`BUILT ${OUT}, ${size} KB of code in all, and the server answers`);
+if (!wrong.length)
+	console.log(
+		`BUILT ${OUT}, ${game.size} KB of code for the game and ${most} for the public pages, and the server answers`,
+	);
 process.exit(wrong.length ? 1 : 0);

@@ -1,6 +1,7 @@
 import type { Actions } from '../game/actions.ts';
 import type { Board, Row as Runner } from '../game/api.ts';
 import { type Standings, boardOf, myId, myName, rankOn } from '../game/online.ts';
+import { boardPage, runnerPage } from '../game/pages.ts';
 import { record } from '../game/records.ts';
 import { clock, gap, settings } from '../game/settings.ts';
 import { medalFor } from '../levels/medals.ts';
@@ -165,6 +166,10 @@ export class BoardScreen implements Screen {
 				};
 			}),
 			{ name: 'BACK', run: () => this.back(), foot: true },
+			// with no more than are here already, there is still more to see of each of them
+			...(board?.rows.length
+				? [{ name: 'ALL RUNNERS', run: () => this.actions.leave(boardPage(course.board)), foot: true }]
+				: []),
 		];
 	}
 
@@ -186,6 +191,7 @@ export class BoardScreen implements Screen {
 				<p class="time"></p>
 				<div class="splits"></div>
 				<p class="how"></p>
+				<p class="who"><button tabindex="-1"></button></p>
 				${controls.device === 'touch' ? '<button class="slab play" tabindex="-1">RACE</button>' : ''}
 			</div>`;
 	}
@@ -224,9 +230,18 @@ export class BoardScreen implements Screen {
 		if (!races) how.textContent = course.open ? 'THIS RUN LEFT NO GHOST.' : 'NOT OPEN YET.';
 		else if (controls.device !== 'touch') how.innerHTML = `${caps(controls.label('{ok}'))} RACE THIS RUNNER`;
 		how.hidden = races && controls.device === 'touch';
+		setText(box.querySelector('.who button')!, isMe(r) ? 'ALL YOUR RUNS' : 'ALL THEIR RUNS');
 		const play = box.querySelector<HTMLElement>('.play');
 		if (play) play.hidden = !races;
 		if (heard) slideIn(box.querySelector('.name'), box.querySelector('.time'));
+	}
+
+	/** To the page of the runner who is selected. */
+	clicked(target: Element): boolean {
+		const r = this.board?.rows[this.menu.sel];
+		if (!r || !target.closest('.who button')) return false;
+		this.actions.leave(runnerPage(r.id));
+		return true;
 	}
 
 	back() {

@@ -64,6 +64,8 @@ export function placeAt(path: string): Place {
 
 /** Where a board's level or series is run. Undefined if there is no such board any more. */
 export const runOf = (board: string) => byBoard.get(board);
+/** Every board there is: those of a series, and then those of its levels. */
+export const boardList = (): string[] => [...byBoard.keys()];
 const byBoard = new Map(
 	PLACES.filter(p => p.at === 'play').map(p => [
 		p.level === undefined ? `series:${SERIES[p.series!].id}` : LEVELS[p.level].id,

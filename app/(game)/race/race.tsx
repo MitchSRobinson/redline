@@ -6,6 +6,7 @@ import type { RaceSent } from '../../../src/game/api.ts';
 import { type Place, courseAt, runOf } from '../../../src/game/places.ts';
 import { clock } from '../../../src/game/settings.ts';
 import { TAPES } from '../../../server/store.ts';
+import { drawn } from '../../common.ts';
 import { about } from '../about.ts';
 import { Cover, escaped } from '../cover.tsx';
 
@@ -60,13 +61,7 @@ export function sayingOf(race: Race | null): Metadata {
 			? `${place.code ? 'The level has changed since this run. Try it as it is now' : 'Try to beat it'}, in your browser. Nothing to install.`
 			: 'Can you beat it? One press and you race this very run, in your browser. Nothing to install.',
 		picture: place.code
-			? {
-					url: `/race/${place.code}/picture.png`,
-					type: 'image/png',
-					width: 1200,
-					height: 630,
-					alt: `REDLINE. ${name}: ${time} on ${course}.`,
-				}
+			? drawn(`/race/${place.code}/picture.png`, `REDLINE. ${name}: ${time} on ${course}.`)
 			: undefined,
 	});
 }

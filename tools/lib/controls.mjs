@@ -377,7 +377,8 @@ async function boardPage({ run, tap, became, selected }, at) {
 	const level = await selected();
 	await tap('Tab');
 	await at('board');
-	ok(await became(`document.querySelectorAll('.page .row').length === 4`), 'tab opens all of it');
+	// three runners, BACK and ALL RUNNERS
+	ok(await became(`document.querySelectorAll('.page .row').length === 5`), 'tab opens all of it');
 	await run(`redline.app.race = (board, row) => (window.raced = board + row.id)`);
 	await tap('ArrowDown');
 	ok((await selected())[0] === '<' && !(await run('window.wasHacked')), 'a name is only ever text');
@@ -1138,7 +1139,8 @@ async function links(site) {
 			`[...document.querySelectorAll('.page.title .row')].map(r => +!r.classList.contains('locked')).join('')`,
 		);
 		const finished = await run('redline.settings.finished.length');
-		return open === '1000001' && finished === 0;
+		// the first series, SETTINGS and BOARDS
+		return open === '10000011' && finished === 0;
 	};
 	const names = await run(`[...document.querySelectorAll('.row .name')].map(e => e.textContent).join()`);
 	ok(names === 'RUN IT AGAIN,SHARE BACK,BOARD,MENU', `no other level of it is offered (${names})`);

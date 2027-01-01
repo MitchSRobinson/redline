@@ -30,6 +30,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 - **Series runs:** the five levels of a series back to back on one clock, with medals and a board of their own. Flow carries over from level to level. `R` twice starts the series over.
 - **Leaderboards** for every level and every series. No sign-up: you are RUNNER and four characters until you pick a name in Settings. Your best runs are sent by themselves; Settings > Online turns that off, and Forget me takes you off every board and ends what you have shared.
 - **Ghosts:** race the nearest faster one, your best, the echo, the REDLINE run, the record, or anyone in the top 50 by choosing them on the board. Such a race has an address, which leads to the run that they have there by then. The ghost keeps to the clock: if you fall, it does not wait.
+- **On the web:** https://redline-parkour.vercel.app/boards has every board from the first runner to the last, with search by name, and a page for each runner with their medals, best runs, ranks and what they share. Any run with a ghost can be raced from there. BOARDS in the menu leads to them. Search engines may list the boards, but not the pages of runners.
 - **Share a run:** Share on any result gives you a link to that very run. Whoever opens it sees your time and races your ghost with one press, also if they have never played or not got that far. They can share back. A link lasts until you choose Forget me, or have shared a hundred other runs since.
 - **The server works out every time itself.** A run is sent as its inputs, and the server plays them through the same simulation. A time cannot just be made up, though a bot could still press the buttons.
 
@@ -56,7 +57,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 Built with [three.js](https://threejs.org) on WebGPU, with WebGL 2 as the fallback, on a page served by [Next.js](https://nextjs.org). Levels, models, light, sounds and music are all made by code. An autopilot plays every level through the real controller, which proves each one can be finished and records the echoes. A second search looks for the fastest line through each level, and the REDLINE medals come from that.
 
 ```sh
-tools/check     # does everything still work? A minute or two
+tools/check     # does everything still work? Two minutes
 tools/look      # pictures of the game, in build/look
 tools/play      # play the latest code, with a leaderboard of its own
 tools/deploy    # publish a preview; --prod for everyone

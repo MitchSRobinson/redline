@@ -14,6 +14,8 @@ import { Kept, ROWS, tagsOf } from '../../server/kept.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { type Judging, PostgresStore, type Store } from '../../server/store.ts';
 import type { RaceSent } from '../../src/game/api.ts';
+import { boardPage } from '../../src/game/pages.ts';
+import { clock } from '../../src/game/settings.ts';
 import { LEVELS, SERIES } from '../../src/levels/index.ts';
 import { autoplay } from '../../src/sim/autoplay.ts';
 import { playTape, revOf } from '../../src/sim/verify.ts';
@@ -399,6 +401,13 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 			run: run ? (JSON.parse(run) as RaceSent | null) : null,
 		};
 	};
+	/** Who is on a public page, and how often something is on it. */
+	const on = async (where: string, what = '') => {
+		const { status, html } = await open(where);
+		if (what) return html.split(what).length - 1;
+		return [status, ...Array.from(html.matchAll(/class="name" role="cell"><a [^>]*>(.*?)</g), ([, name]) => name)];
+	};
+	const board = `boards/${level!.id}`;
 	const at = (id: string) => `play/${level!.id}/vs/${id}`;
 	const see = async (id: string) => {
 		const { run } = await open(at(id));
@@ -407,7 +416,14 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 	const questions = () => asked.splice(0).length;
 
 	const [ann, bob, cat] = [newRunner(), newRunner(), newRunner()];
+	same([await on(board), await on(`runners/${ann.id}`)], [[200], [404]], 'the page of an empty board, and no runner');
 	await post('run', sent(ann, slow, 'ANN'));
+	same(
+		[await on(board), await on(`${board}?q=an`), await on(`runners/${ann.id}`, '>ANN</h1>')],
+		[[200, 'ANN'], [200, 'ANN'], 1],
+		'whoever sends a run is on the public pages at once',
+	);
+	ok((await on('boards', '>ANN / 1 RUNNER<')) === 1, 'and first on the page with all boards');
 	const page = await open(at(ann.id));
 	same(
 		[page.status, page.run?.name, page.run?.ms, page.run?.tapes, page.run?.code],
@@ -429,9 +445,21 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 	);
 	same([...new Set((await Promise.all(codes)).map(a => a.status))], [404], 'and what cannot be a race is not found');
 
-	// a thousand visits, by somebody who makes runners up as well
+	// a thousand visits, by somebody who makes runners up as well, and two to each board by others
+	// once the server has told itself of her run again, see boards.ts
+	await sleep(6500);
+	for (const other of boardNames()) await on(boardPage(other).slice(1));
 	questions();
-	const visits = Array.from({ length: 1000 }, (_, n) => at(n % 2 ? ann.id : randomBytes(8).toString('hex')));
+	const made = () => randomBytes(8).toString('hex');
+	const visits = Array.from(
+		{ length: 1000 },
+		(_, n) =>
+			[
+				...[at(ann.id), at(made()), `runners/${ann.id}`, `runners/${made()}`, `${board}?q=${made()}`, board],
+				...[`boards/${made()}`, `${board}?page=${n}`, 'boards', boardPage(boardNames()[n % 36]).slice(1)],
+				...[`boards/picture/${level!.id}`, `runners/${ann.id}/picture.png`, `runners/${made()}/picture.png`],
+			][n % 13],
+	);
 	const answers = new Set<number>();
 	const from = performance.now();
 	const visitor = async () => {
@@ -439,16 +467,30 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 			answers.add((await fetch(site.url + where).then(a => a.text().then(() => a))).status);
 	};
 	await Promise.all(Array.from({ length: 20 }, visitor));
-	same([[...answers], questions()], [[200], 0], 'a thousand visits are no question to the database');
+	same([[...answers].sort(), asked.splice(0)], [[200, 404], []], 'a thousand visits are no question to the database');
 	console.log(`  W     they took ${((performance.now() - from) / 1000).toFixed(1)} s`);
 
 	await post('run', sent(ann, fast, 'ANN'));
 	same(await see(ann.id), ['ANN', fastest, 1], 'a better run takes its place at once');
+	const shows = clock(fastest);
+	same(
+		[(await open(board)).html.includes(shows), (await open(`runners/${ann.id}`)).html.includes(shows)],
+		[true, true],
+		'on the public pages too',
+	);
 	await post('run', sent(ann, slow, 'ANN'));
 	questions();
 	same([await see(ann.id), questions()], [['ANN', fastest, 1], 0], 'a worse one is no reason to ask');
 	await post('name', { token: ann.token, name: 'ANNA' });
 	same((await see(ann.id))?.[0], 'ANNA', 'and so does another name');
+	same(
+		[await on(board), await on(`${board}?q=anna`)],
+		[
+			[200, 'ANNA'],
+			[200, 'ANNA'],
+		],
+		'there as well',
+	);
 
 	await Promise.all([
 		(async () => {
@@ -487,6 +529,11 @@ async function tryPages(local: Awaited<ReturnType<typeof openPostgres>>) {
 	await post('forget', { token: ann.token });
 	const gone = await open(at(ann.id));
 	same([gone.run?.name, gone.html.includes('ANNA')], ['', false], 'whoever is forgotten is not there any more');
+	same(
+		[await on(board), await on(`runners/${ann.id}`), await on('boards', 'ANNA')],
+		[[200], [404], 0],
+		'nor on any public page',
+	);
 
 	// tools/board is another program
 	const tool = (where: string, ...what: string[]) =>

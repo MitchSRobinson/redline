@@ -2,6 +2,7 @@
 // tools/look              What does it look like? The loading page, a level, pause and settings, using real keys; then,
 //                         for a made-up player, the title, a series, boards, results and typing a name; and the
 //                         pages of races, with the picture that chats show of a shared run, and how the races end.
+//                         Then the public pages, on a phone upright as well, and their pictures for chats.
 // tools/look 3            level 3 (or "wire"), played by the autopilot
 // tools/look 3 2,5.5      level 3 at 2 and 5.5 seconds (past the end: the result screen)
 // tools/look --all        every level at 4 seconds, as one sheet for WebGPU and one for WebGL 2
@@ -13,8 +14,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openChrome, sleep } from './lib/chrome.mjs';
 import { pretend, results } from './lib/pretend.mjs';
+import { EMPTY, FULL, everywhere, once } from './lib/crowd.ts';
 import { shared, unseen } from './lib/shared.ts';
-import { ROOT, openSite } from './lib/site.ts';
+import { ROOT, built, openSite, serveCrowd } from './lib/site.ts';
+import { boardPage, runnerPage } from '../src/game/pages.ts';
 
 const SHOTS = path.join(ROOT, 'build/look');
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
@@ -159,6 +162,56 @@ async function races(page) {
 	await arrive(`play/under/vs/${unseen.id}`, '11-not-on-the-board');
 }
 
+/** The public pages, with many on the boards. */
+async function pages() {
+	const crowd = await serveCrowd(built());
+	const page = await openChrome(SIZE);
+	const full = boardPage(FULL.board);
+	const all = {
+		'1-boards': '/boards',
+		'2-full': full,
+		'3-last-page': `${full}?page=4#${once.id}`,
+		'4-search': `${full}?q=ww`,
+		'5-search-none': `${full}?q=somebody`,
+		'6-empty': boardPage(EMPTY),
+		'7-series': boardPage('series:walls'),
+		'8-runner': runnerPage(everywhere.id),
+		'9-one-run': runnerPage(once.id),
+		'10-not-here': '/runners',
+	};
+	const { width, height, scale = 1 } = { width: 1280, height: 720, ...SIZE };
+	const ways = phone ? { '': [width, height], '-upright': [height, width] } : { '': [width, height] };
+	try {
+		// as whoever is on all of them, which the page knows from what the game has kept here
+		const kept = { runner: { id: everywhere.id }, records: { run: { sent: true } } };
+		const source = Object.entries(kept).map(([k, v]) => `localStorage['redline.${k}'] = '${JSON.stringify(v)}';`);
+		await page.send('Page.addScriptToEvaluateOnNewDocument', { source: source.join('') });
+		for (const [name, path] of Object.entries(all))
+			for (const [way, [width, height]] of Object.entries(ways)) {
+				const size = { width, height, deviceScaleFactor: scale, mobile: phone };
+				await page.send('Emulation.setDeviceMetricsOverride', size);
+				await page.go(crowd.url + path.slice(1));
+				await page.until(`document.querySelector('main') && document.readyState === 'complete'`, 8000, path);
+				await sleep(200);
+				await shot(page, `page-${name}${way}`);
+			}
+		const pictures = [full, boardPage('series:walls'), boardPage(EMPTY)].map(at =>
+			at.replace('/boards', '/boards/picture'),
+		);
+		for (const [i, at] of [...pictures, `${runnerPage(everywhere.id)}/picture.png`].entries()) {
+			const picture = await fetch(crowd.url + at.slice(1));
+			check(picture.ok, `a picture for chats: ${at}`);
+			fs.writeFileSync(path.join(SHOTS, `page-picture-${i + 1}.png`), Buffer.from(await picture.arrayBuffer()));
+		}
+	} catch (e) {
+		check(false, e.message);
+	}
+	const errors = page.log.filter(l => l.startsWith('ERROR') && !l.includes('404'));
+	check(!errors.length, 'no script errors on the public pages' + errors.map(e => '\n          ' + e).join(''));
+	await page.close();
+	crowd.close();
+}
+
 /** Moments of one level. */
 async function moments(page) {
 	await page.run('redline.hideCover()');
@@ -212,7 +265,7 @@ const limit = setTimeout(() => {
 if (flags.includes('--all'))
 	await Promise.all([open('?dev', p => sheet(p, 'levels')), open(webgl, p => sheet(p, 'levels-webgl'))]);
 else if (level) await open(query, moments);
-else await Promise.all([open(query, visit), open(query, visitAgain, pretend()), open(query, races)]);
+else await Promise.all([open(query, visit), open(query, visitAgain, pretend()), open(query, races), pages()]);
 clearTimeout(limit);
 site.close();
 if (fs.existsSync(SHOTS)) {

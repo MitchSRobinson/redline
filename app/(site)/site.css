@@ -1,0 +1,670 @@
+/*
+ * The public pages: the sheet of paper, the red line, the rows and the slabs of the game's menus (src/ui/menu.css), on pages
+ * that scroll. The city lies over the sheet, cut along the line, so that whatever is too long goes under it, as in the game.
+ */
+@font-face {
+	font-family: 'Barlow Condensed';
+	font-weight: 900;
+	font-display: swap;
+	src: url(/fonts/BarlowCondensed-Black.woff2) format('woff2');
+}
+@font-face {
+	font-family: 'Barlow Condensed';
+	font-weight: 700;
+	font-display: swap;
+	src: url(/fonts/BarlowCondensed-Bold.woff2) format('woff2');
+}
+:root {
+	color-scheme: light;
+	--ink: #17181c;
+	--red: #ff0d08;
+	--paper: #f4f5f6;
+	--faint: rgb(23 24 28 / 0.64);
+	--lean: -10deg;
+	--tan: 0.1763;
+	--left: max(6.5vw, calc(env(safe-area-inset-left) + 20px));
+	--right: max(3vw, calc(env(safe-area-inset-right) + 20px));
+	/* where the line meets the top and the bottom of the window */
+	--at: 66%;
+	--foot: calc(var(--at) - var(--tan) * 100vh);
+	--snap: cubic-bezier(0.16, 1, 0.3, 1);
+	font-size: clamp(100%, 0.5rem + 0.72vw, 150%);
+}
+* {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+html {
+	background: var(--paper);
+	color: var(--ink);
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+	/* or what the body says would only be for the window, and a phone would show the bars of its rows by making all smaller */
+	overflow-x: clip;
+}
+body {
+	min-height: 100vh;
+	min-height: 100dvh;
+	overflow-x: clip;
+	font:
+		700 1.25rem/1.25 'Barlow Condensed',
+		'Arial Narrow',
+		Impact,
+		sans-serif;
+	font-variant-numeric: tabular-nums;
+}
+a {
+	color: inherit;
+	text-decoration: none;
+}
+ul,
+ol {
+	list-style: none;
+}
+b,
+h1,
+h2 {
+	font-weight: 900;
+}
+.red {
+	color: var(--red);
+}
+.shapes {
+	position: absolute;
+}
+/* for those who listen */
+.unseen {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+:focus-visible {
+	outline: 3px solid var(--ink);
+	outline-offset: 3px;
+}
+.skip {
+	position: absolute;
+	z-index: 5;
+	top: 0;
+	left: var(--left);
+	padding: 0.5em 0.8em;
+	background: var(--ink);
+	color: #fff;
+	transform: translateY(-110%);
+}
+.skip:focus {
+	transform: none;
+}
+
+/* --- the sheet and what is behind it ----------------------------------------- */
+.city,
+.line {
+	position: fixed;
+	z-index: 2;
+	inset: 0;
+	pointer-events: none;
+}
+.city {
+	clip-path: polygon(var(--at) 0, 100% 0, 100% 100%, var(--foot) 100%);
+}
+.city img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: 60% 50%;
+}
+.line {
+	right: auto;
+	width: var(--at);
+	border-right: max(4px, 0.42vw) solid var(--red);
+	transform: skewX(var(--lean));
+	transform-origin: 100% 0;
+}
+header,
+main {
+	width: var(--foot);
+	padding: 0 1.6rem 0 var(--left);
+}
+header {
+	display: flex;
+	align-items: center;
+	gap: 2rem;
+	padding-top: 1.5rem;
+}
+.home,
+.logo {
+	display: block;
+}
+.logo {
+	height: 2.1rem;
+	aspect-ratio: 2897 / 700;
+	overflow: visible;
+}
+header nav {
+	display: flex;
+	gap: 1.3rem;
+	font-weight: 900;
+}
+header nav a {
+	padding: 0.5em 0;
+}
+header nav a:hover,
+.pages a:hover,
+form a:hover {
+	color: var(--red);
+}
+header .play {
+	color: var(--red);
+}
+header .play:hover {
+	color: var(--ink);
+}
+main {
+	container-type: inline-size;
+	padding-top: 2.2rem;
+	padding-bottom: 3rem;
+}
+h1 {
+	font-size: min(6.4rem, calc(172cqi / var(--letters, 6)));
+	line-height: 0.8;
+	letter-spacing: -0.005em;
+	white-space: nowrap;
+}
+h2 {
+	margin-top: 2.2rem;
+	font-size: 2.2rem;
+	line-height: 1;
+}
+h2 + .creed {
+	margin-top: 0.1rem;
+}
+.creed {
+	margin-top: 1rem;
+	letter-spacing: 0.02em;
+}
+.says {
+	margin-top: 1.8rem;
+	font-size: 1.9rem;
+	line-height: 1.15;
+}
+.note,
+.parts {
+	margin-top: 1rem;
+	color: var(--faint);
+}
+
+/* --- medals ------------------------------------------------------------------ */
+.medal {
+	--metal: rgb(23 24 28 / 0.26);
+	display: block;
+	flex: none;
+	width: 1.17em;
+	height: 1.44em;
+	overflow: visible;
+	fill: var(--metal);
+}
+.medal.bronze {
+	--metal: #a5623a;
+}
+.medal.silver {
+	--metal: #838c96;
+}
+.medal.gold {
+	--metal: #c8930c;
+}
+.medal.redline {
+	--metal: var(--red);
+}
+.edge {
+	fill: none;
+	stroke: var(--metal);
+	stroke-width: 2.6;
+}
+.shade {
+	fill: #000;
+	opacity: 0.17;
+}
+.goals {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem 1.5rem;
+	margin-top: 1rem;
+	font-weight: 900;
+}
+.goals li {
+	display: flex;
+	align-items: center;
+	gap: 0.35em;
+}
+.goals .no {
+	opacity: 0.4;
+}
+
+/* --- finding somebody --------------------------------------------------------- */
+form {
+	display: flex;
+	align-items: center;
+	gap: 1.1rem;
+	margin-top: 1.4rem;
+}
+input {
+	width: 11em;
+	min-width: 0;
+	padding: 0.3em 0;
+	border: 0;
+	border-bottom: 3px solid var(--ink);
+	border-radius: 0;
+	background: none;
+	color: var(--ink);
+	font: inherit;
+	font-weight: 900;
+	text-transform: uppercase;
+}
+input::placeholder {
+	color: var(--faint);
+	font-weight: 700;
+	opacity: 1;
+}
+input:focus {
+	outline: none;
+	border-color: var(--red);
+}
+button {
+	border: 0;
+	cursor: pointer;
+}
+.slab,
+button {
+	position: relative;
+	isolation: isolate;
+	display: inline-block;
+	background: none;
+	color: #fff;
+	font: inherit;
+	font-weight: 900;
+	line-height: 1;
+	padding: 0.34em 0.7em 0.4em;
+}
+.slab::before,
+button::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	background: var(--ink);
+	transform: skewX(var(--lean));
+	transition: transform 0.18s var(--snap);
+}
+.slab::before {
+	background: var(--red);
+}
+.slab.ink::before {
+	background: var(--ink);
+}
+.slab:hover::before,
+button:hover::before {
+	transform: skewX(var(--lean)) scale(1.05, 1.1);
+}
+.slab:focus-visible,
+button:focus-visible {
+	outline: none;
+}
+.slab:focus-visible::before,
+button:focus-visible::before {
+	box-shadow:
+		0 0 0 3px var(--paper),
+		0 0 0 6px var(--ink);
+}
+
+/* --- rows --------------------------------------------------------------------- */
+.rows {
+	margin-top: 1rem;
+}
+.parts + .rows {
+	margin-top: 0.3rem;
+}
+.row {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	padding: 0.35rem 0;
+	line-height: 1.1;
+	scroll-margin: 30vh;
+}
+/* the bar reaches from the edge of the window to the line, whatever that is at its height */
+.row::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	inset: 0 -60vw 0 calc(var(--left) * -1 - 2vw);
+	background: var(--red);
+	transform: skewX(var(--lean)) scaleX(0);
+	transform-origin: 0 50%;
+	transition: transform 0.2s var(--snap);
+}
+.row:target::before {
+	background: var(--ink);
+	transform: skewX(var(--lean));
+}
+.row:target,
+.row:has(.name a:focus-visible) {
+	color: #fff;
+}
+.row:has(.name a:focus-visible)::before {
+	background: var(--red);
+	transform: skewX(var(--lean));
+}
+.row:target .medal,
+.row:has(.name a:focus-visible) .medal {
+	--metal: #fff;
+}
+@media (hover: hover) {
+	.row:hover {
+		color: #fff;
+	}
+	.row:hover::before {
+		background: var(--red);
+		transform: skewX(var(--lean));
+	}
+	.row:hover .medal {
+		--metal: #fff;
+	}
+}
+.row .number {
+	flex: none;
+	width: 2.7em;
+	opacity: 0.64;
+}
+.row .medal {
+	width: 0.98em;
+	height: 1.2em;
+	margin-right: 0.7em;
+}
+.row .name {
+	flex: 1;
+	min-width: 0;
+	font-weight: 900;
+	font-size: 1.15em;
+	overflow-wrap: anywhere;
+}
+.row .name a {
+	outline: none;
+}
+/* all of the row leads there */
+.row .name a::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+}
+.row small {
+	width: 100%;
+	padding-left: 5.48em;
+	font-weight: 700;
+	font-size: 0.8em;
+	line-height: 1.2;
+	opacity: 0.72;
+}
+/* whoever looks: see you.tsx */
+.row .name::after {
+	margin-left: 0.6em;
+	padding: 0.06em 0.35em 0.1em;
+	font-size: 0.66em;
+	vertical-align: 0.12em;
+	color: #fff;
+	background: var(--ink);
+}
+.row .more {
+	flex: none;
+	margin: 0 1em;
+	opacity: 0.72;
+}
+.row .time {
+	flex: none;
+	width: 4.1em;
+	text-align: right;
+	font-weight: 900;
+	font-size: 1.1em;
+}
+.row .go {
+	flex: none;
+	width: 3.9em;
+	margin-right: -0.65em;
+	text-align: right;
+}
+/* over the link that covers the row */
+.go a {
+	position: relative;
+	z-index: 1;
+	isolation: isolate;
+	display: inline-block;
+	padding: 0.5em 0.65em 0.54em;
+	line-height: 1;
+	font-weight: 900;
+	color: var(--red);
+}
+.go a::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	background: #fff;
+	transform: skewX(var(--lean)) scaleX(0);
+	transition: transform 0.18s var(--snap);
+}
+.row:target .go a,
+.row:has(.name a:focus-visible) .go a {
+	color: #fff;
+}
+.go a:focus-visible {
+	outline-offset: -2px;
+}
+@media (hover: hover) {
+	.row:hover .go a {
+		color: #fff;
+	}
+	.row .go a:hover {
+		color: var(--ink);
+	}
+	.go a:hover::before {
+		transform: skewX(var(--lean));
+	}
+}
+
+.pages {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem 1.6rem;
+	margin-top: 1.6rem;
+	font-weight: 900;
+}
+.pages a,
+.pages b {
+	display: inline-block;
+	padding: 0.5em 0.3em;
+}
+.pages ol {
+	display: flex;
+	gap: 0.6rem;
+}
+.pages b {
+	color: var(--red);
+}
+.pages .after::before {
+	content: '/';
+	margin-right: 0.6rem;
+	color: var(--faint);
+}
+
+/* --- over the city --------------------------------------------------------------- */
+aside {
+	position: fixed;
+	z-index: 3;
+	right: var(--right);
+	bottom: 2rem;
+	width: calc(100% - var(--foot) - var(--right) - 2rem);
+	container-type: inline-size;
+	text-align: right;
+	font-weight: 900;
+}
+/* text over the world is cut out of paper, so that red reads on red and ink on black */
+aside p:not(.slabs) {
+	-webkit-text-stroke: 0.1em var(--paper);
+	paint-order: stroke fill;
+	line-height: 0.95;
+	white-space: nowrap;
+}
+aside .number {
+	color: var(--red);
+	font-size: 3.2rem;
+}
+aside .name {
+	font-size: min(5.4rem, calc(172cqi / var(--letters, 9)));
+}
+aside .time {
+	font-size: 3.6rem;
+}
+.slabs {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 0.9rem;
+	margin-top: 1.1rem;
+	font-size: 2.4rem;
+}
+
+/* --- a window that is narrow for its height: the city lies on top, as on a phone that is held upright ---------------- */
+@media (max-aspect-ratio: 11/10) {
+	:root {
+		--band: 16.5rem;
+		--left: max(20px, env(safe-area-inset-left));
+		--right: max(20px, env(safe-area-inset-right));
+		font-size: clamp(100%, 0.7rem + 0.9vw, 150%);
+	}
+	.city,
+	.line {
+		position: absolute;
+		z-index: -1;
+		bottom: auto;
+	}
+	.city {
+		height: var(--band);
+		clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14.05vw), 0 100%);
+	}
+	.city img {
+		object-position: 72% 30%;
+	}
+	.line {
+		width: 100%;
+		height: 0;
+		top: var(--band);
+		border: 0;
+		border-top: 5px solid var(--red);
+		transform: skewY(-8deg);
+		transform-origin: 0 0;
+	}
+	header,
+	main {
+		width: auto;
+		padding-right: var(--right);
+	}
+	header {
+		justify-content: space-between;
+		padding-top: max(1rem, env(safe-area-inset-top));
+	}
+	main {
+		padding-top: calc(var(--band) - 4rem);
+		padding-bottom: max(3rem, env(safe-area-inset-bottom));
+	}
+	h1 {
+		font-size: min(5rem, calc(172cqi / var(--letters, 6)));
+	}
+	aside {
+		position: absolute;
+		z-index: 1;
+		bottom: auto;
+		top: 4.2rem;
+		left: var(--left);
+		width: auto;
+	}
+	aside .number {
+		font-size: 1.9rem;
+	}
+	aside .name {
+		font-size: min(2.6rem, calc(172cqi / var(--letters, 9)));
+	}
+	aside .time {
+		font-size: 2.1rem;
+	}
+	.slabs {
+		margin-top: 0.6rem;
+		font-size: 1.5rem;
+	}
+}
+/* where a row has no room for everything */
+@container (max-width: 30rem) {
+	.row .number {
+		width: 1.9em;
+	}
+	.row .more {
+		display: none;
+	}
+	.row small {
+		padding-left: 4.5em;
+	}
+	.goals {
+		gap: 0.4rem 0.9rem;
+		font-size: 1.05rem;
+	}
+	.ranks .more {
+		display: block;
+		order: 1;
+		width: 100%;
+		margin: 0;
+		padding-left: 4.5em;
+		font-size: 0.8em;
+		line-height: 1.2;
+	}
+}
+/* a phone on its side */
+@media (max-height: 520px) and (min-aspect-ratio: 11/10) {
+	header {
+		padding-top: 1rem;
+	}
+	main {
+		padding-top: 1.2rem;
+	}
+	h1 {
+		font-size: min(3.6rem, calc(172cqi / var(--letters, 6)));
+	}
+	.creed,
+	.goals {
+		margin-top: 0.7rem;
+	}
+	aside {
+		bottom: 1.1rem;
+	}
+	aside .number {
+		font-size: 1.6rem;
+	}
+	aside .name {
+		font-size: min(2.4rem, calc(172cqi / var(--letters, 9)));
+	}
+	aside .time {
+		font-size: 1.9rem;
+	}
+	.slabs {
+		margin-top: 0.7rem;
+		font-size: 1.6rem;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before {
+		transition: none !important;
+	}
+}

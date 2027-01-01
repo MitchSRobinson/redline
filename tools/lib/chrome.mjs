@@ -133,7 +133,8 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 			code,
 			key: name,
 			windowsVirtualKeyCode: number,
-			text: down && name.length === 1 ? name : undefined,
+			// without the text, Enter would not press a link or send a form
+			text: !down ? undefined : name === 'Enter' ? '\r' : name.length === 1 ? name : undefined,
 			autoRepeat: again,
 		});
 	};
