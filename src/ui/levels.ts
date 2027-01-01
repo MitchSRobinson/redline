@@ -58,7 +58,7 @@ export class Whereabouts {
 	}
 }
 
-/** The first screen: the six series. */
+/** The first screen: the series. */
 export class TitleScreen implements Screen {
 	readonly name = 'title';
 	/** The row to come back to from the settings. */

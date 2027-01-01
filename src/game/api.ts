@@ -1,6 +1,6 @@
 /**
  * What the game and its server (server/) say to each other. All under /api, as JSON. A board is a level's id, or
- * `series:<id>` for five levels run as one, always together with the version it is about: see revOf() and revOfAll().
+ * `series:<id>` for its levels run as one, always together with the version it is about: see revOf() and revOfAll().
  * Every answer that is not 200 is a Refusal.
  */
 

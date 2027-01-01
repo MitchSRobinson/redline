@@ -10,7 +10,7 @@ export interface LevelInfo {
 	mood: Mood;
 }
 
-/** Five levels that share an idea and a light. They can also be run back to back, on one clock. */
+/** Levels that share an idea and a light, five in each but the fan levels. They can also be run back to back, on one clock. */
 export interface Series {
 	/** Names its board and its records: never change it. */
 	id: string;

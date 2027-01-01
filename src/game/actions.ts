@@ -5,7 +5,7 @@ import type { Standing } from './online.ts';
 /** What menus and input may ask of the game. App implements it. */
 export interface Actions {
 	play(level: number): void;
-	/** Run the five levels of a series back to back, on one clock. */
+	/** Run the levels of a series back to back, on one clock. */
 	playSeries(series: number): void;
 	/** Run a level, or a series, against someone on its board. */
 	race(board: string, row: Row): void;

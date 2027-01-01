@@ -1,5 +1,6 @@
 import air from './air/index.ts';
 import clock from './clock/index.ts';
+import fan from './fan/index.ts';
 import footwork from './footwork/index.ts';
 import parity from './parity/index.ts';
 import redline from './redline/index.ts';
@@ -8,8 +9,11 @@ import walls from './walls/index.ts';
 
 export type { LevelInfo, Series } from './series.ts';
 
-/** The series, in order. Each has a folder with its levels, and lists them in its index.ts. */
-export const SERIES: readonly Series[] = [footwork, walls, air, parity, clock, redline];
+/**
+ * The series, in order. Each has a folder with its levels, and lists them in its index.ts. The fan levels stay last,
+ * under all the main ones.
+ */
+export const SERIES: readonly Series[] = [footwork, walls, air, parity, clock, redline, fan];
 
 /** All levels, in order. A level's index is its place in here. */
 export const LEVELS: readonly LevelInfo[] = SERIES.flatMap(s => s.levels);
