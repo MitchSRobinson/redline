@@ -41,4 +41,7 @@ export const TIMES: Readonly<Record<string, { rev: string; echo: Recorded; red: 
 	blackout: { rev: '1hej0f09zcl', echo: { ms: 26663, checks: [6333, 12208, 20350] }, red: { ms: 22045, checks: [6200, 9558, 16975] } },
 	gauntlet: { rev: '24aj5q2oms1', echo: { ms: 32003, checks: [4258, 9583, 18383, 24091] }, red: { ms: 29534, checks: [4258, 8441, 16483, 21633] } },
 	redline: { rev: '12b7ihr8cli', echo: { ms: 26271, checks: [7741, -1, 16108, 19666, 22925] }, red: { ms: 22999, checks: [6133, -1, 13758, 16958, 20033] } },
+	helix: { rev: '1mhpommcmjx', echo: { ms: 33955, checks: [11783, 22583, 33375] }, red: { ms: 28533, checks: [10950, 19741, 28066] } },
+	adrift: { rev: '1jdui9636kp', echo: { ms: 38001, checks: [5941, 9066, 12675, 16416, 18225, 24216, 28425] }, red: { ms: 36828, checks: [5125, 8225, 11825, 15508, 17308, 23266, 27433] } },
+	thread: { rev: '06fmwmxh5c1', echo: { ms: 42856, checks: [10875, 13900, 24283, 29691, 41883] }, red: { ms: 38675, checks: [10275, 13308, 22583, 26975, 37775] } },
 };

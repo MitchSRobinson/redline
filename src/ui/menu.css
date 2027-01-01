@@ -816,7 +816,7 @@
 	animation: arrive 0.3s var(--snap) backwards;
 	animation-delay: calc(var(--i) * 45ms);
 }
-/* a series run: the five levels as well */
+/* a series run: its levels as well */
 .long .stats {
 	--line: 3.8;
 	--from-top: 34.5;
@@ -980,6 +980,10 @@
 		--top: 66px;
 		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 7);
 		--size: 23px;
+	}
+	/* a row for each series, and the settings */
+	.page.title {
+		--step: min(46px, (100dvh - var(--top) - var(--foot)) / 8);
 	}
 	.page.title h1 {
 		top: 14px;
@@ -1312,6 +1316,9 @@
 		--top: calc(45dvh + calc(27 * var(--w)));
 		--step: min(max(44px, 6dvh), (100dvh - var(--top) - 14px) / 7);
 		--size: calc(5.8 * var(--w));
+	}
+	.page.title {
+		--step: min(max(44px, 6dvh), (100dvh - var(--top) - 14px) / 8);
 	}
 	.page.title h1,
 	.page.series h2 {

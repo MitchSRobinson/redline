@@ -16,7 +16,7 @@ export interface Leg {
 
 const sum = (n: readonly number[]) => n.reduce((a, b) => a + b, 0);
 
-/** A series run: five levels back to back on one clock, which is the sum of their official times. */
+/** A series run: its levels back to back on one clock, which is the sum of their official times. */
 export class Tour {
 	readonly series: number;
 	/** Whom it is run against, level by level. Null for the echo of each. */

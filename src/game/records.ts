@@ -5,7 +5,7 @@ import { save, settings } from './settings.ts';
 
 /**
  * The player's best times and the tapes that prove them, kept in the browser. A record belongs to a board: a level's id,
- * or `series:<id>` for five levels run as one. When a level changes, what was run on it before no longer counts.
+ * or `series:<id>` for its levels run as one. When a level changes, what was run on it before no longer counts.
  */
 export interface RecordOf {
 	/** Milliseconds. */

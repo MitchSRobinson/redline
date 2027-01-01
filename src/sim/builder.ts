@@ -173,9 +173,9 @@ export class LevelBuilder {
 		return t;
 	}
 
-	/** A red core. The exit stays locked until every core is taken. */
-	core(x: number, y: number, f: number) {
-		this.cores.push(this.add(new Core(this.point(x, y, f), this.yaw)));
+	/** A red core. The exit stays locked until every core is taken. A bigger `size` is easier to catch. */
+	core(x: number, y: number, f: number, size?: number) {
+		this.cores.push(this.add(new Core(this.point(x, y, f), this.yaw, size)));
 		this.coresLeft++;
 	}
 
@@ -196,6 +196,7 @@ export class LevelBuilder {
 
 	/** A launch pad: vy up, vf forward. */
 	spring(x: number, y: number, f: number, vy: number, vf = 0) {
+		this.minY = Math.min(this.minY, this.point(x, y, f).y);
 		this.add(new Spring(this.point(x, y, f), this.yaw, vy, vf));
 	}
 
@@ -233,7 +234,8 @@ export class LevelBuilder {
 	}
 
 	/**
-	 * Black, so it kills. slam drops hard and rises slowly, slide goes back and forth by [dx, dy, df], spin turns.
+	 * Black, so it kills. slam drops hard and rises slowly, slide goes back and forth by [dx, dy, df], spin turns,
+	 * still stays where it is.
 	 * `period` is seconds per cycle, `phase` is 0..1: where in its cycle it starts.
 	 */
 	hazard(

@@ -4,7 +4,7 @@ Inspiration: Trackmania. Short levels, instant restart, a medal ladder, ghosts t
 
 ## What the player gets
 
-- **30 levels in 6 series of 5.** A series shares one idea and one light: FOOTWORK, WALLS, AIR, PARITY, CLOCK, REDLINE. The ten existing levels stay; twenty are new.
+- **30 levels in 6 series of 5.** A series shares one idea and one light: FOOTWORK, WALLS, AIR, PARITY, CLOCK, REDLINE. The ten existing levels stay; twenty are new. Levels by players have a seventh series of their own, FAN LEVELS, which stays last and can have any number.
 - **Every level is a time trial.** Official time in milliseconds. `R` restarts at once. Time never stops: a fall costs the time it takes to stand up again (0.42 s), on top of the lost ground.
 - **Four medals:** BRONZE, SILVER, GOLD, REDLINE (what Trackmania calls the author medal).
 - **Series run:** the five levels of a series back to back, one clock, one total, its own medals and its own board. Flow carries over from one level to the next, and the server checks that the five tapes fit together. That is not proof that they were run in one go: a level finished with full flow can be followed by any run that started with full flow, so somebody with a changed client could put a fast series together from several attempts. If that ever matters, the server has to follow a series level by level. Loading does not count. `R` twice starts the series over; `F` goes back to the checkpoint.

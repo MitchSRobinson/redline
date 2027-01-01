@@ -3,7 +3,7 @@ import { LEVELS, SERIES, type LevelInfo, placeOf } from '../levels/index.ts';
 import { type Goals, goalsOf, goalsOfSeries } from '../levels/medals.ts';
 import { two } from './screen.ts';
 
-/** Something with a time of its own: a level, or the five levels of a series run as one. */
+/** Something with a time of its own: a level, or the levels of a series run as one. */
 export interface Course {
 	/** Its board, and the name of its record. */
 	board: string;
