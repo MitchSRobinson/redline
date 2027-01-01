@@ -6,7 +6,7 @@
 # Also formats the code. An autopilot plays each level twice: straight through, then with a fall at every checkpoint.
 # Each move is logged in build/check/<level>.log, named as in the level file; a level that fails prints the end of its log.
 # What each level costs the graphics card is in build/check/drawing.log, and each check of the controls in controls.log.
-# menus.log says how long the picture had to wait while going through the menus.
+# menus.log says how long the picture, and each film, had to wait while going through the menus.
 # server.log lists what was tried on the server that keeps the boards.
 # moves.log says how far a slide jump and a wall kick carry a runner who does not aim.
 cd "$(dirname "$0")/.." || exit 1

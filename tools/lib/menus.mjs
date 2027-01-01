@@ -1,27 +1,28 @@
 // Does the picture keep moving while you go through the menus? Rests on each series and on the levels of one of them, so
-// that their films start, and measures how long the game holds up the next picture at most: node tools/lib/menus.mjs.
-// tools/check runs this. A busy machine adds to single measurements, so only what is slow every time counts.
+// that their films start, and measures the longest time between two pictures and how soon each film is there:
+// node tools/lib/menus.mjs. tools/check runs this. A busy machine adds to single measurements, so only what is slow every
+// time counts. Every time is a visit of its own, because much is only made on the first rest of a visit.
 //   --phases    what takes the time instead: for each rest, the longest stretch and the sum of each part of the work
 //   --webgl     with the fallback renderer, for --phases
 import { LEVELS, SERIES, firstOf } from '../../src/levels/index.ts';
 import { openChrome, sleep } from './chrome.mjs';
 import { openSite } from './site.mjs';
 
-/** Milliseconds the game may hold up a picture. It is 4 to 10 where nothing else runs, and was 45 to 80 in one piece. */
-const MOST = 25;
+/** Milliseconds between two pictures, which are 17 apart: one may be missing, and not two. */
+const LATE = 34;
+/** Milliseconds from the moment a film is asked for. It takes 130 to 350, and three times that on a busy machine. */
+const SLOW = 1500;
 const TRIES = 4;
 
-/** In the page: note how long the swap to another level takes, and the time between pictures. */
+/** In the page: note the time between pictures, and when films are asked for and start. */
 const WATCH = `{
 	const { app } = redline;
-	const seen = (window.seen = { swap: 0, shown: 0, gaps: [] });
-	for (const name of ['show', 'startFilm']) {
+	const seen = (window.seen = { asked: 0, filmed: 0, gaps: [] });
+	for (const [name, what] of [['preview', 'asked'], ['startFilm', 'filmed']]) {
 		const act = app[name];
 		app[name] = function (...a) {
-			const began = performance.now();
+			seen[what] = performance.now();
 			act.apply(this, a);
-			seen.swap += performance.now() - began;
-			if (name === 'show') seen.shown++;
 		};
 	}
 	let last = performance.now();
@@ -71,58 +72,83 @@ const MEMORY = `(({ geometries, attributes, uniformBuffers }) =>
 
 async function check(site, name, query) {
 	const problems = [];
-	const page = await open(site, query);
-	const { run, tap, filmed } = page;
-	/** The least that any try took, by what was rested on. */
+	/** The least that any visit took, by what was rested on. */
 	const best = new Map();
+	const bad = ({ gap, film }) => gap > LATE || film > SLOW;
+	let page;
+	let tries = 0;
 	let late = 0;
 	let pictures = 0;
 	try {
-		for (let n = 0; n < TRIES && (!n || [...best.values()].some(ms => ms > MOST)); n++)
+		for (; !tries || (tries < TRIES && [...best.values()].some(bad)); tries++) {
+			await page?.close();
+			page = await open(site, query);
+			const { run, tap, filmed } = page;
 			await wander(page, async (what, key, level) => {
-				await run('redline.longest.slice = seen.swap = 0; seen.gaps.length = 0');
+				await run('seen.gaps.length = 0');
 				await tap(key);
 				await filmed(level);
 				await sleep(100);
-				const { slice, swap, gaps } = await run('({ slice: redline.longest.slice, swap: seen.swap, gaps: seen.gaps })');
-				const ms = Math.max(slice, swap);
+				const { gaps, film } = await run('({ gaps: seen.gaps, film: seen.filmed - seen.asked })');
 				const gap = Math.max(...gaps);
 				console.log(
-					`  ${name} ${what}: ${slice.toFixed(1)} ms of work, ${swap.toFixed(1)} ms to swap, ${gap.toFixed(0)} ms between two pictures`,
+					`  ${name} ${what}: ${gap.toFixed(0)} ms between two pictures, the film after ${film.toFixed(0)} ms`,
 				);
-				best.set(what, Math.min(ms, best.get(what) ?? Infinity));
-				late += gaps.filter(g => g > 34).length;
+				const was = best.get(what) ?? { gap, film };
+				best.set(what, { gap: Math.min(gap, was.gap), film: Math.min(film, was.film) });
+				late += gaps.filter(g => g > LATE).length;
 				pictures += gaps.length;
 			});
-		for (const [what, ms] of best)
-			if (ms > MOST) problems.push(`${what} holds up the picture for ${ms.toFixed(0)} ms, every time: see --phases`);
-		// whoever moves on before the film is there leaves nothing behind
-		const before = await run(MEMORY);
-		await run('seen.shown = 0');
-		for (let i = 1; i < SERIES.length; i++) {
-			await tap('ArrowDown');
-			await sleep(60 + i * 45);
 		}
-		await run('redline.app.menu.go(redline.app.menu.title, 0)');
-		await sleep(300);
-		await tap('ArrowDown');
-		await filmed(firstOf(1));
-		await run('redline.app.menu.go(redline.app.menu.title, 0)');
-		await filmed(0);
-		await run('redline.frames(3)');
-		const after = await run(MEMORY);
-		if (after !== before) problems.push(`moving on quickly leaves something in memory: ${after}, and it was ${before}`);
+		for (const [what, { gap, film }] of best) {
+			if (gap > LATE) problems.push(`${what} holds up the picture for ${gap.toFixed(0)} ms, every time: see --phases`);
+			if (film > SLOW)
+				problems.push(`the film of ${what} takes ${film.toFixed(0)} ms to come, every time: see --phases`);
+		}
+		await moveOn(page, problems);
+		await leaveSeries(page, problems);
 	} catch (e) {
 		problems.push(e.message.split('\n')[0]);
 	}
-	for (const e of new Set(page.log.filter(l => l.startsWith('ERROR')))) problems.push(e.slice(0, 300));
-	const most = Math.max(...best.values()).toFixed(0);
+	for (const e of new Set(page?.log.filter(l => l.startsWith('ERROR')))) problems.push(e.slice(0, 300));
+	const most = key => Math.max(...[...best.values()].map(b => b[key])).toFixed(0);
 	console.log(
-		`MENUS ${name}      ${problems.length ? 'FAIL' : 'ok  '}  the picture waits at most ${most} ms, ${late} of ${pictures} came late`,
+		`MENUS ${name}      ${problems.length ? 'FAIL' : 'ok  '}  ${most('gap')} ms between two pictures at most and ${most('film')} ms to a film, in the best of ${tries}; ${late} of ${pictures} pictures came late`,
 	);
 	for (const p of problems) console.log('    -> ' + p);
-	await page.close();
+	await page?.close();
 	return !problems.length;
+}
+
+/** Whoever moves on before the film is there leaves nothing behind. */
+async function moveOn({ run, tap, filmed }, problems) {
+	const before = await run(MEMORY);
+	for (let i = 1; i < SERIES.length; i++) {
+		await tap('ArrowDown');
+		await sleep(60 + i * 45);
+	}
+	await run('redline.app.menu.go(redline.app.menu.title, 0)');
+	await sleep(300);
+	await tap('ArrowDown');
+	await filmed(firstOf(1));
+	await run('redline.app.menu.go(redline.app.menu.title, 0)');
+	await filmed(0);
+	await run('redline.frames(3)');
+	const after = await run(MEMORY);
+	if (after !== before) problems.push(`moving on quickly leaves something in memory: ${after}, and it was ${before}`);
+}
+
+/** Whoever leaves a series while its next level is on its way is not waiting for it any more. */
+async function leaveSeries({ run }, problems) {
+	await run(`{
+		const real = fetch;
+		window.fetch = (url, how) => (String(url).includes('light/') ? new Promise(() => {}) : real(url, how));
+	}`);
+	await run('redline.app.playSeries(1)');
+	await run('redline.app.hop(redline.app.tour)');
+	if (!(await run('redline.isRushed()'))) problems.push('nobody hurries to build the next level of a series');
+	await run('redline.app.toMenu()');
+	if (await run('redline.isRushed()')) problems.push('the menus stutter after leaving a series: it still rushes');
 }
 
 // --- what takes the time -----------------------------------------------------------------------------------------
@@ -209,7 +235,7 @@ const site = await openSite({ readable: phases });
 const limit = setTimeout(() => {
 	console.log('MENUS  FAIL: time limit');
 	process.exit(1);
-}, 60000);
+}, 100000);
 let good = true;
 if (phases) await profile(site, flags.includes('--webgl') ? '?dev&webgl' : '?dev');
 else good = (await Promise.all([check(site, 'WebGPU', '?dev'), check(site, 'WebGL ', '?dev&webgl')])).every(ok => ok);
