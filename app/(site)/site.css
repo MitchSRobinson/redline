@@ -130,7 +130,8 @@ h2 {
 	transform-origin: 100% 0;
 }
 header,
-main {
+main,
+footer {
 	width: var(--foot);
 	padding: 0 1.6rem 0 var(--left);
 }
@@ -200,6 +201,38 @@ h2 + .creed {
 .parts {
 	margin-top: 1rem;
 	color: var(--faint);
+}
+
+/* a page to be read: in lines that are not too long, and not in capitals */
+.prose section p,
+.prose li {
+	max-width: 34em;
+	margin-top: 0.6rem;
+	line-height: 1.35;
+	text-wrap: pretty;
+}
+.prose li {
+	padding-left: 1em;
+	text-indent: -1em;
+}
+.prose li::before {
+	content: '/';
+	display: inline-block;
+	width: 1em;
+	text-indent: 0;
+	font-weight: 900;
+	color: var(--red);
+}
+footer {
+	padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+footer a {
+	display: inline-block;
+	padding: 0.5em 0;
+	color: var(--faint);
+}
+footer a:hover {
+	color: var(--red);
 }
 
 /* --- medals ------------------------------------------------------------------ */
@@ -575,7 +608,8 @@ aside .time {
 		transform-origin: 0 0;
 	}
 	header,
-	main {
+	main,
+	footer {
 		width: auto;
 		padding-right: var(--right);
 	}

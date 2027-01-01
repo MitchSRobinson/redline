@@ -43,6 +43,7 @@ async function start() {
 	await app.open(k => cover.progress(FETCHED + k * (1 - FETCHED)));
 	stage.renderer.setAnimationLoop(now => app.tick(now));
 	if (asked.has('dev')) (await import('./dev.ts')).expose(app, heard);
+	if (app.returned) cover.goOn();
 	await cover.ready(begin => (app.input.onStart = begin));
 	void audio.unlock();
 	app.arrive();

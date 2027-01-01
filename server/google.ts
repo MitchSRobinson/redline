@@ -54,6 +54,10 @@ export function originOf({ stage }: Google, request: Request): string | null {
 	return SITES[stage]?.find(site => new URL(site).host === host) ?? null;
 }
 
+/** The same for a page, which is made before anybody asks for it: where people can sign in, or the beginning of that. */
+export const sitesFor = ({ stage }: Google) =>
+	stage ? (SITES[stage] ?? []) : ['http://localhost', 'http://127.0.0.1'];
+
 /** What a browser has to remember while it is there, to prove that it is the one who went. */
 export interface Trip {
 	state: string;

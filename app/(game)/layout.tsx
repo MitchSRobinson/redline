@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { preload } from 'react-dom';
+import { google } from '../../server/boards.ts';
+import { sitesFor } from '../../server/google.ts';
 import frame from '../../src/ui/frame.html' with { type: 'text' };
 import { COMMON } from '../common.ts';
 import { EARLY } from './early.ts';
@@ -35,7 +37,8 @@ export default function Layout({ children }: { children: ReactNode }) {
 	for (const weight of ['Black', 'Bold'])
 		preload(`/fonts/BarlowCondensed-${weight}.woff2`, { as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' });
 	return (
-		<html lang="en" suppressHydrationWarning>
+		// where people can sign in, if anywhere: the game would have to ask the server otherwise
+		<html lang="en" data-accounts={google ? sitesFor(google).join(' ') : undefined} suppressHydrationWarning>
 			<head>
 				<style dangerouslySetInnerHTML={{ __html: style() }} />
 				<script dangerouslySetInnerHTML={{ __html: EARLY }} />

@@ -2,7 +2,8 @@ import { LEVELS, SERIES } from '../levels/index.ts';
 import { type Medal, goalsOf, goalsOfSeries, medalFor } from '../levels/medals.ts';
 import { revOf, revOfAll } from '../sim/verify.ts';
 import { runOf } from './places.ts';
-import { save, settings } from './settings.ts';
+import type { Account } from './api.ts';
+import { catchUp, save, settings, told } from './settings.ts';
 
 /**
  * The player's best times and the tapes that prove them, kept in the browser. A record belongs to a board: a level's id,
@@ -17,6 +18,8 @@ export interface RecordOf {
 	splits?: number[];
 	/** The server has judged it. */
 	sent?: boolean;
+	/** It was run in another browser, and the board has its ghost: see needMine() in runs.ts. */
+	ghost?: boolean;
 	/** It was run through somebody's link while the series was not open. So the level does not count as finished. */
 	visit?: boolean;
 }
@@ -56,6 +59,8 @@ function read(): Record<string, RecordOf> {
 }
 
 export function loadRecords() {
+	fresh.clear();
+	seen.clear();
 	records = Object.fromEntries(Object.entries(read()).filter(([b, r]) => revs.has(b) && r?.ms > 0));
 	for (const [board, { rev }] of Object.entries(records)) seen.set(board, rev);
 	const finished = Object.keys(records).filter(b => !records[b].visit);
@@ -70,6 +75,8 @@ export function record(board: string): RecordOf | null {
 
 /** Keep a run if it is the best so far. True if it is. */
 export function keep(board: string, ms: number, tapes: readonly Uint8Array[], splits?: number[]): boolean {
+	// whose browser it is may have changed in another tab
+	catchUp();
 	const old = record(board);
 	if (old && old.ms <= ms) return false;
 	const visit = !isOpen(runOf(board)!.series!);
@@ -84,13 +91,18 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	if (theirs && theirs.rev === mine.rev && theirs.ms <= ms) return true;
 	// a newer version of this page has been here: what this one makes only counts until it is closed
 	if (theirs && theirs.rev !== mine.rev && theirs.rev !== seen.get(board)) return true;
+	write(board, { ...kept, [board]: mine }, proof);
+	return true;
+}
+
+/** Store a run. The tape first, since a time without its proof is worth nothing: without room for both, the old ones stay. */
+function write(board: string, all: Record<string, RecordOf>, proof: Tapes) {
 	try {
-		// the tape first, since a time without its proof is worth nothing: without room for both, the old ones stay
 		const before = localStorage.getItem(tapeKey(board));
 		localStorage.setItem(tapeKey(board), JSON.stringify(proof));
 		try {
-			localStorage.setItem(KEY, JSON.stringify({ ...kept, [board]: mine }));
-			seen.set(board, mine.rev);
+			localStorage.setItem(KEY, JSON.stringify(all));
+			seen.set(board, all[board].rev);
 		} catch {
 			if (before === null) localStorage.removeItem(tapeKey(board));
 			else localStorage.setItem(tapeKey(board), before);
@@ -98,7 +110,98 @@ export function keep(board: string, ms: number, tapes: readonly Uint8Array[], sp
 	} catch {
 		// no room: the time counts until the page is closed
 	}
-	return true;
+}
+
+/**
+ * What the boards have of somebody who is signed in. What was run in another browser is a record here as well, without a
+ * tape. What was run here and is better stays, and is sent if it has not been.
+ */
+export function adoptBests(bests: Account['bests']) {
+	const kept = save.enabled ? read() : {};
+	let changed = false;
+	for (const { board, rev, ms, splits, tape } of bests) {
+		if (rev !== revOfBoard(board)) continue;
+		const mine = record(board);
+		const stored = kept[board];
+		// another tab may have run better since this one read, or a newer version of this page have been here
+		if (stored && (stored.rev === rev ? stored.ms < ms : stored.rev !== seen.get(board))) continue;
+		if (mine && (mine.ms < ms || (mine.ms === ms && mine.sent))) continue;
+		if (mine?.ms === ms) mine.sent = true;
+		else {
+			// what does not count as finished was only visited
+			const visit = !board.startsWith('series:') && !settings.finished.includes(board);
+			const ghost = tape && { ghost: true };
+			records[board] = { ms, rev, ...(splits && { splits }), sent: true, ...ghost, ...(visit && { visit }) };
+		}
+		kept[board] = records[board];
+		changed = true;
+	}
+	if (!changed || !save.enabled) return;
+	try {
+		localStorage.setItem(KEY, JSON.stringify(kept));
+	} catch {
+		// no room: they come again the next time
+	}
+}
+
+/** The tapes of a best run that was run in another browser, from its board. Null if the board has them no longer. */
+export function keepTapes(board: string, ms: number, tapes: readonly Uint8Array[] | null) {
+	const mine = record(board);
+	if (mine?.ms !== ms) return;
+	delete mine.ghost;
+	const proof = tapes && { rev: mine.rev, ms, tapes: tapes.map(toText) };
+	if (proof) fresh.set(board, proof);
+	const kept = read();
+	if (proof && save.enabled && kept[board]?.ms === ms) write(board, { ...kept, [board]: mine }, proof);
+}
+
+const mineOnly = (key: string) => key === KEY || key.startsWith(tapeKey(''));
+const aside = (whose: string) => `redline.away.${whose}.`;
+const move = (from: string, to: string) => {
+	const text = localStorage.getItem(from);
+	if (text === null) return;
+	// not both at once: there may be no room for that
+	localStorage.removeItem(from);
+	try {
+		localStorage.setItem(to, text);
+	} catch (e) {
+		localStorage.setItem(from, text);
+		throw e;
+	}
+};
+
+/** Put the records and ghosts of an account away, for when it signs in here again. All of them, or it throws. */
+export function putAway(whose: string) {
+	const moved: string[] = [];
+	try {
+		for (const key of Object.keys(localStorage).filter(mineOnly)) {
+			move(key, aside(whose) + key);
+			moved.push(key);
+		}
+	} catch (e) {
+		for (const key of moved) move(aside(whose) + key, key);
+		throw e;
+	}
+}
+
+/** Have them back. Where something better has been run here since, that stays. */
+export function takeBack(whose: string) {
+	const from = aside(whose);
+	try {
+		const kept = read();
+		const away = (JSON.parse(localStorage.getItem(from + KEY) ?? 'null') ?? {}) as Record<string, RecordOf>;
+		for (const [board, r] of Object.entries(away)) {
+			const mine = kept[board];
+			if (mine?.rev === r.rev ? mine.ms <= r.ms : mine?.rev === revOfBoard(board)) continue;
+			localStorage.removeItem(tapeKey(board));
+			move(from + tapeKey(board), tapeKey(board));
+			localStorage.setItem(KEY, JSON.stringify(Object.assign(kept, { [board]: r })));
+		}
+		for (const key of Object.keys(localStorage)) if (key.startsWith(from)) localStorage.removeItem(key);
+	} catch {
+		// no room for the rest: it stays where it is
+	}
+	loadRecords();
 }
 
 /** The server has seen the best run on a board, unless a better one has come since. */
@@ -127,6 +230,8 @@ export function forgetSent() {
 		// for this visit only
 	}
 }
+
+told.swapped.push(loadRecords);
 
 /** Boards with a best run that the server has not seen. */
 export const unsent = () => Object.keys(records).filter(b => record(b) && !record(b)!.sent);

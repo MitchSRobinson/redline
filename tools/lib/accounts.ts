@@ -748,6 +748,15 @@ async function tryMerge(where: Where) {
 	same(((await judge('only there:1', g, 390, { session: ann.session })) as any).id, h, 'also when the session is over');
 	same(await ann.me(g), { linked: true }, 'then it is known that the runner still belongs to somebody');
 	same(await board('only there:1'), [`${h} 390`], 'and still is one');
+	// a game that opens signed in sends its token along for this alone
+	const stranger = g.replace(/^../, '00');
+	const zoe = await person('ZOE');
+	const [own, other] = await Promise.all([g, stranger].map(id => store.me({ session: zoe.session, id, known: true })));
+	same(
+		['id' in own! && own.theirs, 'id' in other! && other.theirs, await store.me({ session: 'nobody', id: stranger })],
+		[true, false, { linked: false }],
+		'a token that is known already says whose it is, and is not made part of anything',
+	);
 
 	// somebody else's
 	const bob = await person('BOB');
@@ -831,7 +840,7 @@ async function tryMerge(where: Where) {
 	same(await board('only there:1'), [`${bob.id} 380`], 'and all its runs, and no others');
 	const back = await judge('only there:1', g, 300);
 	same(back !== 'copied' && [back.id, back.name], [g, ''], 'after that the token is that of a guest');
-	for (const p of [bob, dan, eve, fay]) await store.forget('', p.session);
+	for (const p of [zoe, bob, dan, eve, fay]) await store.forget('', p.session);
 	for (const s of ['session CAT']) await store.forget('', s);
 	same((await store.accounts()).total, 0, 'and a session alone ends the others');
 	for (const n of [1, 3, ...Array.from({ length: TAPES + 5 }, (_, n) => 100 + n)]) await store.forget(who(n));

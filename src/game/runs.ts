@@ -5,9 +5,9 @@ import { Run } from '../sim/run.ts';
 import { playSeries } from '../sim/verify.ts';
 import type { RaceSent, Row } from './api.ts';
 import { get } from './get.ts';
-import { type Standings, boardOf, myId, tapesBehind } from './online.ts';
+import { type Standings, boardOf, myId, myTapes, tapesBehind } from './online.ts';
 import { type Place, runOf } from './places.ts';
-import { fromText, record, revOfBoard, seriesBoard, tapesOf } from './records.ts';
+import { fromText, keepTapes, record, revOfBoard, seriesBoard, tapesOf } from './records.ts';
 import { save, settings } from './settings.ts';
 
 /**
@@ -85,7 +85,11 @@ export async function seriesRivals(series: number): Promise<Rival[] | null> {
 		return top || bestOfSeries(series);
 	}
 	const mine = record(board)?.ms;
-	if (ghost !== 'auto' || !mine) return bestOfSeries(series);
+	const own = async () => {
+		if (mine) await Promise.race([needMine(board), late]);
+		return bestOfSeries(series);
+	};
+	if (ghost !== 'auto' || !mine) return own();
 	// the nearest one ahead, as on a level
 	const total = (who: 'echo' | 'red') =>
 		SERIES[series].levels.reduce((n, l) => n + (TIMES[l.id]?.[who].ms ?? Infinity), 0);
@@ -99,7 +103,7 @@ export async function seriesRivals(series: number): Promise<Rival[] | null> {
 			rows.filter(r => r.tape && r.ms >= (known?.ms ?? 0)),
 		)[0];
 	const someone = save.enabled && (await Promise.race([someoneOn(board, nearer), late]));
-	return someone || (known ? known.get() : bestOfSeries(series));
+	return someone || (known ? known.get() : own());
 }
 
 /** The fastest runs we know of, of all the levels of a series. */
@@ -108,6 +112,14 @@ async function redsOf(series: number): Promise<Rival[] | null> {
 	await Promise.all(levels.map(needRed));
 	const all = levels.map(redOf);
 	return all.every(r => r !== null) ? all : null;
+}
+
+/** The player's best run may have been run in another browser: then its ghost comes from the board. */
+async function needMine(board: string) {
+	const mine = record(board);
+	if (!save.enabled || !mine?.ghost || tapesOf(board)) return;
+	const tapes = await myTapes(board, mine.ms);
+	if (tapes) keepTapes(board, mine.ms, tapes === 'none' ? null : tapes);
 }
 
 type Placed = Standings['rows'][number];
@@ -134,7 +146,9 @@ function play(key: string, name: string, levels: readonly LevelInfo[], tapes: ()
 	const known = played.get(key);
 	if (known !== undefined) return known;
 	const from = tapes();
-	const runs = from && playSeries(levels, from)?.runs;
+	// they may still come
+	if (!from) return null;
+	const runs = playSeries(levels, from)?.runs;
 	const rivals = runs?.map(r => ({ name, ms: r.ms, checks: r.checks, run: new Run(r.recording) })) ?? null;
 	played.set(key, rivals);
 	for (const old of played.keys()) if (played.size > KEPT) played.delete(old);
@@ -233,9 +247,10 @@ export async function invite(level: number): Promise<void> {
 	const auto = ghost === 'auto' && mine > 0;
 	// not while a script drives the game: the boards are not for it
 	if (save.enabled && (ghost === 'record' || (auto && settings.online))) void inviteTop(level);
-	if (ghost === 'red' || (auto && faster(mine, [echo, red])[0] === red)) {
-		await needRed(level);
-	}
+	const nearest = faster(mine, [echo, red])[0];
+	if (ghost === 'red' || (auto && nearest === red)) await needRed(level);
+	if (mine && (ghost === 'best' || (auto && !nearest)))
+		await Promise.race([needMine(id), new Promise(done => setTimeout(done, WAIT * 1000))]);
 }
 
 /** The first on the board, or for AUTO the nearest one there who is faster than the player. */

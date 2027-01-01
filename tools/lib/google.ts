@@ -73,6 +73,27 @@ export function visit(address: string, { sub = '1', deny = false, fault = '' } =
 	return back.href;
 }
 
+/** What is needed of a browser of chrome.mjs. */
+interface Page {
+	on(method: string, act: (said: { requestId: string; request: { url: string } }) => void): void;
+	send(method: string, params: object): Promise<unknown>;
+}
+
+/**
+ * Answers a browser in place of Google's page: whoever comes there is sent on as `who` says, or stays there, if that is
+ * null.
+ */
+export async function standIn(page: Page, who: () => Parameters<typeof visit>[1] | null) {
+	page.on('Fetch.requestPaused', ({ requestId, request }) => {
+		const how = who();
+		const answer = how
+			? { responseCode: 302, responseHeaders: [{ name: 'location', value: visit(request.url, how) }] }
+			: { responseCode: 200, body: Buffer.from('<title>GOOGLE</title>').toString('base64') };
+		void page.send('Fetch.fulfillRequest', { requestId, ...answer });
+	});
+	await page.send('Fetch.enable', { patterns: [{ urlPattern: 'https://accounts.google.com/*' }] });
+}
+
 const pair = () => generateKeyPairSync('rsa', { modulusLength: 2048 });
 const [ours, another] = [pair(), pair()];
 const text = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');

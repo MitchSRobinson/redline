@@ -1,5 +1,6 @@
 // Builds the game and serves the result on a free port of this machine, with boards of its own that start empty.
-// node tools/lib/site.ts <folder> only builds, for several tools that then share it: REDLINE_DIST=<folder>.
+// node tools/lib/site.ts <folder> only builds, for several tools that then share it: REDLINE_DIST=<folder>. With --accounts
+// it is a game that offers to sign in: REDLINE_DIST_ACCOUNTS=<folder>.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,15 +14,16 @@ const env = (more: Record<string, string>): NodeJS.ProcessEnv => {
 
 /**
  * Build the game into a folder inside the project. `alone` also sets apart what the server needs: see serveAlone().
- * `readable` keeps the names of functions, for a profile.
+ * `readable` keeps the names of functions, for a profile. `accounts` is for pages that offer to sign in, which is decided
+ * when they are made.
  */
-export function build(folder: string, { alone = false, readable = false } = {}) {
+export function build(folder: string, { alone = false, readable = false, accounts = false } = {}) {
 	const { status, stdout, stderr } = spawnSync(
 		process.execPath,
 		[NEXT, 'build', ...(readable ? ['--no-mangling'] : [])],
 		{
 			cwd: ROOT,
-			env: env({ REDLINE_DIST: folder, REDLINE_ALONE: alone ? '1' : '' }),
+			env: env({ ...NOBODY, REDLINE_DIST: folder, REDLINE_ALONE: alone ? '1' : '', ...(accounts && SIGN_IN) }),
 			encoding: 'utf8',
 		},
 	);
@@ -35,6 +37,8 @@ const SHARED = ['--import', path.join(import.meta.dirname, 'shared.ts')];
 const GOOGLE = ['--import', path.join(import.meta.dirname, 'google.ts')];
 /** What a server has in its environment then. */
 export const SIGN_IN = { GOOGLE_ID: 'pretend.apps.googleusercontent.com', GOOGLE_SECRET: 'pretend-google-secret' };
+/** Whatever client at Google this machine knows of, no tool may use it. */
+const NOBODY = { GOOGLE_ID: '', GOOGLE_SECRET: '' };
 
 /**
  * Serve what is in a folder. `boards` is "memory", or nothing for a server that has none. `accounts` has people sign in
@@ -77,10 +81,10 @@ export function serveAlone(folder: string, boards: Boards = 'memory', more: Reco
 
 /** Resolves when the server answers. */
 async function start(args: string[], cwd: string, more: Record<string, string>) {
-	// whatever database this machine knows of, or client at Google, no tool may touch it
+	// nor any database that it knows of
 	const server = spawn(process.execPath, args, {
 		cwd,
-		env: env({ DATABASE_URL: '', GOOGLE_ID: '', GOOGLE_SECRET: '', ...more }),
+		env: env({ DATABASE_URL: '', ...NOBODY, ...more }),
 	});
 	process.on('exit', () => server.kill('SIGKILL'));
 	const url = await new Promise<string>((ok, no) => {
@@ -104,22 +108,25 @@ async function start(args: string[], cwd: string, more: Record<string, string>) 
 }
 
 /** Where the game is built as it is now. The tools run side by side, so each builds its own, unless there is one for all. */
-export function built({ readable = false } = {}): string {
-	const shared = !readable && process.env.REDLINE_DIST;
+export function built({ readable = false, accounts = false } = {}): string {
+	const shared = !readable && process.env[accounts ? 'REDLINE_DIST_ACCOUNTS' : 'REDLINE_DIST'];
 	if (shared) return shared;
-	const own = `build/site-${process.pid}`;
+	const own = `build/site-${process.pid}${accounts ? '-accounts' : ''}`;
 	if (fs.existsSync(path.join(ROOT, own))) return own;
 	process.on('exit', () => fs.rmSync(path.join(ROOT, own), { recursive: true, force: true }));
-	build(own, { readable });
+	build(own, { readable, accounts });
 	return own;
 }
+
+/** The same where people can sign in, at the pretend Google of google.ts. */
+export const openSiteWithAccounts = () => serve(built({ accounts: true }), 'memory', { accounts: true });
 
 /** Serve the game as it is now. */
 export const openSite = async (how?: { readable?: boolean }) => serve(built(how));
 
 if (import.meta.main) {
 	try {
-		build(process.argv[2]);
+		build(process.argv[2], { accounts: process.argv.includes('--accounts') });
 	} catch (e) {
 		console.log(e instanceof Error ? e.message : e);
 		process.exit(1);

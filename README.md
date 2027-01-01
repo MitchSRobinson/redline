@@ -28,10 +28,11 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 - **Every level is a time trial**, to the thousandth. The clock starts with your first step and never stops: a fall costs the 0.42 s it takes to get up, the ground you lost, and the cores since the last checkpoint. `R` starts over at once.
 - **Medals:** BRONZE, SILVER, GOLD, and REDLINE for those who find the fast way. Every level has one.
 - **Series runs:** the five levels of a series back to back on one clock, with medals and a board of their own. Flow carries over from level to level. `R` twice starts the series over.
-- **Leaderboards** for every level and every series. No sign-up: you are RUNNER and four characters until you pick a name in Settings. Your best runs are sent by themselves; Settings > Online turns that off, and Forget me takes you off every board and ends what you have shared.
+- **Leaderboards** for every level and every series. No sign-up needed: you are RUNNER and four characters. Your best runs are sent by themselves; Settings > Online turns that off, and Forget me takes you off every board and ends what you have shared.
+- **An account** is for a name that nobody else has, and for the same times, levels and settings on every device. Settings > Sign in with Google: it asks Google who you are and nothing else, no email address, name or picture, and then you choose what to be called. What you have done as a guest comes along. Sign out leaves the browser to the next player, and Delete account removes everything. https://redline-parkour.vercel.app/privacy says what is stored. Where accounts are not switched on, you pick a name in Settings without one.
 - **Ghosts:** race the nearest faster one, your best, the echo, the REDLINE run, the record, or anyone in the top 50 by choosing them on the board. Such a race has an address, which leads to the run that they have there by then. The ghost keeps to the clock: if you fall, it does not wait.
 - **On the web:** https://redline-parkour.vercel.app/boards has every board from the first runner to the last, with search by name, and a page for each runner with their medals, best runs, ranks and what they share. Any run with a ghost can be raced from there. BOARDS in the menu leads to them. Search engines may list the boards, but not the pages of runners.
-- **Share a run:** Share on any result gives you a link to that very run. Whoever opens it sees your time and races your ghost with one press, also if they have never played or not got that far. They can share back. A link lasts until you choose Forget me, or have shared a hundred other runs since.
+- **Share a run:** Share on any result gives you a link to that very run. Whoever opens it sees your time and races your ghost with one press, also if they have never played or not got that far. They can share back. A link lasts until you choose Forget me or Delete account, or have shared a hundred other runs since.
 - **The server works out every time itself.** A run is sent as its inputs, and the server plays them through the same simulation. A time cannot just be made up, though a bot could still press the buttons.
 
 ## How it works
@@ -57,7 +58,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 Built with [three.js](https://threejs.org) on WebGPU, with WebGL 2 as the fallback, on a page served by [Next.js](https://nextjs.org). Levels, models, light, sounds and music are all made by code. An autopilot plays every level through the real controller, which proves each one can be finished and records the echoes. A second search looks for the fastest line through each level, and the REDLINE medals come from that.
 
 ```sh
-tools/check     # does everything still work? Two minutes
+tools/check     # does everything still work? Three minutes
 tools/look      # pictures of the game, in build/look
 tools/play      # play the latest code, with a leaderboard of its own
 tools/deploy    # publish a preview; --prod for everyone
@@ -78,6 +79,10 @@ vercel integration resource connect redline-scores redline-parkour -e production
 ```
 
 The server makes its tables by itself. A free database sleeps when nobody asks it anything and keeps what it has. Once it has used up its 100 compute hours or 5 GB of traffic, the boards are away until the next month.
+
+### Accounts
+
+They are on where the settings `GOOGLE_ID` and `GOOGLE_SECRET` are, of a web client at Google, and the address is one that Google knows: see `server/google.ts`. The pages have to be built with the two settings. Without them guests choose a name as they please. To try it at home, put both into `.env.local`, which git ignores, and start `tools/play` at http://localhost:8060. The checks have a Google of their own and need neither.
 
 Typeface: Barlow Condensed, SIL Open Font License (`public/fonts/OFL.txt`).
 

@@ -205,8 +205,9 @@ export async function me(store: Store, request: Request, _: URL, at: Here | null
 	const session = sessionOf(request, here);
 	// most are guests, and cost nothing
 	if (!session) return json({ state: newcomer(request, here) ? 'new' : 'guest' } satisfies Me);
-	await count(store, request, id ? 'attach' : 'sync');
-	const mine = await store.me({ session, id, progress });
+	const known = body.known === true;
+	await count(store, request, id && !known ? 'attach' : 'sync');
+	const mine = await store.me({ session, id, known, progress });
 	if (!('id' in mine))
 		return set(json({ state: 'out', ...(id && { linked: mine.linked }) } satisfies Me), here, 'in', '');
 	const answer = json(accountFrom(mine) satisfies Me);

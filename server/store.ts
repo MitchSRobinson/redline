@@ -126,6 +126,8 @@ export interface Asking {
 	session: string;
 	/** Made from the token of the browser. '' without one. */
 	id?: string;
+	/** That is part of the account already, so there is nothing to merge. It only says whose it is. */
+	known?: boolean;
 	progress?: (Progress & { settings?: Personal }) | null;
 }
 
@@ -980,13 +982,14 @@ export class PostgresStore implements Store {
 		return { id, name, progress, bests: bests as Mine['bests'], theirs, renew: renew.length > 0 };
 	}
 
-	async me({ session, id = '', progress }: Asking): Promise<Mine | { linked: boolean }> {
+	async me({ session, id = '', known, progress }: Asking): Promise<Mine | { linked: boolean }> {
 		const account = this.signedIn(session);
 		const find = this.holdAccount(account, id);
-		const taking = id ? [find, find, this.holdAll(id), this.take(id), ...this.merge()] : [this.settle(account)];
+		const merging = id && !known;
+		const taking = merging ? [find, find, this.holdAll(id), this.take(id), ...this.merge()] : [this.settle(account)];
 		const adding = progress ? [this.add(id, progress)] : [];
 		const said = await this.change(id, ...taking, ...adding, ...this.mine(session, id));
-		if (id) this.tell(this.newsOf(said.slice(4)));
+		if (merging) this.tell(this.newsOf(said.slice(4)));
 		const [stray] = said.at(-1)!;
 		const mine = this.readMine(said);
 		if (!stray) return mine;

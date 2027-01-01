@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { preload } from 'react-dom';
 import { medalShape } from '../../src/ui/medals.ts';
-import { BOARDS_PAGE } from '../../src/game/pages.ts';
+import { BOARDS_PAGE, PRIVACY_PAGE } from '../../src/game/pages.ts';
 import { MEDALS, type Medal } from '../../src/levels/medals.ts';
 import logo from '../../src/ui/frame.html' with { type: 'text' };
 import './site.css';
@@ -53,6 +53,9 @@ export function Frame({ children }: { children: ReactNode }) {
 					</nav>
 				</header>
 				{children}
+				<footer>
+					<a href={PRIVACY_PAGE}>PRIVACY</a>
+				</footer>
 				<div className="city" aria-hidden="true">
 					<img src="/poster.jpg" alt="" fetchPriority="low" />
 				</div>

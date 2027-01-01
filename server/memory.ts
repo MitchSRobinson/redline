@@ -333,10 +333,10 @@ export class MemoryStore implements Store {
 		this.merge(account, id);
 	}
 
-	async me({ session, id = '', progress }: Asking) {
+	async me({ session, id = '', known, progress }: Asking) {
 		const account = this.signedIn(session);
 		if (!account) return { linked: this.guests.has(id) };
-		this.take(account, id);
+		if (!known) this.take(account, id);
 		const kept = this.sessions.get(session)!;
 		const renew = kept.seen < Date.now() - DAY;
 		if (renew) kept.seen = Date.now();

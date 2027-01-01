@@ -29,6 +29,11 @@
 	--down: -10dvh;
 	--dim: 0.42;
 }
+.menu[data-at='naming'] {
+	--at: 60vw;
+	--down: 20dvh;
+	--dim: 0.42;
+}
 .menu[data-at='board'] {
 	--at: 66vw;
 	--down: 26dvh;
@@ -516,26 +521,25 @@
 .page.board .row.locked > i {
 	opacity: 0.62;
 }
-.page.board .foot,
-.page.settings .foot {
+.page .foot {
 	--top: calc(100dvh - var(--u) * 4 - var(--step));
 }
-/* beside BACK there is the way to the public pages, and no room for a word more */
-.page.board .foot .row::after {
+/* beside BACK there is a way to other pages, and no room for a word more */
+.page .foot .row::after {
 	content: none;
 }
-.page.board .foot {
+.page .foot {
 	display: flex;
 	gap: 1.6em;
 }
-.page.board .foot .row {
+.page .foot .row {
 	width: auto;
 	padding-right: 0.9em;
 }
-.page.board .foot .row + .row {
+.page .foot .row + .row {
 	padding-left: 0.7em;
 }
-.page.board .foot .row + .row::before {
+.page .foot .row + .row::before {
 	left: 0;
 }
 .page.board p.none {
@@ -585,23 +589,8 @@
 	font-size: calc(var(--u) * 2.9);
 }
 .runner .who button {
-	padding: 0.4em 0 0.2em 1em;
-	border: 0;
-	background: none;
-	color: inherit;
-	font: inherit;
 	-webkit-text-stroke: inherit;
 	paint-order: inherit;
-	cursor: pointer;
-}
-.runner .who span:not(:empty) + button {
-	padding-left: 0.2em;
-}
-.runner .who button::after {
-	content: '';
-	display: block;
-	height: 0.14em;
-	background: var(--red);
 }
 
 /* --- pause and settings ------------------------------------------------------- */
@@ -639,7 +628,8 @@
 }
 .page.settings {
 	--top: calc(var(--u) * 18.5);
-	--step: calc(var(--u) * 5.1);
+	/* fifteen of them fit */
+	--step: calc(var(--u) * 4.8);
 	--size: calc(var(--u) * 4.1);
 	--end: calc(var(--u) * 9.2);
 }
@@ -665,6 +655,27 @@
 	margin: 0;
 	padding: 0;
 	justify-content: center;
+}
+/* a name to choose: one line to type in, and little else */
+.page.naming {
+	--top: calc(var(--u) * 46);
+	--step: calc(var(--u) * 7.4);
+	--size: calc(var(--u) * 5.6);
+}
+.page.naming h2 {
+	top: calc(var(--u) * 10);
+	font-size: calc(var(--u) * 18);
+}
+.page.naming .note {
+	left: calc(var(--left) + var(--u) * 0.4);
+	top: calc(var(--u) * 26);
+	width: calc(var(--at) - var(--left) - var(--u) * 18);
+	height: calc(var(--u) * 16);
+	font-size: calc(var(--u) * 3.4);
+}
+.page.naming .foot {
+	--step: calc(var(--u) * 5.6);
+	--size: calc(var(--u) * 4.1);
 }
 .track {
 	margin-left: auto;
@@ -752,6 +763,13 @@
 	cursor: pointer;
 	-webkit-user-select: text;
 	user-select: text;
+}
+.row input::placeholder {
+	color: inherit;
+	opacity: 0.7;
+}
+.page.naming .row input {
+	margin-right: calc(var(--size) * 0.6);
 }
 .row input:focus {
 	outline: none;
@@ -918,6 +936,23 @@
 	line-height: 0.85;
 	color: var(--red);
 }
+.who button {
+	padding: 0.3em 0 0.1em;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.who span:not(:empty) + button {
+	padding-left: 0.4em;
+}
+.who button::after {
+	content: '';
+	display: block;
+	height: 0.14em;
+	background: var(--red);
+}
 .standing.sending p {
 	animation: blink 0.9s steps(2, jump-none) infinite;
 }
@@ -934,6 +969,10 @@
 	display: block;
 	margin: 0 auto;
 	height: calc(var(--u) * 29);
+}
+/* below the offer to sign in there is less room */
+:where(.page.result:has(.who)) .stamp .medal {
+	height: calc(var(--u) * 24);
 }
 .stamp b {
 	font-size: calc(var(--u) * 9);
@@ -1028,6 +1067,9 @@
 	}
 	.menu[data-at='settings'] {
 		--at: 112vw;
+	}
+	.menu[data-at='naming'] {
+		--at: 67vw;
 	}
 	.menu[data-at='board'] {
 		--at: 64vw;
@@ -1149,37 +1191,51 @@
 	.page.settings .rows:not(.foot) .row::before {
 		left: -12px;
 	}
-	.page.settings .foot,
-	.page.board .foot {
+	.page .foot {
 		--top: 12px;
 		--step: 42px;
 		left: auto;
 		right: max(20px, env(safe-area-inset-right));
 	}
-	.page.settings .foot .row,
-	.page.board .foot .row {
+	.page .foot .row {
 		width: auto;
 		padding: 0 16px;
 		font-size: 24px;
 	}
-	.page.settings .foot .row::before,
-	.page.board .foot .row::before {
+	.page .foot .row::before {
 		left: 0;
 	}
 	/* BACK stays in the corner */
-	.page.board .foot {
+	.page .foot {
 		flex-direction: row-reverse;
 		gap: 0;
 	}
-	.page.board .foot .row,
-	.page.board .foot .row + .row {
+	.page .foot .row,
+	.page .foot .row + .row {
 		padding: 0 16px;
 	}
 	.note {
 		left: calc(var(--left) + 170px);
 		top: 10px;
-		width: calc(100vw - var(--left) - 300px);
+		width: calc(100vw - var(--left) - 400px);
 		height: 46px;
+		font-size: 14px;
+	}
+	/* above a keyboard there is half of the height */
+	.page.naming {
+		--top: 92px;
+		--step: 46px;
+		--size: 26px;
+	}
+	.page.naming h2 {
+		top: 14px;
+		font-size: 42px;
+	}
+	.page.naming .note {
+		left: var(--left);
+		top: 52px;
+		width: calc(67vw - var(--left) - 30px);
+		height: 36px;
 		font-size: 14px;
 	}
 	.track {
@@ -1224,7 +1280,8 @@
 		width: 4em;
 	}
 	/* it stands on the film */
-	.page.board .foot .row:not(.on) {
+	.page.board .foot .row:not(.on),
+	.page.naming .foot .row:not(.on) {
 		-webkit-text-stroke: 0.15em var(--paper);
 		paint-order: stroke fill;
 	}
@@ -1410,7 +1467,8 @@
 	.page.title .row,
 	.page.series .row,
 	.page.pause .row,
-	.page.settings .row {
+	.page.settings .rows:not(.foot) .row,
+	.page.naming .rows:not(.foot) .row {
 		width: calc(100vw - var(--left) * 2);
 	}
 	.page.title .value,
@@ -1481,7 +1539,7 @@
 	}
 	.page.settings {
 		--top: 21dvh;
-		--step: max(38px, min(5.4dvh, (100dvh - var(--top) - var(--end)) / 14));
+		--step: max(38px, min(5.4dvh, (100dvh - var(--top) - var(--end)) / 15));
 		--size: calc(5.2 * var(--w));
 		--end: 7dvh;
 	}
@@ -1501,6 +1559,21 @@
 		right: var(--left);
 		height: 6dvh;
 		font-size: calc(3.8 * var(--w));
+	}
+	.page.naming {
+		--top: 44dvh;
+		--step: max(44px, 6dvh);
+		--size: calc(6.4 * var(--w));
+	}
+	.page.naming h2 {
+		top: 25dvh;
+		font-size: calc(17 * var(--w));
+	}
+	.page.naming .note {
+		top: 33dvh;
+		width: auto;
+		height: 9dvh;
+		font-size: calc(4 * var(--w));
 	}
 	.track {
 		width: calc(15 * var(--w));
@@ -1541,8 +1614,7 @@
 	.page.board .rows:not(.foot) .row {
 		width: calc(100vw - var(--left) * 2);
 	}
-	.page.board .foot,
-	.page.settings .foot {
+	.page .foot {
 		--top: calc(100dvh - 6.4dvh);
 		--step: 5.6dvh;
 	}

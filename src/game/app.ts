@@ -10,8 +10,10 @@ import { State, TICK } from '../sim/player.ts';
 import { Run } from '../sim/run.ts';
 import { Session } from '../sim/session.ts';
 import type { Check } from '../sim/things.ts';
+import { playSeries } from '../sim/verify.ts';
 import { Hud } from '../ui/hud.ts';
 import { Menu } from '../ui/menu.ts';
+import { SIGN_IN } from '../ui/settings_page.ts';
 import { Figure } from '../view/figure.ts';
 import type { Frame } from '../view/frame.ts';
 import { GuideLine } from '../view/guide_line.ts';
@@ -24,12 +26,23 @@ import { Shards, dust } from '../view/shards.ts';
 import type { Stage } from '../view/stage.ts';
 import { Streaks } from '../view/streaks.ts';
 import { applyMood, weatherOf, world } from '../view/world.ts';
+import {
+	type Trip,
+	askFirst,
+	backFrom,
+	changed,
+	keepTrip,
+	news,
+	open as openAccount,
+	signOut,
+	takeTrip,
+} from './account.ts';
 import type { Actions, Mode, Result } from './actions.ts';
 import type { Row } from './api.ts';
 import { Film } from './film.ts';
 import { Input } from './input.ts';
 import { type Place, pathOf, runOf } from './places.ts';
-import { send, sendAll, settled } from './online.ts';
+import { accounts, send, sendAll, settled } from './online.ts';
 import { Quality } from './quality.ts';
 import { rumble } from './rumble.ts';
 import { isOpen, keep, loadRecords, record, revOfBoard, seriesBoard } from './records.ts';
@@ -45,7 +58,7 @@ import {
 	rivalOn,
 	seriesRivals,
 } from './runs.ts';
-import { save, settings, storeSettings } from './settings.ts';
+import { save, settings, storeSettings, unite } from './settings.ts';
 import { type Leg, Tour } from './tour.ts';
 import { Trail } from './trail.ts';
 import { type Work, breather, isWorking, rush, setPlaying, work } from './work.ts';
@@ -165,6 +178,9 @@ export class App implements Actions, Host {
 	private racing = false;
 	/** Another page is about to be loaded: see leave(). */
 	private leaving = false;
+	/** How it went at Google, for somebody who is just back, and what they had left. */
+	private readonly returnedFrom = backFrom();
+	private trip: Trip | null = null;
 	/** The series run, while there is one. */
 	tour: Tour | null = null;
 	/** Until when R starts a series run over, real seconds. */
@@ -348,7 +364,7 @@ export class App implements Actions, Host {
 
 	// --- modes -----------------------------------------------------------------------
 
-	private enter(mode: Mode) {
+	private enter(mode: Mode, again?: Place) {
 		this.mode = mode;
 		setPlaying(mode === 'play' || mode === 'win');
 		this.modeTime = 0;
@@ -359,7 +375,7 @@ export class App implements Actions, Host {
 		this.audio.paused = mode === 'pause' || (mode === 'settings' && this.settingsFrom === 'pause');
 		const { levelIndex: level, result, tour } = this;
 		const race = this.racing ? this.challenge!.place : undefined;
-		this.menu.show(mode, { level, result, leg: tour ? tour.at + 1 : 0, race });
+		this.menu.show(mode, { level, result, leg: tour ? tour.at + 1 : 0, race, again });
 		// you can look around until the slow motion ends
 		if (mode !== 'play' && mode !== 'win') this.input.release();
 		this.quality.calm();
@@ -372,11 +388,18 @@ export class App implements Actions, Host {
 
 	private async prepare(progress: (k: number) => void) {
 		loadRecords();
+		const { returnedFrom: back } = this;
+		this.trip = takeTrip(back) ?? (back ? { way: [{ at: 'title' }] } : null);
+		changed.push(() => this.renewed());
+		// whoever has signed in hears soon what they have
+		if (back) void openAccount(back);
 		this.challenge = challenge();
 		// the one that the address is about, or the first not finished yet
 		const { series, level, row = 0 } = this.challenge?.place ?? this.trail.place;
-		const index =
-			series !== undefined && (this.challenge || isOpen(series))
+		const { result } = this.trip ?? {};
+		const index = result
+			? result.level
+			: series !== undefined && (this.challenge || isOpen(series))
 				? (level ?? firstOf(series) + clamp(row, 0, SERIES[series].levels.length - 1))
 				: Math.max(
 						0,
@@ -392,11 +415,21 @@ export class App implements Actions, Host {
 		this.enter('menu');
 		progress(1);
 		// what could not be sent last time
-		whenIdle(() => void sendAll());
+		if (!back) whenIdle(() => void openAccount(''));
+	}
+
+	/** Back from Google, or by Back from the way there. */
+	get returned(): boolean {
+		return this.trip !== null;
 	}
 
 	/** The loading page is gone: go where the address says. Whoever has never played starts running at once. */
 	arrive() {
+		if (this.trip) {
+			this.comeBack(this.trip);
+			if (this.returnedFrom === '#signin=new') this.menu.askName();
+			return this.trail.start();
+		}
 		// on the page of a race the button says what it starts, also if Back has changed the address since
 		let place = this.challenge?.place ?? this.trail.place;
 		if (place.at === 'race') {
@@ -405,12 +438,55 @@ export class App implements Actions, Host {
 			else if (!this.canRace(place)) return;
 		}
 		if (place.at === 'race') void this.answer();
-		else if (place.at === 'title' && !settings.finished.length && !settings.allOpen) void this.play(0);
+		else if (place.at === 'name') {
+			this.toMenu();
+			void this.askName();
+		} else if (place.at === 'title' && !settings.finished.length && !settings.allOpen) void this.play(0);
 		else {
 			this.toMenu();
 			this.menu.goTo(place);
 		}
 		this.trail.start();
+	}
+
+	/** Everything is as it was before the game was left for a moment. What was being run is not. */
+	private comeBack({ way, result }: Trip) {
+		if (result) this.showAgain(result, way);
+		else {
+			this.toMenu();
+			this.menu.goTo(way.findLast(p => p.at === 'series' || p.at === 'title')!);
+		}
+		if (way.some(p => p.at === 'settings')) this.openSettings(accounts ? [SIGN_IN, 'NAME'] : []);
+	}
+
+	private showAgain(result: Result, way: readonly Place[]) {
+		const { level, series, tapes } = result;
+		let again = way.findLast(p => p.at === 'play' || p.at === 'race')!;
+		const { challenge } = this;
+		if (challenge && pathOf(challenge.place) === pathOf(again)) {
+			this.racing = true;
+			this.guest = challenge.rivals;
+		} else again = { at: 'play', series: placeOf(level).series, ...(!series && { level }) };
+		this.started = true;
+		this.tour = series && new Tour(series.index, null);
+		this.result = result;
+		const run = playSeries(series ? SERIES[series.index].levels : [LEVELS[level]], tapes)?.runs.at(-1);
+		if (run) this.startFilm(new Run(run.recording));
+		this.enter('result', again);
+		const { state } = result.standing;
+		if (state === 'sending' || state === 'waiting') void this.submit(result);
+	}
+
+	/** The screen for a name has an address, but it only makes sense between Google and the name. */
+	private async askName() {
+		if (accounts && settings.online && (await askFirst()) === 'name' && this.mode === 'menu') this.menu.askName();
+	}
+
+	/** Something has come from another browser, or somebody else plays here now. */
+	private renewed() {
+		this.audio.setVolumes(settings.music, settings.sound);
+		this.stage.stale = true;
+		this.menu.renewed();
 	}
 
 	/** Only the page of a race knows what is in it. At the address of another one, that page is opened first. */
@@ -520,6 +596,7 @@ export class App implements Actions, Host {
 		const { session, tour, levelIndex, echoRun } = this;
 		this.stopFilm();
 		this.falls = 0;
+		news.of = '';
 		session.flow = tour?.flow ?? 0;
 		session.restart();
 		this.clearAir();
@@ -694,6 +771,7 @@ export class App implements Actions, Host {
 
 	goTo(place: Place) {
 		const { mode } = this;
+		if (place.at === 'name') return void this.askName();
 		const settings = place.at === 'settings';
 		// these are opened over what is there
 		const over = settings ? mode === 'pause' || mode === 'result' : place.at === 'board' && mode === 'result';
@@ -729,10 +807,46 @@ export class App implements Actions, Host {
 		this.choice++;
 	}
 
-	openSettings(row = '') {
+	/** From here to Google: by another page, so what there is of this one is kept for when they are back. */
+	async signIn(): Promise<string> {
+		if (!settings.online) return 'Turn ONLINE on first.';
+		this.menu.busy = this.leaving = true;
+		const choice = ++this.choice;
+		const how = await askFirst();
+		if (choice !== this.choice) return '';
+		if (how === 'go') {
+			await settled();
+			if (choice !== this.choice) return '';
+			const { way, mode } = this;
+			const over = mode === 'settings' ? this.settingsFrom : mode;
+			keepTrip({ way, ...(over === 'result' && { result: this.result }) });
+			const at = way.find(p => p.at === 'race') ?? way.findLast(p => p.at !== 'name')!;
+			location.assign(`/api/signin?back=${encodeURIComponent(pathOf(at) + location.search)}`);
+			return '';
+		}
+		this.leaving = this.menu.busy = false;
+		if (how === 'name') this.menu.askName();
+		return how === 'away' ? 'No connection. Try again.' : how === 'busy' ? 'Too many tries. Try again later.' : '';
+	}
+
+	async signOut(): Promise<string> {
+		this.menu.busy = true;
+		const done = await signOut();
+		this.menu.busy = false;
+		if (!done) return 'No connection. You are still signed in.';
+		// what was run here is not theirs who play next
+		this.result = undefined;
+		this.toMenu();
+		this.menu.goTo({ at: 'title' });
+		this.openSettings([SIGN_IN]);
+		return 'You are signed out. Your times wait here until you are back.';
+	}
+
+	/** With the first row selected that has one of these names. */
+	openSettings(row: string | readonly string[] = []) {
 		this.settingsFrom = this.mode;
 		this.enter('settings');
-		if (row) this.menu.pick(row);
+		for (const name of [row].flat()) this.menu.pick(name);
 	}
 
 	closeSettings() {
@@ -915,7 +1029,7 @@ export class App implements Actions, Host {
 		if (!this.autopilot) {
 			// through somebody's link it may be a level that is not open. Having been there does not open its series
 			const open = isOpen(placeOf(levelIndex).series);
-			if (open && !settings.finished.includes(id)) settings.finished.push(id);
+			if (open) unite({ finished: [id] });
 			storeSettings();
 		}
 		if (!tour) this.judge(id, [leg]);

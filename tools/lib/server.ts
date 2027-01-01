@@ -502,6 +502,8 @@ async function tryClient() {
 		setItem: (k: string, v: string) => void kept.set(k, v),
 		removeItem: (k: string) => void kept.delete(k),
 	};
+	// a page that says nothing of accounts
+	page.document = { documentElement: { dataset: {} } };
 	const { fetch } = globalThis;
 	/** Holds back what the server says to one kind of request. */
 	let slowly = '';
@@ -546,7 +548,7 @@ async function tryClient() {
 	const on = await Promise.all([a, b, c].map(({ l }) => total(l.id, revOf(l))));
 	same(
 		[left, on, settings.online],
-		[true, [0, 0, 0], false],
+		['done', [0, 0, 0], false],
 		'nothing is sent while a runner is being forgotten, or after, by any tab',
 	);
 	slowly = '';
