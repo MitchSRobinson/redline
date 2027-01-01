@@ -81,7 +81,7 @@ export class ResultScreen implements Screen {
 		const next = r.level + 1;
 		if (next < LEVELS.length && isOpen(placeOf(next).series)) {
 			const same = placeOf(next).series === placeOf(r.level).series;
-			rows.unshift({ name: same ? 'NEXT LEVEL' : 'NEXT SERIES', asSeries: false, run: () => actions.play(next) });
+			rows.unshift({ name: same ? 'NEXT LEVEL' : 'NEXT SERIES', run: () => actions.play(next) });
 		}
 		return rows;
 	}

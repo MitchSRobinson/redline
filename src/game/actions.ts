@@ -17,6 +17,8 @@ export interface Actions {
 	/** Lay out the echo's path for a moment. */
 	showLine(): void;
 	toMenu(): void;
+	/** Another screen is up, or another row is selected: the address follows. */
+	moved(): void;
 	/** Film this level behind the title menu. */
 	preview(level: number): void;
 	openSettings(): void;

@@ -1,8 +1,9 @@
-// Drives the real game with real key, mouse and touch events and a pretend gamepad: six players, each in a browser
+// Drives the real game with real key, mouse and touch events and a pretend gamepad: seven players, each in a browser
 // of their own, two at a time, and one who has trouble getting the game at all. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
 import { openSite } from './site.ts';
+import { PLACES, pathOf, titleOf } from '../../src/game/places.ts';
 import { LEVELS } from '../../src/levels/index.ts';
 
 const HUNTED = LEVELS.findIndex(l => l.id === 'hunted');
@@ -48,14 +49,20 @@ const BAD_CONNECTION = `{
 /** Safari and Firefox do not tell what is printed on the keys. */
 const UNKNOWN_KEYS = 'delete Keyboard.prototype.getLayoutMap;';
 
-/** Opens the game as far as its loading page, and adds what looks inside it. `before` runs before the page does. */
-async function openGame(site, { before = '', ...options }) {
+/**
+ * Opens the game as far as its loading page, and adds what looks inside it. `before` runs before the page does, and `path`
+ * is the address inside the game, without its first stroke.
+ */
+async function openGame(site, { before = '', path = '', ...options }) {
 	const page = await openChrome(options);
 	const { run, until } = page;
 	await page.send('Page.addScriptToEvaluateOnNewDocument', { source: PRETEND_PAD + before });
-	await page.go(site.url + '?dev');
-	await until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
-	await run('redline.save.enabled = false');
+	const loaded = async () => {
+		await until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
+		await run('redline.save.enabled = false');
+	};
+	await page.go(`${site.url}${path}?dev`);
+	await loaded();
 	const app = expression => run(`redline.app.${expression}`);
 	// `player` and `level` in an expression to wait for are the ones being played
 	const became = (expression, ms = 4000) =>
@@ -67,6 +74,7 @@ async function openGame(site, { before = '', ...options }) {
 	const is = mode => `redline.app.mode === '${mode}' && document.documentElement.dataset.mode === '${mode}'`;
 	return {
 		...page,
+		loaded,
 		app,
 		became,
 		player: expression => app('session.level.player.' + expression),
@@ -95,6 +103,7 @@ async function keys(site) {
 	ok(names === 'ZQSD', `one key tells that this is a French keyboard (it says ${names})`);
 	await tap('Enter');
 	ok(await started('play'), 'whoever has never played starts running at once');
+	ok(await became(`location.pathname === '/play/run' && history.state.depth === 2`), 'with the menus behind them');
 	await sleep(300);
 	ok((await app('session.level.time')) === 0, 'the clock waits for the first step');
 	const now = () => run('[redline.app.session.level.clock.time, performance.now() / 1000]');
@@ -698,6 +707,231 @@ async function boards(site) {
 	await page.close();
 }
 
+/** Every screen has an address, and the browser's Back and Forward go the same way as the game's own. */
+async function addresses(site) {
+	const wrong = [];
+	await Promise.all(
+		PLACES.map(async place => {
+			const path = pathOf(place);
+			const html = await fetch(new URL(path, site.url)).then(a => (a.status === 200 ? a.text() : ''));
+			const listed = !html.includes('<meta name="robots" content="noindex"/>');
+			const good =
+				html.includes(`<title>${titleOf(place)}</title>`) &&
+				html.includes(`<link rel="canonical" href="https://redline-parkour.vercel.app${path === '/' ? '' : path}"/>`) &&
+				html.includes('id="cover"') &&
+				listed === (path === '/');
+			if (!good) wrong.push(path);
+		}),
+	);
+	ok(!wrong.length, `each of ${PLACES.length} addresses has its page, and only the first is to be listed ${wrong}`);
+	const unknown = ['play', 'play/nowhere', 'series/air/nothing', 'play/wire/board/1', 'nowhere'];
+	const said = await Promise.all(unknown.map(path => fetch(site.url + path).then(a => a.status)));
+	ok(
+		said.every(s => s === 404),
+		`and any other is not found (${said})`,
+	);
+
+	// three levels of the first series, so the second is open and the third is not
+	const before = `localStorage.redline ??= '{"finished":["run","hurdle","under"]}';` + PRETEND_SERVER;
+	const page = await openGame(site, { width: 960, height: 540, path: 'play/canyon', before });
+	const { run, tap, key, app, send, became, playing, inMode, finish, selected } = page;
+	const asked = [];
+	page.on('Network.requestWillBeSent', ({ request: { url } }) => asked.push(url.replace(site.url, '/')));
+	await send('Network.enable');
+	/** What the browser would list under its Back button, with the entry it is at in brackets. */
+	const entries = async () => {
+		const { entries, currentIndex } = await send('Page.getNavigationHistory');
+		const paths = entries.map(({ url }, i) => {
+			const { pathname, search } = new URL(url);
+			const path = pathname + (search === '?dev' ? '' : ` with ${search}`);
+			return i === currentIndex ? `[${path}]` : path;
+		});
+		// the first is empty
+		return paths.slice(1).join(' ');
+	};
+	/** The buttons beside the address. */
+	const press = async steps => {
+		const { entries, currentIndex } = await send('Page.getNavigationHistory');
+		await send('Page.navigateToHistoryEntry', { entryId: entries[currentIndex + steps].id });
+	};
+	/** Is this screen up, with this row, and does the history agree? */
+	const at = async (screen, row, wanted, what) => {
+		// keys follow the game from the next frame on
+		const follows = 'redline.app.mode === document.documentElement.dataset.mode';
+		const up = await became(`document.querySelector('.menu').dataset.at === '${screen}' && ${follows}`);
+		let list;
+		for (let i = 0; i < 20 && (list = await entries()) !== wanted; i++) await sleep(50);
+		const title = await run('document.title');
+		const path = list.match(/\[(.*)\]/)[1];
+		const named = title === titleOf(PLACES.find(p => pathOf(p) === path) ?? {});
+		const on = row && (await selected());
+		const good = up && list === wanted && named && (!row || on === row);
+		ok(good, what + (good ? '' : `: ${await app('menu.el.dataset.at')}, ${on}, ${title}, ${list}`));
+	};
+	const reload = async () => {
+		await run('window.old = true; location.reload()');
+		await became('!window.old', 8000);
+		await page.loaded();
+	};
+
+	await tap('Enter');
+	await playing(7);
+	await at(
+		'none',
+		'',
+		'/ /series/walls [/play/canyon]',
+		'a level by its address runs at once, with the title below it',
+	);
+	await press(-1);
+	await at('series', 'CANYON', '/ [/series/walls] /play/canyon', 'Back leaves the run as the menu does');
+	await inMode('menu');
+	await tap('Escape');
+	await at('title', 'WALLS', '[/] /series/walls /play/canyon', 'esc is the same step');
+	await tap('Escape');
+	await at('title', 'WALLS', '[/] /series/walls /play/canyon', 'but never leaves the game');
+	await press(2);
+	await playing(7);
+	await at('none', '', '/ /series/walls [/play/canyon]', 'Forward goes back in, also two steps at once');
+	// a level that takes a while
+	await press(-1);
+	await inMode('menu');
+	await run(`{
+		const real = fetch;
+		const held = new Promise(done => (window.letGo = done));
+		window.fetch = (url, how) => (String(url).includes('light/') ? held.then(() => real(url, how)) : real(url, how));
+	}`);
+	await tap('ArrowDown');
+	await tap('Enter');
+	await became('redline.app.busy');
+	await press(-1);
+	await at('title', 'WALLS', '[/] /series/walls /play/canyon', 'Back also leaves a level that is still on its way');
+	await run('letGo()');
+	await tap('Enter');
+	await at('series', 'CORNER', '/ [/series/walls]', 'choosing adds one entry, and ends what was ahead');
+	await inMode('menu');
+	await tap('Tab');
+	await at('board', '', '/ /series/walls [/play/corner/board]', 'a board has an address');
+	await press(-1);
+	await at('series', 'CORNER', '/ [/series/walls] /play/corner/board', 'and Back goes to its level');
+
+	await tap('Enter');
+	await playing(8);
+	await finish();
+	await inMode('win');
+	await press(-1);
+	const kept = await inMode('result');
+	await press(-1);
+	await at('result', '', '/ /series/walls [/play/corner]', 'Back right behind the exit still shows the result');
+	ok(kept && (await app('result.level')) === 7, 'which is the one of this run');
+	await tap('Tab');
+	await at('board', '', '/ /series/walls /play/corner [/play/corner/board]', 'the board of a result is one step on');
+	await press(-1);
+	await at('result', '', '/ /series/walls [/play/corner] /play/corner/board', 'and the result is there after it');
+	await press(1);
+	await at('board', '', '/ /series/walls /play/corner [/play/corner/board]', 'as is the board after Forward');
+	await tap('Escape');
+	await at('result', 'NEXT LEVEL', '/ /series/walls [/play/corner] /play/corner/board', 'and esc leads back as well');
+	await tap('Enter');
+	await playing(9);
+	await at('none', '', '/ /series/walls [/play/ledge] /play/corner/board', 'the next level takes its place');
+	await tap('Escape');
+	await inMode('pause');
+	await run('redline.app.openSettings()');
+	await at('settings', '', '/ /series/walls /play/ledge [/settings]', 'settings are one step on from the pause');
+	await press(-1);
+	await at('pause', 'SETTINGS', '/ /series/walls [/play/ledge] /settings', 'and Back leads there again');
+	await press(1);
+	await at('settings', '', '/ /series/walls /play/ledge [/settings]', 'and Forward to the settings');
+	await tap('Escape');
+	await inMode('pause');
+	await run('redline.app.toMenu()');
+	await at('series', 'LEDGE', '/ [/series/walls] /play/ledge /settings', 'the menu is where Back leads from a run');
+	// Chrome itself looks at the icon now and then
+	const odd = asked.filter(url => !/^\/(light|ghosts|audio|icon)\b/.test(url));
+	ok(!odd.length, `all of this asks for no other page ${odd}`);
+	// into another series
+	await run(`redline.app.play(4)`);
+	await playing(5);
+	await press(-1);
+	await at('series', 'FORK', '/ [/series/footwork] /play/fork', 'Back leads to the series of the level');
+
+	await tap('ArrowDown');
+	await became('history.state.row === 5');
+	await reload();
+	await tap('Enter');
+	await at(
+		'series',
+		'SERIES RUN',
+		'/ [/series/footwork] /play/fork',
+		'a reload comes back to the series, and to its row',
+	);
+	await inMode('menu');
+	await tap('Enter');
+	await playing(1);
+	await at('none', '', '/ /series/footwork [/series/footwork/run]', 'a series run has an address of its own');
+	await reload();
+	await tap('Enter');
+	await playing(1);
+	ok(await became('redline.app.tour !== null'), 'and a reload is back at its start');
+	await reload();
+	// the entries below were made by a page that is gone
+	await press(-1);
+	await became(`location.pathname === '/series/footwork'`);
+	await tap('Enter');
+	await at('series', 'SERIES RUN', '/ [/series/footwork] /series/footwork/run', 'Back counts on the loading page too');
+	await press(-1);
+	await at('title', 'FOOTWORK', '[/] /series/footwork /series/footwork/run', 'and after it');
+	ok((await run(`document.querySelectorAll('#cover:not(.gone)').length`)) === 0, 'and brings no second loading page');
+
+	const open = async (path, screen, row, wanted, what) => {
+		await page.go(`${site.url}${path}?dev`);
+		await became(`location.pathname === '/${path}'`, 8000);
+		await page.loaded();
+		await tap('Enter');
+		await became(`document.querySelector('.menu').dataset.at === '${screen}'`);
+		await at(screen, row, `/ /series/footwork /series/footwork/run ${wanted}`.replace(/.*~/, ''), what);
+	};
+	// what is ahead goes when somebody types an address at the title
+	const from = '~/ ';
+	await open('play/wire', 'title', 'AIR', from + '[/]', 'a level that is not open leads to the title, and its series');
+	const how = await run(`document.querySelector('.chosen .tagline').textContent`);
+	ok(how === 'Finish 3 more levels of WALLS.', `which says how to open it (${how})`);
+	await open('series/clock/board', 'title', 'CLOCK', from + '/ [/]', 'and so does the board of such a series');
+	await open('settings', 'settings', '', from + '/ / / [/settings]', 'the settings open by their address');
+	await tap('Escape');
+	await at('title', '', '/ / / [/] /settings', 'and lead to the title');
+
+	// to another site and back. Chrome may have kept the page as it was
+	await run(`redline.app.play(0)`);
+	await playing(1);
+	await key('KeyW', true);
+	await key('KeyW', false);
+	await page.go(site.url.replace('127.0.0.1', 'localhost') + 'icon.svg');
+	await became(`location.hostname === 'localhost'`, 8000);
+	await sleep(300);
+	await press(-1);
+	await page.until(`location.hostname === '127.0.0.1' && !!window.redline`, 30000, 'the game again');
+	if (await run(`!!document.querySelector('#cover:not(.gone)')`)) {
+		await page.loaded();
+		await tap('Enter');
+		await playing(1);
+	} else ok(await inMode('pause'), 'a run waits while its player is at another site');
+	await press(-1);
+	await became(`document.querySelector('.menu').dataset.at === 'series'`);
+	ok((await run('location.pathname')) === '/series/footwork', 'and Back goes on from there');
+	// the other site has no icon
+	const mine = page.log.filter(l => !l.includes('favicon'));
+	page.log.splice(0, page.log.length, ...mine);
+	page.noErrors('the history');
+	await page.close();
+
+	const fresh = await openGame(site, { width: 960, height: 540, path: 'play/hunted' });
+	await fresh.tap('Enter');
+	const shown = await fresh.became(`document.querySelector('.menu').dataset.at === 'title'`);
+	ok(shown && (await fresh.selected()) === 'REDLINE', 'somebody new is told the same');
+	await fresh.close();
+}
+
 /** Scripts that arrive only when asked for again, or not at all. */
 async function downloads(site) {
 	const page = await openChrome({ width: 960, height: 540 });
@@ -756,7 +990,7 @@ const limit = setTimeout(() => {
 	process.exit(1);
 }, 150000);
 // two browsers at a time: more of them only hold each other up, and everything else on the machine
-const parts = [menus, keys, races, boards, pad, touch, downloads];
+const parts = [menus, addresses, keys, races, boards, pad, touch, downloads];
 const player = async () => {
 	for (let part; (part = parts.shift());) await part(site).catch(e => ok(false, `${part.name}: ${e.message}`));
 };
