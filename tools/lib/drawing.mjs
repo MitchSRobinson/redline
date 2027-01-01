@@ -56,6 +56,8 @@ async function play(level) {
 async function memory(level) {
 	const { redline } = window;
 	await redline.fly(level, 0.1);
+	// the level before it is thrown away when there is time
+	while (redline.isWorking()) await redline.frames(1);
 	const { geometries, attributes, uniformBuffers } = redline.app.stage.renderer.info.memory;
 	return `${geometries} meshes, ${attributes} attributes, ${uniformBuffers} uniforms`;
 }

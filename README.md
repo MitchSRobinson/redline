@@ -55,7 +55,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 Built with [three.js](https://threejs.org) on WebGPU, with WebGL 2 as the fallback, on a page served by [Next.js](https://nextjs.org). Levels, models, light, sounds and music are all made by code. An autopilot plays every level through the real controller, which proves each one can be finished and records the echoes. A second search looks for the fastest line through each level, and the REDLINE medals come from that.
 
 ```sh
-tools/check     # does everything still work? About a minute
+tools/check     # does everything still work? A minute or two
 tools/look      # pictures of the game, in build/look
 tools/play      # play the latest code, with a leaderboard of its own
 tools/deploy    # publish a preview; --prod for everyone

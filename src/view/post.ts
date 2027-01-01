@@ -165,15 +165,14 @@ export class Post {
 		at.set(at.x / 2 + 0.5, 0.5 - at.y / 2, ahead ? 1 - ramp(1, 1.6, out) : 0);
 	}
 
-	/** Compile what is needed to draw a thing in a scene. */
-	async warm(thing: Object3D, scene: Scene, camera: PerspectiveCamera) {
+	/** Compile what is needed to draw a thing in a scene. The graphics card goes on with it after this has returned. */
+	warm(thing: Object3D, scene: Scene, camera: PerspectiveCamera): Promise<unknown> {
 		this.resize();
 		this.renderer.setRenderTarget(this.scene);
-		let ready: Promise<unknown> | undefined;
-		// what to compile is decided at once, and compiling goes on after that
+		let ready!: Promise<unknown>;
 		showAll(thing, () => (ready = this.renderer.compileAsync(thing, camera, scene)));
 		this.renderer.setRenderTarget(null);
-		await ready;
+		return ready;
 	}
 
 	/** Compile what turns the scene into the picture. Without this the first frame would wait for it. */

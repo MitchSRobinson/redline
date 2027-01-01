@@ -3,6 +3,7 @@ import {
 	BufferGeometry,
 	DataTexture,
 	Group,
+	LinearFilter,
 	Mesh,
 	type Node,
 	NodeMaterial,
@@ -40,8 +41,10 @@ import {
 	vec3,
 	vec4,
 } from 'three/tsl';
+import type { Work } from '../game/work.ts';
 import type { Solid } from '../sim/builder.ts';
 import { Vector3 } from '../sim/math.ts';
+import { once } from './kit.ts';
 import { type Face, type Layout, TOWER_LIT, faceUV, layoutLightmap } from './lightmap.ts';
 import {
 	type Float,
@@ -75,8 +78,8 @@ class Boxes {
 	readonly uv: number[] = [];
 	readonly index: number[] = [];
 
-	/** Add a block. What a tower has below the waterline goes to `feet`. */
-	add(s: Solid, seed: number, faces: Face[], layout: Layout, feet: Boxes) {
+	/** Add a block. What a tower has below the waterline, at height `water`, goes to `feet`. */
+	add(s: Solid, seed: number, faces: Face[], layout: Layout, feet: Boxes, water: number) {
 		const h = s.body.half;
 		const chamfer = Math.min(0.035, Math.min(h.x, h.y, h.z) * 0.45);
 		const { quat, pos } = s.body;
@@ -100,7 +103,7 @@ class Boxes {
 			const facing = new Vector3().subVectors(cb, ca).cross(new Vector3().subVectors(cc, ca)).dot(normal) > 0;
 			to.index.push(...(facing ? [a, b, c, a, c, d] : [a, c, b, a, d, c]));
 		};
-		const line = s.tower ? waterline() - pos.y : -Infinity;
+		const line = s.tower ? water - pos.y : -Infinity;
 		const quad = (corners: Vector3[], normal: Vector3, face: Face | undefined) => {
 			const heights = corners.map(v => v.y);
 			const above = Math.min(...heights) >= line;
@@ -228,8 +231,10 @@ function rooms(grid: Vec2, lp: Vec3, n: Vec3, view: Vec3, isX: Node<'bool'>, tin
 	return vec3(0.82, 0.9, 1).mul(mix(near, plain, smoothstep(25, 70, eye)));
 }
 
+type LightMap = ReturnType<typeof texture>;
+
 /** What a block is made of: panels, ink lines, windows, and red where the path is. `sunk` ones dissolve into the clouds. */
-export function blockMaterial(light: Texture, sunk = false): NodeMaterial {
+function blockMaterial(light: LightMap, sunk: boolean): NodeMaterial {
 	const m = new NodeMaterial();
 	const lp = varying(attribute('local', 'vec3')) as Vec3;
 	const half = varying(attribute('extent', 'vec3')) as Vec3;
@@ -319,7 +324,7 @@ export function blockMaterial(light: Texture, sunk = false): NodeMaterial {
 		bend.assign(vec3(h.sub(0.5), facet.sub(0.5), h.add(facet).fract().sub(0.5)).mul(0.22).mul(bloom));
 		rough.assign(mix(rough, 0.55, bloom));
 
-		const baked = texture(light, uv()) as unknown as Vec4;
+		const baked = light.sample(uv()) as unknown as Vec4;
 		// glass replaces the wall it is set in. Mixed before the light and not after, so that light is worked out only once
 		const lit = shade({
 			color: mix(color, room, pane) as Vec3,
@@ -345,32 +350,42 @@ export function blockMaterial(light: Texture, sunk = false): NodeMaterial {
 /** Plain light for a level whose light has not been baked: open sky everywhere. */
 export function openLight(): DataTexture {
 	const t = new DataTexture(new Uint8Array([225, 40, 0, 255]), 1, 1, RGBAFormat);
+	// the shader is made with this, and would not smooth the light of any level if this asked for no smoothing
+	t.magFilter = t.minFilter = LinearFilter;
 	t.needsUpdate = true;
 	return t;
 }
 
-export function buildBlocks(solids: readonly Solid[], light: Texture = openLight()): Group {
+/** All levels share the materials of their blocks, so their light is put in only when a level is shown. */
+const materials = once(() => {
+	const light = texture(openLight());
+	return { light, dry: blockMaterial(light, false), sunk: blockMaterial(light, true) };
+});
+
+export function showLight(light: Texture) {
+	materials().light.value = light;
+}
+
+export function* buildBlocks(solids: readonly Solid[], cloudTop: number): Work<Group> {
 	const layout = layoutLightmap(solids);
 	const boxes = new Boxes();
 	const feet = new Boxes();
-	solids.forEach((s, i) =>
-		boxes.add(
-			s,
-			(i * 0.618) % 1,
-			layout.faces.filter(f => f.solid === i),
-			layout,
-			feet,
-		),
-	);
+	const water = waterline(cloudTop);
+	for (const [i, s] of solids.entries()) {
+		const faces = layout.faces.filter(f => f.solid === i);
+		boxes.add(s, (i * 0.618) % 1, faces, layout, feet, water);
+		if (i % 8 === 7) yield;
+	}
 	const group = new Group();
-	const solid = new Mesh(boxes.build(), blockMaterial(light));
+	const { dry, sunk } = materials();
+	const solid = new Mesh(boxes.build(), dry);
 	solid.layers.enable(CASTS);
 	group.add(solid);
 	if (feet.index.length) {
-		const sunk = new Mesh(feet.build(), blockMaterial(light, true));
+		const below = new Mesh(feet.build(), sunk);
 		// before anything else that is see-through
-		sunk.renderOrder = -1;
-		group.add(sunk);
+		below.renderOrder = -1;
+		group.add(below);
 	}
 	for (const mesh of group.children) {
 		mesh.frustumCulled = false;

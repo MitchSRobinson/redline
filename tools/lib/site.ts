@@ -11,13 +11,20 @@ const env = (more: Record<string, string>): NodeJS.ProcessEnv => {
 	return { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', ...more };
 };
 
-/** Build the game into a folder inside the project. `alone` also sets apart what the server needs: see serveAlone(). */
-export function build(folder: string, alone = false) {
-	const { status, stdout, stderr } = spawnSync(process.execPath, [NEXT, 'build'], {
-		cwd: ROOT,
-		env: env({ REDLINE_DIST: folder, REDLINE_ALONE: alone ? '1' : '' }),
-		encoding: 'utf8',
-	});
+/**
+ * Build the game into a folder inside the project. `alone` also sets apart what the server needs: see serveAlone().
+ * `readable` keeps the names of functions, for a profile.
+ */
+export function build(folder: string, { alone = false, readable = false } = {}) {
+	const { status, stdout, stderr } = spawnSync(
+		process.execPath,
+		[NEXT, 'build', ...(readable ? ['--no-mangling'] : [])],
+		{
+			cwd: ROOT,
+			env: env({ REDLINE_DIST: folder, REDLINE_ALONE: alone ? '1' : '' }),
+			encoding: 'utf8',
+		},
+	);
 	if (status !== 0) throw new Error(`the game does not build:\n${stdout}${stderr}`);
 }
 
@@ -53,13 +60,16 @@ async function start(args: string[], cwd: string, more: Record<string, string>) 
 	return { url, close: () => server.kill() };
 }
 
-/** Serve the game as it is now. The tools run side by side, so each builds its own, unless one was built for all of them. */
-export async function openSite() {
-	const shared = process.env.REDLINE_DIST;
+/**
+ * Serve the game as it is now. The tools run side by side, so each builds its own, unless one was built for all of them.
+ * That one is not `readable`.
+ */
+export async function openSite({ readable = false } = {}) {
+	const shared = !readable && process.env.REDLINE_DIST;
 	if (shared) return serve(shared);
 	const own = `build/site-${process.pid}`;
 	process.on('exit', () => fs.rmSync(path.join(ROOT, own), { recursive: true, force: true }));
-	build(own);
+	build(own, { readable });
 	return serve(own);
 }
 

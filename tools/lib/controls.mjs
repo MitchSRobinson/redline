@@ -598,6 +598,8 @@ async function races(site) {
 		`[document.querySelector('.where .red').textContent, document.querySelectorAll('.leg').length]`,
 	);
 	ok(/^2 \/ \d$/.test(list[0]) && list[1] > 1, `and it says how far you are (${list[0]})`);
+	// whoever runs on comes past a sign, which says something else
+	await key('KeyW', false);
 	await tap('KeyR');
 	const asked = await became(`document.querySelector('.hint').textContent.includes('AGAIN')`, 1000);
 	const now = await run(

@@ -1,6 +1,7 @@
 import type { App, Pilot } from './game/app.ts';
 import { LEVELS, SERIES } from './levels/index.ts';
 import { save, settings } from './game/settings.ts';
+import { isRushed, isWorking } from './game/work.ts';
 import { autoplay } from './sim/autoplay.ts';
 import { silent } from './sim/host.ts';
 import { Vector3 } from './sim/math.ts';
@@ -49,6 +50,8 @@ export function expose(app: App, heard: Promise<void>) {
 		heard,
 		levels: LEVELS.map(l => l.id),
 		save,
+		isWorking,
+		isRushed,
 		/** Let the autopilot run a level, by id or by number from 1, to a moment, and hold the picture there. */
 		async fly(which: number | string, seconds: number, from?: [number, number, number], to?: [number, number, number]) {
 			save.enabled = false;

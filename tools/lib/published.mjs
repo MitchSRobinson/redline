@@ -14,7 +14,7 @@ const expect = (got, wanted, what) => {
 };
 
 fs.rmSync(path.join(ROOT, OUT), { recursive: true, force: true });
-build(OUT, true);
+build(OUT, { alone: true });
 const site = await serveAlone(OUT, '');
 // without a database it says so
 const answer = await fetch(`${site.url}api/board?b=run&rev=x`);

@@ -39,10 +39,12 @@ import {
 	vec3,
 	vec4,
 } from 'three/tsl';
+import type { Work } from '../game/work.ts';
 import type { Level } from '../sim/level.ts';
 import { Quaternion, Vector3, clamp, seeded } from '../sim/math.ts';
 import { Glass } from '../sim/things.ts';
 import type { Frame } from './frame.ts';
+import { once } from './kit.ts';
 import { type Float, type Vec2, type Vec3, type Vec4, hazed, red, skyColor } from './shading.ts';
 import { flight, floorUnder, landing, turned } from './shards.ts';
 import { world } from './world.ts';
@@ -288,22 +290,29 @@ class Pane extends Mesh<BufferGeometry, NodeMaterial> {
 /** Every pane of a level. */
 export class Panes {
 	readonly object: Object3D = new Group();
-	private readonly panes: Pane[];
-	private readonly material = glassMaterial();
+	private readonly panes: Pane[] = [];
 
-	constructor(level: Level) {
-		const all = level.things.filter(t => t instanceof Glass);
+	static *build(level: Level): Work<Panes> {
+		const all = new Panes();
+		const { panes } = all;
+		for (const t of level.things) {
+			if (!(t instanceof Glass)) continue;
+			panes.push(new Pane(t, level, glassMaterial(), panes.length + 1));
+			yield;
+		}
 		// the last pane of the run first: seen from the runner that is back to front
-		this.panes = all.map((g, i) => new Pane(g, level, this.material, i + 1)).reverse();
-		this.panes.forEach((p, i) => {
+		panes.reverse();
+		panes.forEach((p, i) => {
 			p.renderOrder = i;
-			this.object.add(p);
+			all.object.add(p);
 		});
 		// practice: the browser only runs this fast after a few tries, and the frame of a hit must not stutter
-		for (let i = 0; i < 12 && all.length; i++) {
-			const p = this.panes[i % all.length];
+		for (let i = 0; i < 12 && panes.length; i++) {
+			const p = panes[i % panes.length];
 			p.cut(p.glass.pos, level);
+			yield;
 		}
+		return all;
 	}
 
 	update(f: Frame) {
@@ -312,14 +321,13 @@ export class Panes {
 
 	dispose() {
 		for (const p of this.panes) p.geometry.dispose();
-		this.material.dispose();
 	}
 }
 
 /** 1 on a band `width` wide around x = at, with soft edges. */
 const band = (x: Float, at: number, width: number) => smoothstep(width / 2 + 0.01, width / 2 - 0.01, abs(x.sub(at)));
 
-function glassMaterial(): NodeMaterial {
+const glassMaterial = once(() => {
 	const m = new NodeMaterial();
 	m.transparent = true;
 	m.depthWrite = false;
@@ -442,4 +450,4 @@ function glassMaterial(): NodeMaterial {
 		return vec4(fogged, hidden).mul(mix(float(1), close, broken));
 	})();
 	return m;
-}
+});

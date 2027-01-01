@@ -73,6 +73,9 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 	const log = [];
 	const waiting = new Map();
 	const heard = new Map();
+	/** What a trace has found so far, and who waits for the rest of it. */
+	let traced = [];
+	let traceOver = () => {};
 	let id = 0;
 	socket.onmessage = e => {
 		const m = JSON.parse(e.data);
@@ -89,6 +92,10 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 			log.push('ERROR ' + (d.exception?.description || d.text));
 		} else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
 			log.push(`ERROR ${m.params.entry.text} ${m.params.entry.url ?? ''}`);
+		} else if (m.method === 'Tracing.dataCollected') {
+			traced.push(...m.params.value);
+		} else if (m.method === 'Tracing.tracingComplete') {
+			traceOver();
 		}
 		heard.get(m.method)?.(m.params);
 	};
@@ -181,6 +188,17 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		fs.writeFileSync(file, Buffer.from(await picture(file.endsWith('.png') ? 'png' : 'jpeg'), 'base64'));
 	};
+	/** Write down what the browser does, until the function it returns is called. That gives the events. */
+	const trace = async categories => {
+		traced = [];
+		await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: categories } });
+		return async () => {
+			const over = new Promise(r => (traceOver = r));
+			await send('Tracing.end');
+			await over;
+			return traced;
+		};
+	};
 	const close = async () => {
 		const gone = new Promise(r => chrome.once('exit', r));
 		chrome.kill();
@@ -196,5 +214,23 @@ export async function openChrome({ width = 1280, height = 720, scale = 1, touch 
 	await send('Emulation.setFocusEmulationEnabled', { enabled: true }); // the game pauses without focus
 	await send('Page.addScriptToEvaluateOnNewDocument', { source: PRETEND_MOUSE });
 	const go = url => send('Page.navigate', { url });
-	return { send, on, run, until, key, tap, click, fingers, middle, tapOn, pushStick, picture, shot, close, go, log };
+	return {
+		send,
+		on,
+		run,
+		until,
+		key,
+		tap,
+		click,
+		fingers,
+		middle,
+		tapOn,
+		pushStick,
+		picture,
+		shot,
+		trace,
+		close,
+		go,
+		log,
+	};
 }

@@ -1,11 +1,12 @@
 #!/bin/sh
-# tools/check                Is everything still right? Every level, in both renderers, the server and the controls. About a minute.
+# tools/check                Is everything still right? Every level, in both renderers, the server and the controls. A minute or two.
 # tools/check 3              only level 3 (or "3 8", or "wire"), without the controls. About 6 s.
 # tools/check 3 --record     level 3 plays differently now, and that was the point: save its new run as the ghost
 #
 # Also formats the code. An autopilot plays each level twice: straight through, then with a fall at every checkpoint.
 # Each move is logged in build/check/<level>.log, named as in the level file; a level that fails prints the end of its log.
 # What each level costs the graphics card is in build/check/drawing.log, and each check of the controls in controls.log.
+# menus.log says how long the picture, and each film, had to wait while going through the menus.
 # server.log lists what was tried on the server that keeps the boards.
 # moves.log says how far a slide jump and a wall kick carry a runner who does not aim.
 cd "$(dirname "$0")/.." || exit 1
@@ -48,6 +49,8 @@ fi
 if [ "$BUILD" ] && [ -z "$1" ]; then
 	node tools/lib/controls.mjs > $LOG/controls.log 2>&1 || BAD=1
 	grep -v "^  pass" $LOG/controls.log
+	node tools/lib/menus.mjs > $LOG/menus.log 2>&1 || BAD=1
+	grep -v "^  W" $LOG/menus.log
 fi
 [ $BAD = 0 ] && echo "ALL GOOD. tools/look shows what it looks like." || echo "NOT RIGHT YET"
 exit $BAD

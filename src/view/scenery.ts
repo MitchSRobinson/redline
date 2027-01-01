@@ -1,8 +1,9 @@
-import { type EventDispatcher, Group, type Material, type Mesh, type Texture } from 'three/webgpu';
+import { type EventDispatcher, Group, type Mesh, type Texture } from 'three/webgpu';
+import type { Work } from '../game/work.ts';
 import { levelId } from '../levels/index.ts';
 import type { Level } from '../sim/level.ts';
 import { Air } from './air.ts';
-import { buildBlocks, openLight } from './blocks.ts';
+import { buildBlocks, openLight, showLight } from './blocks.ts';
 import { buildCity } from './city.ts';
 import type { Frame } from './frame.ts';
 import { Panes } from './glass.ts';
@@ -10,6 +11,7 @@ import type { Kit } from './kit.ts';
 import { loadLight } from './light.ts';
 import { Props } from './props.ts';
 import { Things } from './things.ts';
+import type { Weather } from './world.ts';
 
 /**
  * The light of the levels used last, newest at the end. Each takes up to 8 MB, so only a few are kept: what a series run
@@ -22,6 +24,15 @@ const seedOf = (index: number) => [...levelId(index)].reduce((n, c) => Math.imul
 /** The level in the scene. Its light stays. */
 let shown = -1;
 
+interface Parts {
+	things: Things;
+	panes: Panes;
+	air: Air;
+	props: Props;
+	blocks: Group;
+	city: Group;
+}
+
 /** Everything seen of one level: its blocks with their baked light, its pieces, and the city around it. */
 export class Scenery extends Group {
 	readonly index: number;
@@ -32,21 +43,31 @@ export class Scenery extends Group {
 	private readonly blocks: Group;
 	private readonly city: Group;
 
-	constructor(index: number, level: Level, kit: Kit, light: Texture) {
+	private constructor(index: number, light: Texture, parts: Parts) {
 		super();
 		this.index = index;
-		this.things = new Things(level, kit);
-		this.panes = new Panes(level);
-		this.air = new Air(level);
-		this.props = new Props(level, kit);
-		this.blocks = buildBlocks(level.solids, light);
-		this.city = buildCity(level, seedOf(index));
+		({ things: this.things, panes: this.panes, air: this.air } = parts);
+		({ props: this.props, blocks: this.blocks, city: this.city } = parts);
 		this.add(this.blocks, this.city, this.air, this.props, this.things, this.panes.object);
 		// built out of sight, and maybe never shown
 		this.addEventListener('added', () => {
 			shown = index;
+			showLight(light);
 			this.props.show();
 		});
+	}
+
+	static *build(index: number, level: Level, weather: Weather, kit: Kit, light: Texture): Work<Scenery> {
+		const things = yield* Things.build(level, kit);
+		yield;
+		const panes = yield* Panes.build(level);
+		const air = new Air(level, weather.rain);
+		yield;
+		const props = new Props(level, kit);
+		yield;
+		const blocks = yield* buildBlocks(level.solids, weather.cloudTop);
+		const city = yield* buildCity(level, seedOf(index), weather);
+		return new Scenery(index, light, { things, panes, air, props, blocks, city });
 	}
 
 	/** The baked light of a level. Asking early makes loading instant. */
@@ -83,8 +104,6 @@ export class Scenery extends Group {
 		this.props.dispose();
 		for (const group of [this.blocks, this.city, this.air])
 			for (const mesh of group.children as Mesh[]) mesh.geometry.dispose();
-		// only the blocks have materials of their own, with their light in them; the rest shares them with other levels
-		for (const mesh of this.blocks.children as Mesh[]) (mesh.material as Material).dispose();
 		// three keeps a drawn mesh for as long as its material lives, unless it hears that the mesh is gone
 		this.traverse(o => (o as unknown as EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' }));
 	}

@@ -101,7 +101,11 @@ Next.js replaces the Vite page, the development server and the hand-made Vercel 
 
 ### Any time: menu feel
 
-Independent of the phases, and Next.js does not help with it. Resting on another series or level in the menu freezes the picture for 90 to 160 ms, mostly while the city of the previewed level is put together. Spread that work out or move it off the main thread, until moving through the menus drops no visible frames.
+**State:** built on the branch `menu-feel`, which comes after `nextjs`. Independent of the phases, and Next.js does not help with it.
+
+Resting on another series or level in the menu froze the picture for 50 to 160 ms, mostly while the city of the previewed level was put together. A level is now built a few milliseconds at a time, in between pictures (`src/game/work.ts`), and the longest wait for a picture is about 20 ms. In return its film starts some 100 ms later than it did. `tools/check` goes through the menus and fails when a rest holds up the picture every time.
+
+Still to do: the owner's word on how it feels, above all on a phone and on a fast screen.
 
 ## What the port showed
 

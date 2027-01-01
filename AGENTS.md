@@ -6,7 +6,7 @@ There is no engine, and the game itself has no UI framework. Next.js serves the 
 
 | | |
 |---|---|
-| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, and that V8 and JavaScriptCore play every run alike. A minute. |
+| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, that V8 and JavaScriptCore play every run alike, and that going through the menus never holds up the picture. A minute or two. |
 | `tools/check 3` | The same for level 3 only, without the controls. 6 s. |
 | `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, in `build/look/`. `--half` for a half-screen window. |
 | `tools/look 3 2,5.5` | Pictures of level 3 at 2 and 5.5 seconds. `--webgl` for the fallback renderer, `--phone` for a phone, played with fingers. |
@@ -38,7 +38,7 @@ src/levels/       index.ts (the list), a folder per series with one file per lev
                   moods are made of), times.ts (made by tools/check --record), medals.ts (what each medal takes)
 src/game/         app.ts (modes, level lifecycle, ghosts, hunter), tour.ts (a series run), records.ts (the player's bests),
                   api.ts (what client and server say to each other), online.ts (the boards, from the client), input.ts (keys, mouse, pad, touch), rumble.ts (what
-                  the hands feel), film.ts, runs.ts (ghosts and best runs), quality.ts (adaptive resolution),
+                  the hands feel), film.ts, work.ts (long work in short pieces), runs.ts (ghosts and best runs), quality.ts (adaptive resolution),
                   settings.ts, get.ts (downloads: use it instead of fetch, because it tries three times)
 src/view/         what you see. shading.ts is the look every surface shares; world.ts is what all shaders know;
                   stage.ts, post.ts and shadow.ts draw a frame; scenery.ts puts a level together from
@@ -52,8 +52,8 @@ server/           handler.ts (the six questions a client may ask), store.ts (Pos
                   names.ts
 public/           what is downloaded as it is: ghosts, light, models, audio, fonts
 tools/            also make_models.py (Blender) and make_audio.py, which generate public/models and public/audio.
-                  lib/ has the parts of tools/check (moves.ts, levels.ts, server.ts, engines.mjs, drawing.mjs, controls.mjs)
-                  and of tools/bake, and site.ts, which builds and serves the game for all of them
+                  lib/ has the parts of tools/check (moves.ts, levels.ts, server.ts, engines.mjs, drawing.mjs, controls.mjs,
+                  menus.mjs) and of tools/bake, and site.ts, which builds and serves the game for all of them
 build/, .next/    output, ignored by git
 ```
 
@@ -70,7 +70,8 @@ build/, .next/    output, ignored by git
 - **Medals** come from `times.ts`: `echo`, the autopilot's clean run, and `red`, the fastest we know of. The factors are in `medals.ts`.
 - **Light:** the sun's shadow near the runner is live. The rest (sky, bounced light, red glow, far shadows) is baked into `public/light/` by `tools/bake`; the check notices when a level has changed since.
 - **Shaders** are written in TSL and run on WebGPU, and on WebGL 2 where that is missing (`?webgl` shows it). Everything opaque goes through `shade()`. Do not name an attribute after a GLSL word (`half`, `sample`, ...), and give an `InstancedBufferGeometry` its `instanceCount` when you make it.
-- **No hitches:** a level is built and its shaders are compiled out of sight, then swapped in. Whatever appears later must be in the scene from the start, hidden, so it is compiled too: `tools/check` fails if a shader is made during play. It also limits what a frame may send to the graphics card (`build/check/drawing.log`), and fails if a level leaves anything in memory: give what you make for one level a `dispose()`, and share materials between levels (`once()` in `kit.ts`).
+- **Work in pieces:** resting on a level in the menus, or running a series, builds another level while the picture goes on. So whatever builds a level is a generator that yields about once a millisecond, and `work()` in `game/work.ts` runs it for a share of the time after each picture (7 ms of 17 in the menus, 4 in play), or at full speed inside `rush()`, when somebody waits. The newest goes first. In between, the level in view uses `world` and every shared scratch object, so a build keeps its own and takes the sun and the clouds from `weatherOf()`. `node tools/lib/menus.mjs --phases` shows what took how long at each rest, in Chrome.
+- **No hitches:** a level is built and its shaders are compiled out of sight, mesh by mesh, then swapped in. The old level goes after the new one has been drawn, so the shaders they share survive. Whatever appears later must be in the scene from the start, hidden, so it is compiled too: `tools/check` fails if a shader is made during play. It also limits what a frame may send to the graphics card (`build/check/drawing.log`), and fails if a level leaves anything in memory: give what you make for one level a `dispose()`, and share materials between levels (`once()` in `kit.ts`).
 - **Paused** games draw nothing. To change the picture all the same, set `stage.stale`.
 - **Coordinates:** levels count forward as positive `f`; in the world forward is -Z, up is +Y, and units are metres.
 
