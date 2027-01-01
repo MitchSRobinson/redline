@@ -36,6 +36,8 @@ export class Stage {
 	/** The canvas does not show what was drawn last: it was resized since, or put aside by the browser. */
 	stale = true;
 	private readonly ahead = new Vector3();
+	/** Materials whose shaders have been made. */
+	private readonly made = new WeakSet<object>();
 
 	private constructor(renderer: WebGPURenderer) {
 		this.renderer = renderer;
@@ -74,26 +76,34 @@ export class Stage {
 	 * go on being drawn meanwhile. Stops if they are not `wanted` any more, and then they can be disposed of.
 	 */
 	async warm(things: readonly Object3D[], wanted = () => true) {
-		const meshes: Object3D[] = [];
+		const meshes: Mesh[] = [];
 		for (const thing of things) {
 			thing.updateMatrixWorld();
-			thing.traverse(o => void ((o as Mesh).isMesh && meshes.push(o)));
+			thing.traverse(o => void ((o as Mesh).isMesh && meshes.push(o as Mesh)));
 		}
 		const ready: Promise<unknown>[] = [];
-		const { post, scene, camera } = this;
-		const shadow = (mesh: Object3D) => this.warmShadow(mesh);
-		const steps = function* (): Work<void> {
+		const { post, scene, camera, made } = this;
+		// putting a shader together cannot be cut up, and takes this long or longer
+		const needs = ({ material }: Mesh) => (made.has(material) ? 0 : 5);
+		const colours = function* (): Work<void> {
 			for (const mesh of meshes) {
-				// some have a shader of their own, which takes this long to put together
-				yield 3;
+				yield needs(mesh);
 				ready.push(post.warm(mesh, scene, camera));
-				if (!mesh.layers.isEnabled(CASTS)) continue;
-				yield 3;
-				shadow(mesh);
 			}
 		};
-		await work(steps(), wanted);
+		const shadow = (mesh: Mesh) => this.warmShadow(mesh);
+		const shadows = function* (): Work<void> {
+			for (const mesh of meshes) {
+				if (!mesh.layers.isEnabled(CASTS)) continue;
+				yield needs(mesh);
+				shadow(mesh);
+			}
+			for (const { material } of meshes) made.add(material);
+		};
+		await work(colours(), wanted);
 		await Promise.all(ready);
+		// not before: WebGL waits for the shader of a shadow, and for every other one it has been given by then
+		await work(shadows(), wanted);
 	}
 
 	/**

@@ -8,8 +8,11 @@
  */
 export type Work<T> = Generator<number | void, T, void>;
 
-/** Milliseconds of work after each picture. */
-const SLICE = 4;
+/** The share of the time between two pictures that goes to work: less while somebody runs. */
+const IN_MENUS = 0.42;
+const IN_PLAY = 0.24;
+/** Milliseconds between two pictures on a slow screen. Fast ones leave less time after each, but have more of them. */
+const SLOWEST = 1000 / 60;
 /** Somebody is waiting: only as many breaks as the page needs to stay alive. */
 const RUSH = 30;
 /** No pictures are drawn while the page is hidden. Work goes on all the same, this often. */
@@ -29,23 +32,33 @@ const jobs: Job[] = [];
 let rushes = 0;
 let working = false;
 let wake = () => {};
+let share = IN_MENUS;
+/** Milliseconds between the last pictures, and when the last one was due. */
+let every = SLOWEST;
+let last = 0;
 
-/** For the checks: the longest that work has kept a picture waiting, in milliseconds. */
-export const longest = { slice: 0 };
+/** For the checks: nothing stands back for pictures. */
+export const isRushed = () => rushes > 0;
 
 /** There is work going on, so late pictures say nothing about how many pixels are too many. */
 export const isWorking = () => working;
 
-/** Do this when there is time. Null if it was not wanted any more: it is asked before every step. */
-export function work<T>(steps: Work<T>, wanted = () => true): Promise<T | null> {
+/** Tell it whether somebody is running. */
+export const setPlaying = (playing: boolean) => void (share = playing ? IN_PLAY : IN_MENUS);
+
+/**
+ * Do this when there is time, and before whatever was asked for earlier: that is for a level somebody has passed by. Null
+ * if it was not wanted any more, which is asked before every step. `needs` is how long the first step may take.
+ */
+export function work<T>(steps: Work<T>, wanted = () => true, needs = 0): Promise<T | null> {
 	return new Promise((done, failed) => {
-		jobs.push({ steps, wanted, done: done as Job['done'], failed, needs: 0 });
+		jobs.push({ steps, wanted, done: done as Job['done'], failed, needs });
 		if (!working) void go();
 	});
 }
 
 /** Until after the next picture, when there is time for something that cannot be cut up. */
-export const breather = () => work((function* (): Work<void> {})());
+export const breather = () => work((function* (): Work<void> {})(), undefined, Infinity);
 
 /** Somebody waits for this. Until it is there, no work stands back for pictures. */
 export async function rush<T>(result: Promise<T>): Promise<T> {
@@ -62,31 +75,28 @@ async function go() {
 	working = true;
 	while (jobs.length) {
 		await (rushes ? nextTask() : nextPicture());
-		const polite = !rushes;
 		const began = performance.now();
-		let spent = 0;
-		do {
-			step(jobs[0]);
-			spent = performance.now() - began;
-		} while (jobs.length && spent + jobs[0].needs < (rushes ? RUSH : SLICE));
-		if (polite) longest.slice = Math.max(longest.slice, spent);
+		// whoever waited for a result goes on with it right away, and may have more to do while there is time
+		do if (step(jobs.at(-1)!)) await nextTask();
+		while (jobs.length && performance.now() - began + jobs.at(-1)!.needs < (rushes ? RUSH : every * share));
 	}
 	working = false;
 }
 
-/** One step of the work that was asked for first. */
-function step(job: Job) {
+/** One step of the newest work. True if that was the last. */
+function step(job: Job): boolean {
 	try {
 		const { done, value } = job.wanted() ? job.steps.next() : { done: true, value: null };
 		if (!done) {
 			job.needs = Number(value ?? 0);
-			return;
+			return false;
 		}
 		job.done(value);
 	} catch (error) {
 		job.failed(error);
 	}
-	jobs.shift();
+	jobs.pop();
+	return true;
 }
 
 const channel = new MessageChannel();
@@ -100,6 +110,11 @@ const nextTask = () =>
 const nextPicture = () =>
 	new Promise<void>(done => {
 		wake = done;
-		requestAnimationFrame(() => setTimeout(done));
+		requestAnimationFrame(now => {
+			// a late picture says little about the screen
+			every = Math.min(now - last || SLOWEST, every * 1.1, SLOWEST);
+			last = now;
+			setTimeout(done);
+		});
 		setTimeout(done, HIDDEN);
 	});

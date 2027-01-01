@@ -35,7 +35,7 @@ import { keep, loadRecords, record, seriesBoard } from './records.ts';
 import { type Rival, behind, bestOfSeries, echoOf, ghost, invite, rivalOn, seriesRivals } from './runs.ts';
 import { save, settings, storeSettings } from './settings.ts';
 import { type Leg, Tour } from './tour.ts';
-import { type Work, breather, isWorking, rush, work } from './work.ts';
+import { type Work, breather, isWorking, rush, setPlaying, work } from './work.ts';
 
 /** Moves that get their name shown above the flow line. */
 const TRICKS: Partial<Record<string, string>> = {
@@ -86,8 +86,9 @@ interface Built {
 interface Ahead {
 	index: number;
 	built: Built | null;
-	/** When it is built, or has failed. */
+	/** When it is built, or has failed, or nobody wants it any more: what it was fetching may still be on its way then. */
 	ready: Promise<void>;
+	settle: () => void;
 	/** The runner is through the exit, and there is nowhere to go yet. */
 	awaited: boolean;
 }
@@ -327,6 +328,7 @@ export class App implements Actions, Host {
 
 	private enter(mode: Mode) {
 		this.mode = mode;
+		setPlaying(mode === 'play' || mode === 'win');
 		this.modeTime = 0;
 		this.menu.busy = false;
 		// a pad's buttons may not count as leave to make a sound: ask again now and then
@@ -457,16 +459,20 @@ export class App implements Actions, Host {
 		this.forgetAhead();
 		const { tour } = this;
 		if (!tour || tour.last) return;
-		const ahead: Ahead = { index: tour.index + 1, built: null, ready: Promise.resolve(), awaited: false };
+		let settle = () => {};
+		const ready = new Promise<void>(done => (settle = done));
+		const ahead: Ahead = { index: tour.index + 1, built: null, ready, settle, awaited: false };
 		this.ahead = ahead;
 		const wanted = () => this.ahead === ahead;
-		ahead.ready = this.build(ahead.index, wanted).then(
-			built => void (ahead.built = built),
-			error => {
-				console.error(error);
-				if (wanted()) this.ahead = null;
-			},
-		);
+		this.build(ahead.index, wanted)
+			.then(
+				built => void (ahead.built = built),
+				error => {
+					console.error(error);
+					if (wanted()) this.ahead = null;
+				},
+			)
+			.finally(settle);
 	}
 
 	/** In the slow motion behind an exit: fetch what the level after the next one is made of. */
@@ -479,6 +485,7 @@ export class App implements Actions, Host {
 
 	private forgetAhead() {
 		this.ahead?.built?.scenery.dispose();
+		this.ahead?.settle();
 		this.ahead = null;
 	}
 
