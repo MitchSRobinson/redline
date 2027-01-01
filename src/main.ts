@@ -3,9 +3,9 @@ import * as cover from './ui/cover.ts';
 
 const asked = new URLSearchParams(location.search);
 
-/** How many parts of the game are here. Each moves the loading line on, up to this far. */
+/** How many parts of the game are here: this file is the first. Each moves the loading line on, up to this far. */
 let here = 0;
-const PARTS = 6;
+const PARTS = 4;
 const FETCHED = 0.6;
 
 function landed<T>(part: Promise<T>): Promise<T> {
@@ -15,17 +15,16 @@ function landed<T>(part: Promise<T>): Promise<T> {
 	});
 }
 
+landed(Promise.resolve());
+
 /** Fetch the game behind the loading page, and get its first level ready to be seen. */
 async function start() {
 	// asked for before anything else, so that it is here when the code is
-	const models = landed(get('models/kit.glb'));
+	const models = landed(get('/models/kit.glb'));
 	models.catch(() => {});
-	const [{ App }, { Audio }, { Kit }, { Stage }, { loadSettings, settings }] = await Promise.all([
-		landed(import('./game/app.ts')),
+	const [{ App, Kit, Stage, loadSettings, settings }, { Audio }] = await Promise.all([
+		landed(import('./game/all.ts')),
 		landed(import('./audio/audio.ts')),
-		landed(import('./view/kit.ts')),
-		landed(import('./view/stage.ts')),
-		landed(import('./game/settings.ts')),
 	]);
 	loadSettings();
 	const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!;
@@ -39,7 +38,7 @@ async function start() {
 	const kit = await Kit.read(await models);
 	audio.setVolumes(settings.music, settings.sound);
 	// the game does not wait for its music
-	const heard = audio.load('audio/').catch(() => {});
+	const heard = audio.load('/audio/').catch(() => {});
 	const app = new App(stage, kit, audio, document.querySelector<HTMLElement>('#ui')!);
 	await app.open(k => cover.progress(FETCHED + k * (1 - FETCHED)));
 	stage.renderer.setAnimationLoop(now => app.tick(now));

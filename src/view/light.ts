@@ -55,7 +55,7 @@ function halved({ data, width, height }: Picture): Picture {
 
 /** The light of a level, counted from 0, for buildBlocks(). */
 export async function loadLight(level: number): Promise<Texture> {
-	const file = await get(`light/${levelId(level)}.bin`);
+	const file = await get(`/light/${levelId(level)}.bin`);
 	const packed = new Blob([file.slice(HASH)]).stream();
 	return unpack(await new Response(packed.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
 }

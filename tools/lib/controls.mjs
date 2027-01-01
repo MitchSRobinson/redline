@@ -2,7 +2,7 @@
 // of their own, two at a time. tools/check runs this. Mouse look is only checked for turning at all; how it feels needs a person.
 // The machine may be busy, so wait for what should happen, not for a time.
 import { openChrome, sleep } from './chrome.mjs';
-import { openSite } from './site.mjs';
+import { openSite } from './site.ts';
 import { LEVELS } from '../../src/levels/index.ts';
 
 const HUNTED = LEVELS.findIndex(l => l.id === 'hunted');
@@ -622,10 +622,8 @@ async function races(site) {
 	await page.close();
 }
 
-/** From the exit to the board and back as somebody's ghost. Only where the site has a server. */
+/** From the exit to the board and back as somebody's ghost. */
 async function boards(site) {
-	if ((await fetch(site.url + 'api/board')).status === 404)
-		return console.log('  skip  the boards: there is no /api here');
 	const page = await openGame(site, { width: 960, height: 540 });
 	const { run, app, became, inMode } = page;
 	await page.openLevels();
@@ -641,7 +639,7 @@ async function boards(site) {
 		if (board === 'run') ok(said.first === true, 'and says who you are, the first time');
 		const kept = await run(`JSON.parse(localStorage['redline.records'])['${board}'].sent`);
 		ok(kept === true, 'it is not sent again');
-		const row = await run(`fetch('api/board?' + new URLSearchParams({
+		const row = await run(`fetch('/api/board?' + new URLSearchParams({
 			b: '${board}', rev: JSON.parse(localStorage['redline.records'])['${board}'].rev,
 		})).then(a => a.json()).then(b => b.rows.find(r => r.ms === ${ms}))`);
 		ok(row?.tape, 'it is on the board, with its tape');
@@ -652,7 +650,7 @@ async function boards(site) {
 		ok(name === row.name && (await app('rival.run.count')) > 100, `and can be raced (${name})`);
 	}
 	// at the edge a board may be older than the run
-	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) => String(a[0]).startsWith('api/board')
+	await run(`window.fetch = new Proxy(fetch, { apply: (f, w, a) => String(a[0]).startsWith('/api/board')
 		? Promise.resolve(Response.json({ total: 2, rows: [
 			{ id: 'aaaaaaaaaaaaaaaa', name: 'ZOE', ms: 13000, tape: false },
 			{ id: 'bbbbbbbbbbbbbbbb', name: 'BOB', ms: 99000, tape: false }] }))
@@ -688,7 +686,7 @@ async function boards(site) {
 	await run(`redline.replay('wire')`);
 	await became(`redline.app.result.standing.state !== 'sending'`, 10000);
 	const off = await app('result.standing.state');
-	const { length } = JSON.parse(await run(`JSON.stringify(asked.filter(a => a.startsWith('api/')))`));
+	const { length } = JSON.parse(await run(`JSON.stringify(asked.filter(a => a.startsWith('/api/')))`));
 	const back = await run(`localStorage['redline.runner'] ?? ''`);
 	ok(
 		off === 'off' && !length && !back,

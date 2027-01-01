@@ -30,7 +30,7 @@ function fetched(name: (id: string) => string) {
 	return (level: number): Promise<Run> => {
 		let run = runs.get(level);
 		if (!run) {
-			run = get(`ghosts/${name(levelId(level))}`)
+			run = get(`/ghosts/${name(levelId(level))}`)
 				.then(b => new Run(new Float32Array(b)))
 				.catch(error => {
 					console.warn('playing without a ghost:', error);

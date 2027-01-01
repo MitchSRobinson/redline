@@ -11,13 +11,18 @@
 cd "$(dirname "$0")/.." || exit 1
 [ -d node_modules ] || pnpm install || exit 1
 LOG=build/check; rm -rf $LOG; mkdir -p $LOG
-npx prettier --write --log-level warn --list-different src server tools/lib vite.config.ts 2>&1 | sed 's/^/reformatted /'
+npx prettier --write --log-level warn --list-different src server app tools/lib next.config.ts 2>&1 | sed 's/^/reformatted /'
 BAD=0
+# one build for everyone who needs the page
+export REDLINE_DIST=build/site-$$
+trap 'rm -rf "$REDLINE_DIST"' EXIT
+node tools/lib/site.ts $REDLINE_DIST > $LOG/build.log 2>&1 & BUILD=$!
 npx tsc --noEmit > $LOG/types.log & TYPES=$!
 node tools/lib/moves.ts > $LOG/moves.log 2>&1 & MOVES=$!
 node tools/lib/levels.ts "$@" > $LOG/levels.log 2>&1 & LEVELS=$!
-node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
 node tools/lib/engines.mjs > $LOG/engines.log 2>&1 & ENGINES=$!
+wait $BUILD || { echo "BUILD"; cat $LOG/build.log; echo "NOT RIGHT YET"; exit 1; }
+node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
 node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
 wait $TYPES || { BAD=1; echo "TYPES"; cat $LOG/types.log; }
 wait $MOVES || BAD=1

@@ -1,5 +1,5 @@
 /*
- * The interface over the game. index.html has what it shares with the loading page: the type, the colours, --u (the unit
+ * The interface over the game. cover.css has what it shares with the loading page: the type, the colours, --u (the unit
  * everything is sized in), the leaning panel, the logo and the buttons. The menus are in menu.css.
  */
 [hidden] {
