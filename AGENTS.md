@@ -1,6 +1,6 @@
 # REDLINE: guide for agents
 
-A first-person parkour speed game for the browser: 30 levels in 6 series, medals, ghosts and leaderboards. It is in TypeScript on three.js, a hobby prototype. The tagline is **Don't look down.** The world is white, red marks the route, black kills, and time moves only while you do. The feel of running matters more than anything else. `README.md` has the controls and the idea behind each series, `docs/SPEEDRUN.md` the thinking behind runs, medals and boards.
+A first-person parkour speed game for the browser: 30 levels in 6 series, a seventh of levels by players, medals, ghosts and leaderboards. It is in TypeScript on three.js, a hobby prototype. The tagline is **Don't look down.** The world is white, red marks the route, black kills, and time moves only while you do. The feel of running matters more than anything else. `README.md` has the controls and the idea behind each series, `docs/SPEEDRUN.md` the thinking behind runs, medals and boards.
 
 There is no engine and no UI framework: `index.html` is the loading page, and `src/main.ts` starts the game behind it. The tools are named after what you want to do:
 
@@ -68,6 +68,7 @@ build/            output, ignored by git
 
 - **Change a level:** edit its file in `src/levels/`; `builder.ts` documents the language. A level also holds the route the autopilot follows (`go`, `jump`, `slide`, ...), so the two change together. Where the way turns, paint it on the floor in good time: `b.text('>>>', ..., true)`. Keep props out of the route; they have no collision, so the runner's eyes would pass through them. Then `tools/check 3 --record`, `tools/pace 3`, `tools/check 3 --record` once more and `tools/bake 3`. A shortcut goes in `if (b.red) { ... } else { ... }`: only the route may differ, never the pieces.
 - **Add a level:** a file in its series' folder and a row in the `index.ts` there. Then record, pace and bake it. A series run is every level of its series.
+- **Add a fan level:** the same, in `src/levels/fan/`. That series stays last in `SERIES`, under all the main ones, and can have any number of levels.
 - **Add a piece:** a class in `sim/things.ts`, a function in `builder.ts` that places it, and its looks in `view/things.ts`. If play changes it, give it `reset()`, so a fall restores it.
 - **Add a move:** in `player.ts` a state, its tick in `runState()`, a test that starts it, and `emit()`. Then the reactions: `RunnerView.react()`, `Figure`, `Audio.onPlayer()`, `TRICKS` in `app.ts`, `FEELS` in `rumble.ts`.
 - **Add a setting:** a variable in `settings.ts` and a row in `settings_page.ts`.

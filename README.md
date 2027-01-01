@@ -2,7 +2,7 @@
 
 # REDLINE
 
-**Don't look down.** A first-person parkour speed game: thirty rooftop levels, medals, ghosts and leaderboards. Red marks the route, and anything black kills you.
+**Don't look down.** A first-person parkour speed game: thirty rooftop levels and three more by players, medals, ghosts and leaderboards. Red marks the route, and anything black kills you.
 
 ![A red runner leaps from a crumbling platform along a white tower, high above the clouds](public/poster.jpg)
 
@@ -27,7 +27,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 
 - **Every level is a time trial**, to the thousandth. The clock starts with your first step and never stops: a fall costs the 0.42 s it takes to get up, the ground you lost, and the cores since the last checkpoint. `R` starts over at once.
 - **Medals:** BRONZE, SILVER, GOLD, and REDLINE for those who find the fast way. Every level has one.
-- **Series runs:** the five levels of a series back to back on one clock, with medals and a board of their own. Flow carries over from level to level. `R` twice starts the series over.
+- **Series runs:** the levels of a series back to back on one clock, with medals and a board of their own. Flow carries over from level to level. `R` twice starts the series over.
 - **Leaderboards** for every level and every series. No sign-up: you are RUNNER and four characters until you pick a name in Settings. Your best runs are sent by themselves; Settings > Online turns that off, and Forget me takes you off every board.
 - **Ghosts:** race the nearest faster one, your best, the echo, the REDLINE run, the record, or anyone in the top 50 by choosing them on the board. The ghost keeps to the clock: if you fall, it does not wait.
 - **The server works out every time itself.** A run is sent as its inputs, and the server plays them through the same simulation. A time cannot just be made up, though a bot could still press the buttons.
@@ -49,6 +49,7 @@ Vaults, wall runs, wires and bars trigger when you run or jump into them. After 
 | 4 PARITY | PARITY, ODD, SLIP, STUTTER, CHORD | Every jump swaps which pieces are solid |
 | 5 CLOCK | CLOCK, PRESS, SWEEP, FERRY, CRUMBLE | Things that move only when you do |
 | 6 REDLINE | HUNTED, VERTIGO, BLACKOUT, GAUNTLET, REDLINE | All of it, without stopping |
+| 7 FAN LEVELS | HELIX, ADRIFT, THREAD | Made by players: tubes to run down, no floor at all, black on the wires |
 
 ## Project
 
