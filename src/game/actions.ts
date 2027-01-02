@@ -23,9 +23,13 @@ export interface Actions {
 	preview(level: number): void;
 	/** To a page of this site that the game is not on: see places.ts. */
 	leave(page: string): void;
-	/** With the row of this name selected, or the first. */
-	openSettings(row?: string): void;
+	/** With the row of one of these names selected, or the first. */
+	openSettings(row?: string | readonly string[]): void;
 	closeSettings(): void;
+	/** To Google, and back to this screen. If that is not possible right now, this is what to say. */
+	signIn(): Promise<string>;
+	/** Somebody else plays next. What to say about it. */
+	signOut(): Promise<string>;
 	/** Call after changing settings: stores them and applies volume, field of view, detail. */
 	settingsChanged(): void;
 	toggleFullscreen(): void;

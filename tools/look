@@ -2,7 +2,8 @@
 // tools/look              What does it look like? The loading page, a level, pause and settings, using real keys; then,
 //                         for a made-up player, the title, a series, boards, results and typing a name; and the
 //                         pages of races, with the picture that chats show of a shared run, and how the races end.
-//                         Then the public pages, on a phone upright as well, and their pictures for chats.
+//                         Then the public pages, on a phone upright as well, and their pictures for chats. And signing
+//                         in, at a pretend Google: the offer, a name that is refused or taken, and the account.
 // tools/look 3            level 3 (or "wire"), played by the autopilot
 // tools/look 3 2,5.5      level 3 at 2 and 5.5 seconds (past the end: the result screen)
 // tools/look --all        every level at 4 seconds, as one sheet for WebGPU and one for WebGL 2
@@ -16,7 +17,8 @@ import { openChrome, sleep } from './lib/chrome.mjs';
 import { pretend, results } from './lib/pretend.mjs';
 import { EMPTY, FULL, everywhere, once } from './lib/crowd.ts';
 import { shared, unseen } from './lib/shared.ts';
-import { ROOT, built, openSite, serveCrowd } from './lib/site.ts';
+import { standIn } from './lib/google.ts';
+import { ROOT, built, openSite, openSiteWithAccounts, serveCrowd } from './lib/site.ts';
 import { boardPage, runnerPage } from '../src/game/pages.ts';
 
 const SHOTS = path.join(ROOT, 'build/look');
@@ -27,6 +29,10 @@ const query = flags.includes('--webgl') ? webgl : '?dev';
 const phone = flags.includes('--phone');
 const half = flags.includes('--half');
 const SIZE = phone ? { width: 844, height: 390, scale: 3, touch: true } : half ? { width: 756, height: 860 } : {};
+
+/** A public page is also looked at on a phone that is held upright. */
+const { width, height } = { width: 1280, height: 720, ...SIZE };
+const WAYS = { '': [width, height], ...(phone && { '-upright': [height, width] }) };
 
 let failed = false;
 function check(ok, what) {
@@ -179,15 +185,14 @@ async function pages() {
 		'9-one-run': runnerPage(once.id),
 		'10-not-here': '/runners',
 	};
-	const { width, height, scale = 1 } = { width: 1280, height: 720, ...SIZE };
-	const ways = phone ? { '': [width, height], '-upright': [height, width] } : { '': [width, height] };
+	const { scale = 1 } = SIZE;
 	try {
 		// as whoever is on all of them, which the page knows from what the game has kept here
 		const kept = { runner: { id: everywhere.id }, records: { run: { sent: true } } };
 		const source = Object.entries(kept).map(([k, v]) => `localStorage['redline.${k}'] = '${JSON.stringify(v)}';`);
 		await page.send('Page.addScriptToEvaluateOnNewDocument', { source: source.join('') });
 		for (const [name, path] of Object.entries(all))
-			for (const [way, [width, height]] of Object.entries(ways)) {
+			for (const [way, [width, height]] of Object.entries(WAYS)) {
 				const size = { width, height, deviceScaleFactor: scale, mobile: phone };
 				await page.send('Emulation.setDeviceMetricsOverride', size);
 				await page.go(crowd.url + path.slice(1));
@@ -210,6 +215,80 @@ async function pages() {
 	check(!errors.length, 'no script errors on the public pages' + errors.map(e => '\n          ' + e).join(''));
 	await page.close();
 	crowd.close();
+}
+
+/** Signing in: what a guest is offered, the name of a new account, and its settings. */
+async function signing(page) {
+	const { run, until, tap, tapOn } = page;
+	const press = async name => {
+		await run(`redline.app.menu.pick('${name}')`);
+		await (phone ? tapOn('.row.on') : tap('Enter'));
+	};
+	const take = name => sleep(1300).then(() => shot(page, `sign-in-${name}`));
+	const says = words => until(`document.querySelector('.note')?.textContent.includes('${words}')`, 8000, words);
+	// somebody else has a name already
+	let sub = 'somebody else';
+	await standIn(page, () => ({ sub }));
+	const there = async () => {
+		await until(`!window.old && !!document.querySelector('#cover.ready')`, 30000, 'the game, after Google');
+		await (phone ? tapOn('#run') : tap('Enter'));
+		await until(`document.querySelector('.menu').dataset.at === 'naming'`, 8000, 'the screen for the name');
+	};
+	await run(`window.old = true; location.assign('/api/signin?back=/?dev')`);
+	await there();
+	await run(`fetch('/api/join', { method: 'POST', headers: { 'content-type': 'application/json' },
+		body: '{"name":"NOVA"}' }).then(() => fetch('/api/out', { method: 'POST',
+		headers: { 'content-type': 'application/json' }, body: '{}' }))`);
+	sub = 'whoever looks';
+	await page.go(accounts.url + query);
+	await until(`!window.old && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
+	await (phone ? tapOn('#run') : tap('Enter'));
+	await until(`redline.app.mode === 'play'`, 5000, 'the first level');
+	await run(`redline.replay('run')`);
+	await until(`redline.app.result?.standing.state === 'judged'`, 8000, 'a place on the board');
+	await sleep(100);
+	await (phone ? page.fingers('touchStart', [400, 200]).then(() => page.fingers('touchEnd')) : tap('Enter'));
+	await sleep(1200);
+	await take('1-offer');
+	await run(`redline.app.openSettings('SIGN IN WITH GOOGLE')`);
+	await take('2-guest');
+	await run('window.old = true');
+	await press('SIGN IN WITH GOOGLE');
+	await there();
+	await take('3-name');
+	const type = async text => {
+		await run(`redline.app.menu.stopTyping(true)`);
+		await press('NAME');
+		await page.send('Input.insertText', { text });
+		await tap('Enter');
+	};
+	await type('ab');
+	await says('3 to 16');
+	await take('4-refused');
+	await type('nova');
+	await says('taken');
+	await take('5-taken');
+	await type('kestrel');
+	await says('You are KESTREL');
+	await take('6-signed-in');
+	await press('DELETE ACCOUNT');
+	await says('Once more');
+	await take('7-delete');
+	for (const [way, [width, height]] of Object.entries(WAYS)) {
+		const size = { width, height, deviceScaleFactor: SIZE.scale ?? 1, mobile: phone };
+		await page.send('Emulation.setDeviceMetricsOverride', size);
+		await page.go(`${accounts.url}privacy`);
+		await until(`document.querySelector('main') && document.readyState === 'complete'`, 8000, 'the privacy page');
+		await sleep(200);
+		await shot(page, `sign-in-8-privacy${way}`);
+		// all of it, as a page that scrolls. Twice, as a window that is so high is laid out in another way
+		for (let i = 0; i < 2; i++) {
+			const high = await run('document.documentElement.scrollHeight');
+			await page.send('Emulation.setDeviceMetricsOverride', { ...size, height: high });
+			await sleep(200);
+		}
+		await shot(page, `sign-in-9-all-of-it${way}`);
+	}
 }
 
 /** Moments of one level. */
@@ -239,25 +318,28 @@ async function sheet(page, name) {
 }
 
 /** Open the game in a browser of its own, take pictures, and see whether it complained. */
-async function open(query, take, before = '') {
+async function open(query, take, before = '', at = site) {
 	const began = Date.now();
 	const page = await openChrome(SIZE);
 	try {
 		if (before) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: before });
-		await page.go(site.url + query);
+		await page.go(at.url + query);
 		await page.until(`!!window.redline && !!document.querySelector('#cover.ready')`, 30000, 'the loading page');
 		check(true, `ready after ${((Date.now() - began) / 1000).toFixed(1)} s`);
 		await take(page);
 	} catch (e) {
 		check(false, e.message);
 	}
-	const errors = page.log.filter(l => l.startsWith('ERROR'));
+	// that a name is taken is an answer like any other, but Chrome takes it for an error
+	const errors = page.log.filter(l => l.startsWith('ERROR') && !l.includes('/api/join'));
 	check(errors.length === 0, 'no script errors' + errors.map(e => '\n          ' + e.slice(0, 300)).join(''));
 	await page.close();
 }
 
 fs.rmSync(SHOTS, { recursive: true, force: true });
 const site = await openSite();
+const all = !level && !flags.includes('--all');
+const accounts = all && (await openSiteWithAccounts());
 const limit = setTimeout(() => {
 	console.log('  FAIL  time limit');
 	process.exit(1);
@@ -265,9 +347,17 @@ const limit = setTimeout(() => {
 if (flags.includes('--all'))
 	await Promise.all([open('?dev', p => sheet(p, 'levels')), open(webgl, p => sheet(p, 'levels-webgl'))]);
 else if (level) await open(query, moments);
-else await Promise.all([open(query, visit), open(query, visitAgain, pretend()), open(query, races), pages()]);
+else
+	await Promise.all([
+		open(query, visit),
+		open(query, visitAgain, pretend()),
+		open(query, races),
+		pages(),
+		open(query, signing, '', accounts),
+	]);
 clearTimeout(limit);
 site.close();
+if (accounts) accounts.close();
 if (fs.existsSync(SHOTS)) {
 	console.log('pictures:');
 	for (const f of fs.readdirSync(SHOTS)) console.log('  ' + path.join(SHOTS, f));

@@ -1,7 +1,8 @@
 // Boards that many have been on, for the pictures and the checks of the public pages: see serveCrowd() in site.ts. On top of
 // what shared.ts has, as some of its boards have to stay as empty as they are.
-import { boardKey, withTail } from '../../server/handler.ts';
+import { withTail } from '../../server/handler.ts';
 import type { MemoryStore } from '../../server/memory.ts';
+import { boardKey } from '../../server/versions.ts';
 import { LEVELS, SERIES } from '../../src/levels/index.ts';
 import { goalsOf, goalsOfSeries } from '../../src/levels/medals.ts';
 import './shared.ts';

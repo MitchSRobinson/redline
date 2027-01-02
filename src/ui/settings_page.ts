@@ -1,9 +1,12 @@
+import { account, forget, news, signedIn, wake } from '../game/account.ts';
 import type { Actions } from '../game/actions.ts';
 import { NAME } from '../game/api.ts';
-import { forgetMe, myId, myName, rename, sendAll } from '../game/online.ts';
+import { accounts, myId, myName, rename } from '../game/online.ts';
+import { PRIVACY_PAGE } from '../game/pages.ts';
 import { GHOSTS, type Ghost, settings } from '../game/settings.ts';
 import { clamp } from '../sim/math.ts';
 import { controls } from './controls.ts';
+import { NAME_NOTE, tidyName, welcome } from './name_page.ts';
 import type { Around, Row, Screen } from './screen.ts';
 
 const GHOST_NAMES: Record<Ghost, string> = {
@@ -22,7 +25,14 @@ const GHOST_NOTES: Record<Ghost, string> = {
 	record: 'Race the first on the board.',
 	off: 'Run alone.',
 };
-const NAME_NOTE = '3 to 16 letters, digits, spaces, dots and dashes.';
+export const SIGN_IN = 'SIGN IN WITH GOOGLE';
+const DELETE = 'DELETE ACCOUNT';
+const NEWS: Record<typeof news.of, () => string> = {
+	'': () => '',
+	welcome: () => (account() === 'in' ? welcome() : 'Signed in. Your times are on their way.'),
+	failed: () => 'The sign-in did not work. Nothing has changed.',
+	deleted: () => 'Your account has been deleted, and ONLINE is off.',
+};
 
 export class SettingsScreen implements Screen {
 	readonly name = 'settings';
@@ -31,7 +41,7 @@ export class SettingsScreen implements Screen {
 	private note: HTMLElement | null = null;
 	/** What was just said about a row, instead of its usual note. */
 	private said = '';
-	/** FORGET ME has been asked for once. */
+	/** FORGET ME or DELETE ACCOUNT has been asked for once. */
 	private sure = false;
 
 	constructor(menu: Around, actions: Actions) {
@@ -47,8 +57,9 @@ export class SettingsScreen implements Screen {
 		this.note = page.querySelector('.note');
 	}
 
-	moved() {
+	moved(_ = 0, heard = false) {
 		this.said = '';
+		if (heard) news.of = '';
 		if (this.sure) {
 			this.sure = false;
 			this.menu.refresh();
@@ -62,7 +73,8 @@ export class SettingsScreen implements Screen {
 
 	/** A line about the selected row, for those that need one. */
 	explain() {
-		if (this.note) this.note.textContent = this.said || (this.notes[this.rows()[this.menu.sel]?.name] ?? (() => ''))();
+		const about = this.notes[this.rows()[this.menu.sel]?.name];
+		if (this.note) this.note.textContent = this.said || NEWS[news.of]() || (about?.() ?? '');
 	}
 
 	private readonly notes: Record<string, () => string> = {
@@ -74,9 +86,16 @@ export class SettingsScreen implements Screen {
 				: 'Nothing is sent. Your times stay in this browser.',
 		'ALL LEVELS': () => 'Every level is open, finished or not.',
 		'FORGET ME': () => 'Takes your runs and your name off every board.',
+		[SIGN_IN]: () =>
+			account() === 'out'
+				? `You are ${myName()}. Sign in to have your times and settings wherever you play.`
+				: `You are ${myName()}. An account lets you choose a name, and takes your times along.`,
+		'SIGN OUT': () => 'For somebody else to play here. Your times wait until you are back.',
+		[DELETE]: () => 'Takes you off every board, and your account with you.',
+		PRIVACY: () => 'What is stored about you, and who sees it.',
 	};
 
-	private say(text: string) {
+	say(text: string) {
 		this.said = text;
 		this.explain();
 	}
@@ -141,21 +160,31 @@ export class SettingsScreen implements Screen {
 				change: () => actions.toggleFullscreen(),
 			});
 		}
+		const mine = signedIn();
+		const sure = () => (this.sure ? 'SURE?' : '');
 		rows.push(
 			{
 				name: 'GHOST',
 				value: () => GHOST_NAMES[settings.ghost],
 				change: d => (settings.ghost = GHOSTS[(GHOSTS.indexOf(settings.ghost) + d + GHOSTS.length) % GHOSTS.length]),
 			},
-			{
-				name: 'NAME',
-				field: { text: myName, longest: 16, tidy: tidyName, put: text => this.rename(text) },
-			},
+			// where there are accounts, a name comes with one
+			accounts && !mine
+				? { name: SIGN_IN, run: () => void this.ask('One moment.', () => actions.signIn()) }
+				: {
+						name: 'NAME',
+						field: {
+							text: myName,
+							longest: 16,
+							tidy: tidyName,
+							put: text => (mine ? this.renameAccount(text) : this.rename(text)),
+						},
+					},
 			toggle('ONLINE', 'online', () => {
 				if (!settings.online) return;
 				// it may have been changed in the meantime
-				if (settings.name && myId()) void rename(settings.name);
-				void sendAll();
+				if (settings.name && myId() && !accounts) void rename(settings.name);
+				void wake();
 			}),
 			{
 				name: 'ALL LEVELS',
@@ -163,10 +192,48 @@ export class SettingsScreen implements Screen {
 				change: () => (settings.allOpen = true),
 			},
 		);
+		if (mine) rows.push({ name: 'SIGN OUT', run: () => void this.ask('Signing out.', () => actions.signOut()) });
+		if (account()) rows.push({ name: DELETE, value: sure, run: () => this.forget() });
 		// only somebody the server knows can be forgotten
-		if (myId()) rows.push({ name: 'FORGET ME', value: () => (this.sure ? 'SURE?' : ''), run: () => this.forget() });
-		rows.push({ name: 'BACK', run: () => this.back(), foot: true });
+		else if (myId()) rows.push({ name: 'FORGET ME', value: sure, run: () => this.forget() });
+		rows.push(
+			{ name: 'BACK', run: () => this.back(), foot: true },
+			{ name: 'PRIVACY', run: () => actions.leave(PRIVACY_PAGE), foot: true },
+		);
 		return rows;
+	}
+
+	/** Something that takes a moment, and what came of it. */
+	private async ask(meanwhile: string, what: () => Promise<string>) {
+		news.of = '';
+		this.say(meanwhile);
+		this.say(await what());
+	}
+
+	/** An account is called what the server says, so it has to agree first. */
+	private renameAccount(text: string): boolean {
+		const name = text.trim();
+		if (name === myName() || !name) return true;
+		if (!NAME.test(name)) {
+			this.say(NAME_NOTE);
+			return false;
+		}
+		if (!settings.online) {
+			this.say('Turn ONLINE on first.');
+			return true;
+		}
+		void this.ask('Saving.', async () => {
+			const a = await rename(name);
+			this.menu.refresh();
+			if (!a) return `No connection. You are still ${myName()}.`;
+			if (!('error' in a)) return welcome();
+			if (a.error === 'taken') return `${name} is taken. You are still ${myName()}.`;
+			if (a.error === 'name') return 'That name is not allowed. Try another.';
+			if (a.error === 'busy') return 'That is enough names for today.';
+			void wake();
+			return 'You were signed out. Sign in once more.';
+		});
+		return true;
 	}
 
 	private rename(text: string): boolean {
@@ -207,24 +274,13 @@ export class SettingsScreen implements Screen {
 		}
 		this.sure = false;
 		this.say('Asking the server.');
-		void forgetMe().then(done => {
-			if (done) {
-				// or the next best run would bring them back
-				settings.online = false;
-				settings.name = '';
-				this.actions.settingsChanged();
-			}
-			this.say(done ? 'You are off every board, and ONLINE is off.' : 'No connection. Try again later.');
+		this.menu.refresh();
+		void forget().then(how => {
+			// other rows than before
+			if (how === 'done') this.menu.redraw(this);
+			if (how === 'done') this.say('You are off every board, and ONLINE is off.');
+			else this.say(how === 'out' ? 'You were signed out. Sign in once more.' : 'No connection. Try again later.');
 			this.menu.refresh();
 		});
-		this.menu.refresh();
 	}
 }
-
-/** What may be typed for a name: see NAME. */
-const tidyName = (typed: string) =>
-	typed
-		.toUpperCase()
-		.replace(/[^A-Z0-9_. -]/g, '')
-		.replace(/ {2,}/g, ' ')
-		.trimStart();

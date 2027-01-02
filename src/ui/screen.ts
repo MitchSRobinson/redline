@@ -36,12 +36,14 @@ export interface Field {
 	tidy: (typed: string) => string;
 	/** The player is done typing. False if it will not do, and they should go on. */
 	put: (text: string) => boolean;
+	/** They ended it with Enter, and it will do. */
+	done?: () => void;
 }
 
 /** What one screen of the menu shows and does. Menu draws the rows and moves through them. */
 export interface Screen {
 	/** Its class in menu.css, which also says where the panels stand while it is up. */
-	readonly name: 'title' | 'series' | 'board' | 'settings' | 'pause' | 'result';
+	readonly name: 'title' | 'series' | 'board' | 'settings' | 'naming' | 'pause' | 'result';
 	rows(): Row[];
 	/** What stands around the rows, as HTML. Nothing that comes from the server goes in here. */
 	head(): string;

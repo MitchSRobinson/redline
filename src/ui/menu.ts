@@ -9,6 +9,7 @@ import { add, setClass } from './dom.ts';
 import { levelCourse, seriesCourse } from './course.ts';
 import { SeriesScreen, TitleScreen, Whereabouts } from './levels.ts';
 import './menu.css';
+import { NameScreen } from './name_page.ts';
 import { PauseScreen } from './pause.ts';
 import { ResultScreen } from './result.ts';
 import type { Around, Row, Screen } from './screen.ts';
@@ -37,6 +38,7 @@ export class Menu implements Around {
 	private readonly series: SeriesScreen;
 	private readonly boards: BoardScreen;
 	private readonly settings: SettingsScreen;
+	private readonly naming: NameScreen;
 	private readonly pause: PauseScreen;
 	private readonly result: ResultScreen;
 	private screen: Screen | null = null;
@@ -68,6 +70,7 @@ export class Menu implements Around {
 		this.title = new TitleScreen(this.here, this.actions, this, () => this.go(this.series, this.series.at));
 		this.series = new SeriesScreen(this.here, this.actions, this, this.boards, this.title);
 		this.settings = new SettingsScreen(this, this.actions);
+		this.naming = new NameScreen(this, actions);
 		this.pause = new PauseScreen(this, actions);
 		this.result = new ResultScreen(this.el, this, this.actions, this.boards);
 		this.page.addEventListener('pointermove', this.hover);
@@ -91,8 +94,11 @@ export class Menu implements Around {
 		controls.onChange(() => (this.stale = true));
 	}
 
-	/** Go to the screen for this mode, or put the menus away. `level` is the one that is there, `race` somebody's run. */
-	show(mode: Mode, data: { level?: number; result?: Result; leg?: number; race?: Place } = {}) {
+	/**
+	 * Go to the screen for this mode, or put the menus away. `level` is the one that is there, `race` somebody's run, and
+	 * `again` where the run was that this result is of, for somebody who was on another page meanwhile.
+	 */
+	show(mode: Mode, data: { level?: number; result?: Result; leg?: number; race?: Place; again?: Place } = {}) {
 		const from = this.screen;
 		const { level = 0 } = data;
 		this.result.hide();
@@ -105,7 +111,8 @@ export class Menu implements Around {
 			this.go(this.pause, from === this.settings ? this.pause.settingsRow : 0);
 		} else if (mode === 'result' && from === this.settings) this.go(this.result, this.result.settingsRow);
 		else if (mode === 'result') {
-			this.result.set(data.result!);
+			this.result.set(data.result!, !!data.again);
+			this.running = data.again ?? this.running;
 			this.go(this.result);
 		} else if (mode === 'menu') this.showLevels(from === this.settings ? this.before : from, from, level);
 		else {
@@ -149,6 +156,7 @@ export class Menu implements Around {
 		const title: Place = { at: 'title', row: here.series };
 		if (screen === this.title) return [title];
 		if (screen === this.settings) return [...this.wayTo(this.before), { at: 'settings' }];
+		if (screen === this.naming) return [...this.wayTo(this.naming.parent), { at: 'name' }];
 		if (screen === this.boards) {
 			const { series, level } = this.boards.course;
 			return [...this.wayTo(this.boards.parent), { at: 'board', series, level }];
@@ -188,6 +196,32 @@ export class Menu implements Around {
 		if (i >= 0) this.select(i, false);
 	}
 
+	/** Somebody new chooses a name, over the screen that is up. */
+	askName() {
+		if (!this.screen || this.screen === this.naming) return;
+		this.naming.open(this.screen, this.sel);
+		// a phone only shows its keyboard after a tap
+		if (controls.device !== 'touch') this.type(this.rows[0]);
+	}
+
+	/** Times, settings or a name have come from another browser, or whoever plays is somebody else now. */
+	renewed() {
+		const { screen } = this;
+		// what is open by now was not opened by the next run
+		if (screen) this.result.look();
+		if (this.typing || this.busy) return;
+		if (screen === this.result) this.result.standingChanged();
+		else if (screen === this.title || screen === this.series || screen === this.settings) {
+			const name = this.rows[this.sel]?.name;
+			const sel = screen.rows().findIndex(r => r.name === name);
+			// not drawn anew without need, as it would all slide in again
+			if (looks(screen.rows()) !== looks(this.rows)) return this.redraw(screen, Math.max(sel, 0));
+			this.refresh();
+			if (screen === this.settings) this.settings.explain();
+			else screen.moved?.(this.sel, false);
+		}
+	}
+
 	redraw(screen: Screen, sel = this.sel) {
 		if (this.screen !== screen) return;
 		this.sel = sel;
@@ -208,10 +242,12 @@ export class Menu implements Around {
 			else if (what === 'ok') screen.hush?.();
 			return false;
 		}
-		// a pad while a text is being typed
+		// a pad while a text is being typed: it has no keyboard, so its stick goes through the letters
 		if (this.typing) {
-			this.stopTyping(what === 'back');
-			if (what === 'back' || what === 'ok') return true;
+			if (what === 'ok') this.typed();
+			else if (what === 'back') this.stopTyping(true);
+			else this.spell(what);
+			return true;
 		}
 		const row = this.rows[this.sel];
 		const n = this.rows.length;
@@ -352,6 +388,7 @@ export class Menu implements Around {
 		const field = row.field!;
 		const input = document.createElement('input');
 		Object.assign(input, { maxLength: field.longest, tabIndex: -1, spellcheck: false, ariaLabel: row.name });
+		input.placeholder = 'TYPE HERE';
 		for (const [k, v] of Object.entries(PLAIN)) input.setAttribute(k, v);
 		el.append(input);
 		input.addEventListener('keydown', e => {
@@ -360,7 +397,8 @@ export class Menu implements Around {
 			if (e.isComposing || !this.typing) return;
 			if (e.code === 'Tab') e.preventDefault();
 			// the Enter that began it may still be down
-			if ((e.key === 'Enter' && !e.repeat) || e.code === 'Tab') this.stopTyping(false, true);
+			if (e.key === 'Enter' && !e.repeat) this.typed();
+			else if (e.code === 'Tab') this.stopTyping(false, true);
 			else if (e.key === 'Escape') this.stopTyping(true);
 		});
 		input.addEventListener('input', () => {
@@ -379,6 +417,29 @@ export class Menu implements Around {
 		input.focus({ preventScroll: true });
 		input.select();
 		this.actions.sound('ui_ok', -8);
+	}
+
+	/** With a pad: up and down change the last letter, right adds another, left takes it away. */
+	private spell(what: MenuKey) {
+		const { input, row } = this.typing!;
+		const { value } = input;
+		const at = LETTERS.indexOf(value.at(-1)!);
+		const step = what === 'up' ? 1 : what === 'down' ? -1 : 0;
+		let text = value;
+		if (what === 'left') text = value.slice(0, -1);
+		else if (!value || (what === 'right' && value.length < row.field!.longest)) text = value + LETTERS[0];
+		else if (step) text = value.slice(0, -1) + LETTERS[(at + step + LETTERS.length) % LETTERS.length];
+		if (text === value) return;
+		input.value = text;
+		input.setSelectionRange(Math.max(text.length - 1, 0), text.length);
+		this.actions.sound('ui_move', -14);
+	}
+
+	/** They are done, and say so. */
+	private typed() {
+		const { row } = this.typing!;
+		this.stopTyping(false, true);
+		if (!this.typing) row.field!.done?.();
 	}
 
 	/** Take what was typed, or forget it. `insist` stays with a text that will not do. */
@@ -454,8 +515,12 @@ export class Menu implements Around {
 	};
 }
 
+/** All that rows say. */
+const looks = (rows: readonly Row[]) => JSON.stringify(rows.map(r => [r.name, r.value?.(), r.locked]));
 /** Pixels kept free below the last row in view. */
 const EDGE = 8;
 const SHAKE = [0, 9, -7, 5, -3, 0].map(x => ({ transform: `translateX(${x}px)` }));
+/** What a pad can spell, in this order. */
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _.-';
 /** What a phone's keyboard is told about a name: no corrections, and a key that says it is done. */
 const PLAIN = { autocomplete: 'off', autocorrect: 'off', autocapitalize: 'characters', enterkeyhint: 'done' };

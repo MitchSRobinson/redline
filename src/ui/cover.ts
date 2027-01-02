@@ -53,6 +53,9 @@ export function progress(k: number) {
 	draw(k);
 }
 
+/** They have been here a moment ago, and their game is as they left it. */
+export const goOn = () => void (start.textContent = 'GO ON');
+
 /**
  * Offer to start. Resolves with the click, tap or key that did it, while the browser still allows what needs one:
  * sound, the mouse and fullscreen. `offer` is handed the same start, for whoever hears of a gamepad's buttons.

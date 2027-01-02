@@ -1,5 +1,6 @@
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { after } from 'next/server';
+import { googleFrom } from './google.ts';
 import { Kept, tagsOf } from './kept.ts';
 import { MemoryStore } from './memory.ts';
 import { type News, type Store, storeFrom } from './store.ts';
@@ -18,6 +19,9 @@ export const store: Store | null =
 	process.env.REDLINE_BOARDS === 'memory'
 		? memory()
 		: (storeFrom(process.env) ?? (process.env.NODE_ENV === 'development' ? memory() : null));
+
+/** For signing in. Without it there are no accounts, and everything else is as it is. */
+export const google = googleFrom(process.env);
 
 /** What the public pages are made of, without a question to the database for each of them. */
 export const kept = new Kept(store);
@@ -40,7 +44,12 @@ if (store) {
 			await new Promise(done => setTimeout(done, AGAIN * 1000));
 			// Something that was being made just then had read the old already, and was only kept after the first time.
 			// And if an answer got lost, the database may have one now
-			tell(news.unsure ? await store.traces(news.unsure).catch(() => ({})) : news);
+			const { unsure, boards = [], codes = [] } = news;
+			if (!unsure) return tell(news);
+			const found = await store.traces(unsure).catch(() => null);
+			// while it is away, pages cannot be made anew
+			const all = found && { boards: [...boards, ...found.boards], codes: [...codes, ...found.codes] };
+			tell({ gone: [unsure], ...all });
 		});
 	};
 }

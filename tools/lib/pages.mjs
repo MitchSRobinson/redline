@@ -3,7 +3,7 @@
 // How seldom they ask the database is for kept.ts to check, and how much code they load for published.mjs.
 import zlib from 'node:zlib';
 import { ROWS } from '../../server/kept.ts';
-import { boardPage, runnerPage } from '../../src/game/pages.ts';
+import { PRIVACY_PAGE, boardPage, runnerPage } from '../../src/game/pages.ts';
 import { boardList, courseAt, runOf } from '../../src/game/places.ts';
 import { gap } from '../../src/game/settings.ts';
 import { LEVELS } from '../../src/levels/index.ts';
@@ -203,8 +203,8 @@ async function served() {
 	const map = [...(await (await fetch(`${site.url}sitemap.xml`)).text()).matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]);
 	same(
 		map,
-		[`${PUBLIC}/`, `${PUBLIC}/boards`, ...boardList().map(b => PUBLIC + boardPage(b))],
-		'the sitemap has the game and the boards',
+		[`${PUBLIC}/`, `${PUBLIC}/boards`, PUBLIC + PRIVACY_PAGE, ...boardList().map(b => PUBLIC + boardPage(b))],
+		'the sitemap has the game, the boards and what is stored of whom',
 	);
 	for (const where of [
 		`boards/picture/${FULL.board}`,
@@ -290,6 +290,7 @@ async function fits() {
 		boardPage('series:walls').slice(1),
 		nova,
 		wide,
+		PRIVACY_PAGE.slice(1),
 		'nowhere',
 	];
 	const sizes = {

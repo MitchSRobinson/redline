@@ -6,3 +6,5 @@ export const BOARDS_PAGE = '/boards';
 /** The page of a board, such as wire or series:air. */
 export const boardPage = (board: string) => `${BOARDS_PAGE}/${board.replace(':', '/')}`;
 export const runnerPage = (id: string) => `/runners/${id}`;
+/** What is stored of whom. */
+export const PRIVACY_PAGE = '/privacy';

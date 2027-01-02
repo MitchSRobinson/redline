@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/check                Is everything still right? Every level, in both renderers, the server and the controls. A minute or two.
+# tools/check                Is everything still right? Every level, in both renderers, the server and the controls. Three minutes.
 # tools/check 3              only level 3 (or "3 8", or "wire"), without the controls. About 6 s.
 # tools/check 3 --record     level 3 plays differently now, and that was the point: save its new run as the ghost
 #
@@ -8,7 +8,9 @@
 # What each level costs the graphics card is in build/check/drawing.log, and each check of the controls in controls.log.
 # menus.log says how long the picture, and each film, had to wait while going through the menus.
 # server.log lists what was tried on the server that keeps the boards, and kept.log how often its pages ask the database.
+# accounts.log lists what was tried with signing in, names, and making one runner of several.
 # pages.log lists what was tried on the public pages.
+# signin.log lists what was tried with signing in, in the real game with a pretend Google.
 # moves.log says how far a slide jump and a wall kick carry a runner who does not aim.
 cd "$(dirname "$0")/.." || exit 1
 [ -d node_modules ] || pnpm install || exit 1
@@ -17,7 +19,9 @@ npx prettier --write --log-level warn --list-different src server app tools/lib 
 BAD=0
 # one build for everyone who needs the page
 export REDLINE_DIST=build/site-$$
-trap 'rm -rf "$REDLINE_DIST"' EXIT
+# and another with accounts, which the pages know from being built with them
+export REDLINE_DIST_ACCOUNTS=$REDLINE_DIST-accounts
+trap 'rm -rf "$REDLINE_DIST" "$REDLINE_DIST_ACCOUNTS"' EXIT
 node tools/lib/site.ts $REDLINE_DIST > $LOG/build.log 2>&1 & BUILD=$!
 npx tsc --noEmit > $LOG/types.log & TYPES=$!
 node tools/lib/moves.ts > $LOG/moves.log 2>&1 & MOVES=$!
@@ -26,6 +30,7 @@ node tools/lib/engines.mjs > $LOG/engines.log 2>&1 & ENGINES=$!
 if wait $BUILD; then
 	node tools/lib/server.ts > $LOG/server.log 2>&1 & SERVER=$!
 	node tools/lib/kept.ts > $LOG/kept.log 2>&1 & KEPT=$!
+	node tools/lib/accounts.ts > $LOG/accounts.log 2>&1 & ACCOUNTS=$!
 	node tools/lib/drawing.mjs "$@" > $LOG/drawing.log 2>&1 & DRAWING=$!
 else
 	# the rest can still say what it thinks
@@ -41,6 +46,8 @@ if [ "$BUILD" ]; then
 	grep -v "^  pass" $LOG/server.log
 	wait $KEPT || BAD=1
 	grep -v "^  [pW]" $LOG/kept.log
+	wait $ACCOUNTS || BAD=1
+	grep -v "^  pass" $LOG/accounts.log
 fi
 wait $ENGINES || BAD=1
 cat $LOG/engines.log
@@ -51,11 +58,18 @@ if [ "$BUILD" ]; then
 fi
 # after the drawing, not beside it: this many browsers at once only hold each other up
 if [ "$BUILD" ] && [ -z "$1" ]; then
+	node tools/lib/site.ts $REDLINE_DIST_ACCOUNTS --accounts > $LOG/build-accounts.log 2>&1 & BUILD=$!
 	node tools/lib/pages.mjs > $LOG/pages.log 2>&1 & PAGES=$!
 	node tools/lib/controls.mjs > $LOG/controls.log 2>&1 || BAD=1
 	grep -v "^  pass" $LOG/controls.log
 	wait $PAGES || BAD=1
 	grep -v "^  pass" $LOG/pages.log
+	if wait $BUILD; then
+		node tools/lib/signin.mjs > $LOG/signin.log 2>&1 || BAD=1
+		grep -v "^  pass" $LOG/signin.log
+	else
+		BAD=1; echo "BUILD WITH ACCOUNTS"; cat $LOG/build-accounts.log
+	fi
 	node tools/lib/menus.mjs > $LOG/menus.log 2>&1 || BAD=1
 	grep -v "^  W" $LOG/menus.log
 fi

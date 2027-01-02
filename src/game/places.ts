@@ -3,7 +3,7 @@ import { LEVELS, SERIES, firstOf } from '../levels/index.ts';
 /** A screen that has an address. The server has a page for each, and the game opens where that page says. */
 export interface Place {
 	/** At `play` a level or a series is run, paused or just finished. So it is at `race`, against somebody's run. */
-	at: 'title' | 'series' | 'play' | 'board' | 'settings' | 'race';
+	at: 'title' | 'series' | 'play' | 'board' | 'settings' | 'name' | 'race';
 	/** Which series it is about, and which level: none if it is about all of them, as one run. */
 	series?: number;
 	level?: number;
@@ -15,10 +15,11 @@ export interface Place {
 	name?: string;
 }
 
-/** All but the races: title, settings, and those of each series and each level. */
+/** All but the races: title, settings, the name of a new account, and those of each series and each level. */
 export const PLACES: readonly Place[] = [
 	{ at: 'title' },
 	{ at: 'settings' },
+	{ at: 'name' },
 	...SERIES.flatMap(({ levels }, series) => [
 		{ at: 'series' as const, series },
 		...[undefined, ...levels.map((_, i) => firstOf(series) + i)].flatMap(level => [
@@ -30,7 +31,7 @@ export const PLACES: readonly Place[] = [
 
 export function pathOf({ at, series, level, code, runner }: Place): string {
 	if (code) return `/race/${code}`;
-	if (at === 'settings') return '/settings';
+	if (at === 'settings' || at === 'name') return `/${at}`;
 	if (series === undefined) return '/';
 	const more = at === 'board' ? '/board' : at === 'race' ? `/vs/${runner}` : '';
 	if (level !== undefined) return `/play/${LEVELS[level].id}${more}`;
@@ -41,6 +42,7 @@ export function pathOf({ at, series, level, code, runner }: Place): string {
 export function titleOf(place: Place): string {
 	const { at, series, level, name } = place;
 	if (at === 'settings') return 'SETTINGS / REDLINE';
+	if (at === 'name') return 'YOUR NAME / REDLINE';
 	if (series === undefined) return 'REDLINE';
 	const how = at === 'board' ? ' BOARD' : at === 'play' && level === undefined ? ' RUN' : '';
 	return `${at === 'race' && name ? `RACE ${name} ON ` : ''}${courseAt(place)}${how} / REDLINE`;

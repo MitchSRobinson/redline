@@ -2,7 +2,8 @@
 // tools/board                    how many runners each board has
 // tools/board wire               the board of a level, or of a series: "series:walls"
 // tools/board show <id>          a runner, by the 16 letters in front of their name, and where they stand
-// tools/board remove <id>        takes a runner off every board, with their tapes, what they share and their name
+// tools/board remove <id>        takes a runner off every board, with their tapes, what they share, their name and their account
+// tools/board accounts           how many have an account, and the newest hundred
 // tools/board shared             how much is shared with race links, and the newest hundred
 // tools/board unshare <code>     ends one shared run, by the end of its link: /race/<code>
 // tools/board tell               has the site look at everything anew, if it could not be told before, or if the public game
@@ -16,9 +17,10 @@
 // The public pages keep what they have read, so the site is told what has changed: the published one with --prod, and with
 // --preview the one whose address is in REDLINE_SITE. If it cannot be reached, its pages may show it for eight days more.
 // The game's own boards follow within six minutes, and a tape that was removed within an hour.
-import { boardKey, boardNames, signed } from '../server/handler.ts';
+import { signed } from '../server/handler.ts';
 import { defaultName } from '../server/names.ts';
 import { storeFrom } from '../server/store.ts';
+import { boardKey, boardNames } from '../server/versions.ts';
 
 const args = process.argv.slice(2);
 const [what, id] = args.filter(a => !a.startsWith('--'));
@@ -68,9 +70,14 @@ async function shares(runner) {
 	return total;
 }
 
-/** Prints where a runner stands. False if nowhere. */
+const account = a => `since ${a.made}, signed in on ${a.browsers} browsers, with ${a.guests} guests`;
+
+/** Prints who a runner is and where they stand. False if there is nothing of them. */
 async function show(runner) {
-	let name = '';
+	const [owned] = (await store.accounts(runner)).rows;
+	// a guest who is part of an account has nothing of their own
+	if (owned && owned.id !== runner) console.log(`${runner} is now ${(runner = owned.id)}`);
+	let name = owned?.name ?? '';
 	const lines = [];
 	for (const board of boardNames()) {
 		const { rank, best, total } = await store.rank(boardKey(board), runner);
@@ -80,6 +87,7 @@ async function show(runner) {
 		lines.push(`${board.padEnd(18)} ${time(best)}  ${rank} of ${total}${kept ? '  tape' : ''}`);
 	}
 	name ||= (await store.shares(runner)).rows[0]?.name ?? '';
+	if (owned) lines.unshift(`has an account ${account(owned)}`);
 	console.log([name || defaultName(runner), ...(lines.length ? lines : ['on no board'])].join('\n'));
 	return (await shares(runner)) > 0 || lines.length > 0;
 }
@@ -95,6 +103,10 @@ try {
 		}
 	} else if (what === 'shared') {
 		await shares('');
+	} else if (what === 'accounts') {
+		const { total, rows } = await store.accounts();
+		for (const a of rows) console.log(`${a.id}  ${a.name.padEnd(16)}  ${account(a)}`);
+		console.log(`${total} accounts`);
 	} else if (what === 'unshare') {
 		if (!id) leave('Which run? The letters at the end of its link.');
 		console.log((await store.unshare(id)) ? 'ENDED' : 'no run is shared by this code');

@@ -24,7 +24,7 @@ Read `AGENTS.md` first. It explains how the game works and what "finished" means
 | Question | Decision |
 |---|---|
 | How do people sign in? | With Google, and nothing else. After the first time they choose a username. |
-| What do we ask Google for? | Only the basic profile and email address, which needs no review by Google. Other players never see either of them. |
+| What do we ask Google for? | Only who it is (`openid`), which needs no review by Google. No email address, name or picture: what we are not told we cannot lose. |
 | Is an account needed to play? | No. Guests play, appear on boards and share runs as they do today. |
 | Are names unique? | Yes. Only account holders choose a name, and it is their username. Guests appear as RUNNER and a code. A guest who already picked a name keeps showing it until an account takes that name. |
 | Who gets a profile? | Everyone on a board, guests included. |
@@ -121,6 +121,44 @@ Different from what was planned, or worth knowing:
 
 ### Phase 4: accounts
 
+**State:** built on the branch `accounts`, which comes after `public-pages`: the server, the game's side and the privacy page. The checks try it in memory and on a Postgres, and in Chrome, with a pretend Google. Without the two settings in Vercel there are no accounts at all, and everything is as it was. On its preview, where nobody can sign in, a guest's run was sent, shared, renamed and forgotten, with the new tables at Neon. Not tried yet: the real Google, an account at Neon, and any real phone or gamepad.
+
+What the owner has to do, in this order:
+
+1. **Read the privacy page** and say whether it may be published. `tools/look` has all of it in `build/look/sign-in-9-all-of-it.jpg`. It names nobody to write to, as nobody has said what should stand there.
+2. **At Google,** on https://console.cloud.google.com:
+   1. Make a project, for example `redline`.
+   2. Under Google Auth Platform (APIs & Services > OAuth consent screen), press Get started. The app is called REDLINE, the audience is External. It wants an email address for support, which people who sign in can see, and one for news from Google.
+   3. Under Branding, the home page is `https://redline-parkour.vercel.app/` and the privacy policy is `https://redline-parkour.vercel.app/privacy`. Authorised domains are `redline-parkour.vercel.app` and `redline-parkour-git-preview-mitchsrobinsons-projects.vercel.app`, if Google has not put them there itself. Leave out the logo.
+   4. Under Data access, the only scope needed is `openid`.
+   5. Under Audience, press Publish app. While it is in testing only the people on its list can sign in.
+   6. Under Clients, make one of the type Web application. It needs no JavaScript origins. Its authorised redirect addresses are these three, letter by letter:
+      - `http://localhost:8060/api/google`
+      - `https://redline-parkour.vercel.app/api/google`
+      - `https://redline-parkour-git-preview-mitchsrobinsons-projects.vercel.app/api/google`
+   7. Copy the client ID and the client secret. The secret may be shown only once.
+3. **Try it at home:** put `GOOGLE_ID=...` and `GOOGLE_SECRET=...` into `.env.local`, which git ignores, run `tools/play` and open http://localhost:8060. It has to be this address, and not 127.0.0.1 or another port.
+4. **At Vercel,** in the project under Settings > Environment Variables: add `GOOGLE_ID` and `GOOGLE_SECRET`, both for Production and for Preview, the secret as a sensitive one.
+5. **Try it on the preview:** push what is on this branch to one that is called `preview`, and open https://redline-parkour-git-preview-mitchsrobinsons-projects.vercel.app. Previews of other branches have no sign-in, as Google does not know their addresses. If Vercel protects previews with its own login, that one comes first. Sign in with two browsers and a phone.
+6. **Merge.** Settings only count for what is built after they were made, so if they come later, deploy again. To switch accounts off, remove the two settings and deploy again. Whoever is signed in keeps everything, as their browser's token still counts. Whoever has signed out reaches neither the times that were put aside there nor the account until there are accounts again. And the accounts stay in the database, while `/privacy` no longer speaks of them: so either it has to go on doing that, or they are deleted first, with `tools/board remove`.
+7. Later, if the consent screen is to show the game's name and logo, ask for Google's brand verification. For that the owner shows in Google's Search Console that the address is theirs, and the home page has to link to the privacy page: now only the settings, the screen for the name and the public pages do.
+
+If Google shows an error about the scope, see `openid` below.
+
+Different from what was planned, or worth knowing:
+
+- A small flow of our own on `oauth4webapi`, and not Better Auth. That wants an email address for everyone, and makes an account before there is a name.
+- Google is asked for `openid` alone. Its pages only promise `openid email`: if it refuses, `SCOPE` in `server/google.ts` is all there is to change.
+- Names that several guests have all stay until an account takes one. Then those guests are RUNNER and their code again.
+- A guest who has become part of an account has no page of their own any more. Whoever signs up with a guest's runs keeps the page.
+- The page says whether there are accounts, when it is built. So no guest has to ask, and the two settings need a new build.
+- The game also sends its token along when it opens signed in, as `known`. That was added to the server for the game's side: otherwise it could not tell that the account was deleted elsewhere, or would have been counted as bringing a guest along each time.
+- A run that is in progress is lost if somebody pauses it, opens the settings and signs in there. Finished ones are not.
+- After an account has been deleted, the times that were run in a browser stay there. Those that came from other devices go, as they have no run with them and could not be sent again.
+- The row in the settings only says SIGN IN WITH GOOGLE. Google has rules for how buttons with its name look. The owner has to decide whether that matters here.
+- The preview people can sign in on is that of a branch called `preview`.
+- If a server from before accounts comes back for a while, its FORGET ME leaves the account, without runs if it comes from the browser that the runner is from, and with all of them if not. `docs/SPEEDRUN.md` has the rest.
+
 - Sign in with Google. The first time, the player chooses a unique username before the account is used anywhere. Never fill in or show their Google name, picture or email address.
 - Signing in leaves the game for Google and comes back. The player returns to where they were, and a run that was just finished is not lost.
 - Somebody who gives up halfway, at Google or at the username, is still a guest with everything they had.
@@ -174,8 +212,6 @@ Phase 1 uses Next.js 16.5 with its default bundler, Turbopack.
 - Next.js adds a `Vary` header of its own to what the API answers. Boards are still served from the edge cache all the same.
 - From the trial port: Next.js can make the preview pictures, but it does not read the font format in the repo (WOFF2), and limits the size of what goes into a picture.
 
-Not tried: the sign-in library with the Neon database.
-
 ## Risks
 
 - **Database hours.** The free Neon plan covers about 400 hours awake a month, and any uncached request keeps it awake for five minutes. Public pages attract crawlers, and from phase 4 running out would also stop sign-in. Cache pages until their contents change, and tell the owner if a paid plan looks necessary.
@@ -186,8 +222,8 @@ Not tried: the sign-in library with the Neon database.
 
 ## Needed from the owner
 
-- **Before phase 4:** a Google Cloud project with a consent screen and a web client, and its ID and secret as settings in Vercel. Never put the secret in the repo. Review by Google is not needed, but until its lighter brand verification is done, the consent screen does not show the game's name and logo.
-- **Before phase 4:** approval of the privacy page.
+- **For phase 4:** a Google Cloud project with a consent screen and a web client, and its ID and secret as settings in Vercel: the steps are under phase 4. Never put the secret in the repo. Review by Google is not needed, but until its lighter brand verification is done, the consent screen does not show the game's name and logo.
+- **For phase 4:** approval of the privacy page. Nobody has given it yet.
 - **In every phase:** a play test. Mouse look, sound and feel cannot be checked by a tool.
 
 ## Working agreement
@@ -196,5 +232,5 @@ Not tried: the sign-in library with the Neon database.
 - Run `tools/check` before every hand-over, and look at anything visible with `tools/look`.
 - Test on a preview deployment before asking for a merge. Previews have boards of their own.
 - Google only returns players to addresses registered beforehand, without wildcards. Register local development, the public game and one fixed preview address, and test sign-in there: it will not work on the address each branch gets.
-- Recommended for sign-in: Better Auth in the existing Postgres database. Confirm early in phase 4 that it works with Neon's driver, and that a username can be chosen after the first sign-in.
+- Google has to know these addresses, each with `/api/google` behind it: `http://localhost:8060`, the public game, and that of the branch `preview`. They are in `server/google.ts`. The settings are `GOOGLE_ID` and `GOOGLE_SECRET`.
 - If something here turns out to be wrong, update this file in the same pull request.

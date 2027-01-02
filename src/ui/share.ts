@@ -14,6 +14,8 @@ const WHY: Record<Unshared, string> = {
 	stale: 'A NEW VERSION IS OUT. RELOAD',
 	invalid: 'THE SERVER CANNOT CHECK IT',
 	gone: 'NOT POSSIBLE RIGHT NOW',
+	taken: 'NOT POSSIBLE RIGHT NOW',
+	out: 'NOT POSSIBLE RIGHT NOW',
 	off: 'NOT POSSIBLE RIGHT NOW',
 };
 

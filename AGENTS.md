@@ -6,15 +6,15 @@ There is no engine, and the game itself has no UI framework. Next.js serves the 
 
 | | |
 |---|---|
-| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server and the public pages, that V8 and JavaScriptCore play every run alike, and that going through the menus never holds up the picture. Two minutes. |
+| `tools/check` | Is everything still right? Formats the code, then an autopilot plays every level, both renderers draw every level, and keys, a mouse, a pretend gamepad and fingers try the controls and menus. Also tries the server, the public pages and signing in, that V8 and JavaScriptCore play every run alike, and that going through the menus never holds up the picture. Three minutes. |
 | `tools/check 3` | The same for level 3 only, without the controls. 6 s. |
-| `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, of links to shared runs and of the public pages, in `build/look/`. `--half` for a half-screen window. |
+| `tools/look` | What does it look like? Pictures of the loading page, a level, pause, settings, the menus, boards and results, of links to shared runs, of the public pages and of signing in, in `build/look/`. `--half` for a half-screen window. |
 | `tools/look 3 2,5.5` | Pictures of level 3 at 2 and 5.5 seconds. `--webgl` for the fallback renderer, `--phone` for a phone, played with fingers. |
 | `tools/look --all` | Every level at 4 seconds, as one sheet for each renderer. |
 | `tools/play` | Play it: serves the latest code at http://localhost:8060, with boards that last until you stop it. If that port is taken, the next one. |
 | `tools/bake` | Light the levels again, after changing their blocks or props, a sun or the depth of the clouds. |
 | `tools/pace 3` | How fast can level 3 be run? Searches for a minute (`--long`: ten) and keeps the fastest line that somebody unsteady can still run in `tools/red/`. |
-| `tools/board` | The leaderboards and shared runs: list them, show or remove a runner, end a shared run. Tells the site what it has changed. |
+| `tools/board` | The leaderboards, shared runs and accounts: list them, show or remove a runner, end a shared run. Tells the site what it has changed. |
 | `tools/deploy` | Check, and publish a preview, with boards of its own. `--prod` publishes to https://redline-parkour.vercel.app, for everyone. `--build` only builds it here, tries the server and weighs the code. Vercel does the same by itself, without the checks: a preview for every pushed branch, and the public game whenever `main` changes. |
 
 A change is finished when `tools/check` says ALL GOOD and, if it is visible, you have looked at it. When a check fails it says what to do. Mouse look, sound and how the game feels need a person: tell the owner what to try in `tools/play`.
@@ -28,7 +28,7 @@ app/(game)/       the page around the game: layout.tsx (head, picture, interface
                   chat apps), race/ (the page of a shared run and its picture), [what]/[id]/vs/ (the
                   same for a run on a board)
 app/(site)/       the public pages, which come without the game: boards/ (all of them, each board, and some/ for its later pages
-                  and searches), runners/, frame.tsx and rows.tsx (what they share), words.ts (what they say), site.css,
+                  and searches), runners/, privacy/ (what is stored of whom), frame.tsx and rows.tsx (what they share), words.ts (what they say), site.css,
                   you.tsx (the only script of their own), gone.tsx (404, for the whole site)
 app/              common.ts (what every page says about itself), picture/ (draws the pictures for chat apps, with the font and
                   the runner for that), robots.ts, sitemap.ts, global-not-found.tsx, global-error.tsx (for when a page cannot
@@ -45,7 +45,8 @@ src/sim/          the game itself, without pictures or sound: player.ts (movemen
 src/levels/       index.ts (the list), a folder per series with one file per level and its moods in index.ts, moods.ts (what
                   moods are made of), times.ts (made by tools/check --record), medals.ts (what each medal takes)
 src/game/         app.ts (modes, level lifecycle, ghosts, hunter), tour.ts (a series run), records.ts (the player's bests),
-                  api.ts (what client and server say to each other), online.ts (the boards, from the client), input.ts (keys, mouse, pad, touch), rumble.ts (what
+                  api.ts (what client and server say to each other), online.ts (the boards, from the client), account.ts (signing in, and what follows
+                  an account from one browser to the next), input.ts (keys, mouse, pad, touch), rumble.ts (what
                   the hands feel), film.ts, work.ts (long work in short pieces), runs.ts (ghosts and best runs), quality.ts (adaptive resolution),
                   settings.ts, places.ts (the address and title of every screen), pages.ts (the addresses of the public pages), trail.ts (the browser's history),
                   get.ts (downloads: use it instead of fetch, because it tries three times)
@@ -55,17 +56,19 @@ src/view/         what you see. shading.ts is the look every surface shares; wor
                   seen from outside), replay.ts (films), guide_line.ts (Q), shards.ts, streaks.ts
 src/audio/        audio.ts plays what happens, mixer.ts the music
 src/ui/           DOM and CSS over the canvas. hud.ts and touch.ts in play. menu.ts moves through the screens, which are
-                  levels.ts, board.ts, result.ts, pause.ts and settings_page.ts. share.ts gives links away. The loading page is cover.html,
+                  levels.ts, board.ts, result.ts, pause.ts, settings_page.ts and name_page.ts. share.ts gives links away. The loading page is cover.html,
                   cover.css and cover.ts. frame.html is what is always there: the logo, the canvas and the box for all this
-server/           handler.ts (the questions a client may ask), store.ts (Postgres, at Neon), memory.ts (the same for development),
+server/           handler.ts (the questions a client may ask), accounts.ts (those about accounts, and cookies), google.ts (signing in),
+                  requests.ts (what each question needs), versions.ts (the boards there are),
+                  store.ts (Postgres, at Neon), memory.ts (the same for development),
                   kept.ts (whole boards, runners and ghosts for the public pages, without waking the database), boards.ts
                   (chooses the store, and tells what is kept of changes), names.ts
 public/           what is downloaded as it is: ghosts, light, models, audio, fonts
 tools/            also make_models.py (Blender) and make_audio.py, which generate public/models and public/audio.
-                  lib/ has the parts of tools/check (moves.ts, levels.ts, server.ts, kept.ts, engines.mjs, drawing.mjs, controls.mjs,
-                  pages.mjs, menus.mjs) and of tools/bake, site.ts, which builds and serves the game for all of them, shared.ts,
-                  the runs that each of those servers has from the start, shared and on its boards, and crowd.ts, with
-                  hundreds more for the public pages
+                  lib/ has the parts of tools/check (moves.ts, levels.ts, server.ts, kept.ts, accounts.ts, engines.mjs, drawing.mjs,
+                  controls.mjs, pages.mjs, signin.mjs, menus.mjs) and of tools/bake, site.ts, which builds and serves the game for all of them, shared.ts,
+                  the runs that each of those servers has from the start, shared and on its boards, crowd.ts, with
+                  hundreds more for the public pages, and google.ts, a pretend Google
 build/, .next/    output, ignored by git
 ```
 
@@ -73,13 +76,21 @@ build/, .next/    output, ignored by git
 
 - **Two halves:** `src/sim/` runs in fixed steps of 1/120 s and knows nothing of the screen, so Node can play a level in milliseconds. `src/view/` only reads it, once a frame. The simulation reports what happens through `Host` (sounds, debris, words) and `Player.did` (every step, jump and trick); `App`, `RunnerView` and `Audio` react.
 - **The page:** React renders `app/(game)/` once, on the server. The loading page, the canvas and `#ui` are boxes it never looks into again (`once.tsx`), so the game may do there what it likes. Everything the page needs before the game is here is in the page itself. Addresses of files and of the API start with `/`, because a page may lie deeper.
-- **Addresses:** every screen has one, listed in `places.ts`: `/series/air`, `/series/air/run`, `/play/wire`, `/play/wire/board`, `/settings`, `/race/<code>`, `/play/wire/vs/<runner>`, `/series/air/vs/<runner>`. The page that somebody arrives on decides where the game opens: `App.arrive()`. From then on the game goes where it likes and calls `moved()`, and `trail.ts` makes the browser's history agree: one entry for each step of the way from the title (`Menu.way`). Back does what BACK on the screen does. Forward and a reload go to the address again, where a level starts from its beginning. Next.js must not hear of any of this, or it would fetch the page of each address: no `<Link>` and no router inside the game.
+- **Addresses:** every screen has one, listed in `places.ts`: `/series/air`, `/series/air/run`, `/play/wire`, `/play/wire/board`, `/settings`, `/name`, `/race/<code>`, `/play/wire/vs/<runner>`, `/series/air/vs/<runner>`. The page that somebody arrives on decides where the game opens: `App.arrive()`. From then on the game goes where it likes and calls `moved()`, and `trail.ts` makes the browser's history agree: one entry for each step of the way from the title (`Menu.way`). Back does what BACK on the screen does. Forward and a reload go to the address again, where a level starts from its beginning. Next.js must not hear of any of this, or it would fetch the page of each address: no `<Link>` and no router inside the game.
 - **The server:** `app/api/` gives a request to `server/handler.ts` and its answer back as it is. `DATABASE_URL` names the boards' Postgres. Without it development has boards in memory, and a published game has none. The tools ask for memory with `REDLINE_BOARDS`, whatever the environment says.
 - **Shared runs:** `/api/share` keeps any finished run under a code made up for it, apart from the boards, until its runner is forgotten.
 - **Public pages** ask `kept` in `server/boards.ts`, never the store: each board and the list of shared runs is read whole, once, and kept in the cache of Next.js, at most seven days. A page made of it is kept for one more at most, so what nobody could tell of is gone after eight. Ask that cache through `keep()` only: by itself Next.js has another key for the same thing in every build. Pages, ranks, searches and runners are cut from that, so no address can wake the database, made up or not. Whatever changes the boards has to say so with `store.changed`, and `tell()` has the cache forget it, now and again after six seconds, as something old may have been on its way into it. `tools/board` is another program and sends the same news to `/api/told`, signed. `tools/lib/kept.ts` counts the questions that reach the database.
 - **What the public pages are:** plain HTML, which needs no script but for the word YOU. `/boards` and the first page of each board are kept as pages until they change. Later pages, searches and runners are put together for every visit, as Next.js would keep each address that somebody makes up. So `next.config.ts` turns away boards that do not exist before a page sees them, and says which ones go to `some/`. Links are plain `<a>`: every step between these pages and the game loads the page anew, so the game leaves through `App.leave()`, which first waits for a run that is on its way to the server.
-- **Search engines** may list the game, `/boards` and each board: that is the sitemap. Whatever is about one person says `noindex`, in the page and in its headers, and links to it say `nofollow`. Do not shut it out in `robots.ts`, as then nobody could read that. Of a preview nothing is to be listed.
+- **Search engines** may list the game, `/boards`, each board and `/privacy`: that is the sitemap. Whatever is about one person says `noindex`, in the page and in its headers, and links to it say `nofollow`. Do not shut it out in `robots.ts`, as then nobody could read that. Of a preview nothing is to be listed.
 - **Race pages:** `/race/<code>` is made when it is first asked for and then kept, a day at most. `/play/<level>/vs/<runner>` is the run that somebody has on the board now. It is made for every visit from what is kept, as runners can be made up without end, and a race chosen on a board has this address too. A code is looked up in the kept list of shared runs. One that is not there is only asked for if it ends in the letters that follow from the others and a secret of the store: then it is ours, and the list may be older than it. The whole run is in the page as JSON: the game asks for nothing, also with ONLINE off. A name there is text from a stranger: `escaped()` in HTML, `\u003c` in the JSON, `textContent` in the game. `App.answer()` starts the race, also on a level that is not open. What is run there is kept with `visit`, and does not count as finished. Only the page of a run knows the run, so the game loads the page again when Forward leads to another one. `redline.again()` has the autopilot race.
+- **Accounts:** `GOOGLE_ID` and `GOOGLE_SECRET` switch them on, on the addresses in `server/google.ts` and nowhere else; without them everything is as it was before there were any. Keep nothing that Google says but the hash of who it is, and never write it in a log. `src/game/api.ts` says what can be asked. Nothing is in the database before somebody has chosen a name.
+- **Accounts in the game** are in `src/game/account.ts`. The page says whether there are any (`data-accounts`, made when it is built), so a guest asks nothing: keep it so, and never ask again and again. `who().account` is `in`, `out` once a session is over, or missing for a guest. `sync()` makes the server and the browser agree when the game opens; later changes wait for something else to be sent, for the page to be left, or a minute. Where a setting belongs is said in `personal()`.
+- **One browser, several people:** signing out puts records, tapes and settings aside under `redline.away.<account>.`, and `settings.whose` says whose the ones in use are. Every tab looks at that before it writes. A record may have come from the server without its tape (`ghost` says if the board has it), so ask `needMine()` and expect nothing.
+- **To Google and back** leaves the page. `keepTrip()` puts the way and a result that was up into `sessionStorage`, and the loading page then says GO ON. Some browsers keep the whole page for Back instead, and then nothing is put back.
+- **`/privacy`** must be true: whoever changes what is stored, here or in `server/`, changes it there, and asks the owner.
+- **Who is who:** a token makes a guest, an account is one runner, and a guest who has signed in once is part of it for good. Only the store knows, so `judge()` and `share()` say whose run it was, or `out` if the browser says that there was an account and there is none. Everything that changes somebody takes the locks in the order that `PostgresStore` describes, and merging must give the same whatever comes first. After touching it, try `tools/lib/accounts.ts neon` on a real Postgres too, because the one in the checks does one thing after another.
+- **Names** are an account's own where there are accounts. Read `this.called` and never `names`: servers from before accounts still write there.
+- **The pretend Google** of the checks is loaded into a server with `node --import tools/lib/google.ts`, and `standIn()` is the same for a browser. `tools/check` makes a second build for it, with accounts. Nothing in `server/` or `app/` may know of it, and no setting switches it on.
 - **The database** changes in steps with names, which a server takes when it finds a table or a column missing: `steps()` in `store.ts`. Add one, and never change one that a preview has taken. Servers from before go on using it, so a step only adds. The check also lets the old server work on the new tables.
 - **Downloads:** `three` and its parts lead to its source files, which Turbopack trims better than the ready-made ones, and the game comes in one `import()` (`src/game/all.ts`). Both matter: together 40 KB. `tools/deploy --build` has a limit for the code of the game, and one for that of each public page. The game must not get into `app/`'s own files, which pages without it would load too. Nor may a script of those pages import a file that the game has as well: the audio was in there twice after one did.
 - **Time:** the world runs on `level.clock` (`world.wtime` in shaders), which advances only while the runner moves. Whatever moves in the world must be a function of it.

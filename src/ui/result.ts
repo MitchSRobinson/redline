@@ -1,5 +1,6 @@
+import { account, news } from '../game/account.ts';
 import type { Actions, Result } from '../game/actions.ts';
-import { introduced, myName } from '../game/online.ts';
+import { accounts, introduced, myName } from '../game/online.ts';
 import { isOpen } from '../game/records.ts';
 import { clock, gap, settings } from '../game/settings.ts';
 import { LEVELS, SERIES, placeOf } from '../levels/index.ts';
@@ -7,6 +8,7 @@ import { nextMedal } from '../levels/medals.ts';
 import { clamp } from '../sim/math.ts';
 import type { BoardScreen } from './board.ts';
 import { type Course, levelCourse, seriesCourse } from './course.ts';
+import { caps, controls } from './controls.ts';
 import { Figures, Flash } from './dom.ts';
 import { medalMark } from './medals.ts';
 import { type Around, type Row, type Screen } from './screen.ts';
@@ -17,6 +19,9 @@ const CHANT_TIME = 1.75;
 const CHANT_BEAT = 0.29;
 /** Seconds the result takes to count up the time. */
 const COUNT_TIME = 0.8;
+/** So many, and everything on it has arrived. */
+const LONG_AGO = 60;
+const OFFER = 'SIGN IN TO CHOOSE A NAME';
 
 /** How a run went, and where that puts the runner. */
 export class ResultScreen implements Screen {
@@ -36,6 +41,8 @@ export class ResultScreen implements Screen {
 	/** Seconds since the result was shown, chant included. */
 	private t = 0;
 	private count: Figures | null = null;
+	/** Why there is no signing in right now. */
+	private why = '';
 
 	constructor(root: HTMLElement, menu: Around, actions: Actions, boards: BoardScreen) {
 		this.menu = menu;
@@ -44,16 +51,17 @@ export class ResultScreen implements Screen {
 		this.chant = new Flash(root, 0.74, 0.95);
 	}
 
-	/** A new result. */
-	set(result: Result) {
+	/** A new result, or `again` the one that was there before the player left the page. */
+	set(result: Result, again = false) {
 		this.r = result;
 		this.course = result.series ? seriesCourse(result.series.index) : levelCourse(result.level);
 		this.share = new Share(result, this.actions, () => this.r === result && this.menu.refresh());
-		this.t = 0;
+		this.t = again ? LONG_AGO : 0;
+		this.why = '';
 		const known = this.known ?? SERIES.map(() => true);
 		this.opened = settings.allOpen ? -1 : SERIES.findIndex((_, i) => isOpen(i) && !known[i]);
 		this.look();
-		this.beat(0);
+		if (!again) this.beat(0);
 	}
 
 	/** Remember which series are open, to tell when a run opens another. */
@@ -191,9 +199,13 @@ export class ResultScreen implements Screen {
 			const { rank, total } = standing.judged;
 			big = `#${rank}`;
 			small = `OF ${total}`;
-			if (standing.first)
-				small += `\nON THE BOARD AS ${myName()}.\nANYONE CAN RACE THIS RUN.\nCHANGE BOTH IN SETTINGS.`;
+			if (standing.first && !account())
+				small += `\nON THE BOARD AS ${myName()}.\nANYONE CAN RACE THIS RUN.${accounts ? '' : '\nCHANGE BOTH IN SETTINGS.'}`;
 		}
+		if (this.why) small += `\n${this.why}`;
+		else if (news.of === 'failed') small += '\nTHE SIGN-IN DID NOT WORK.';
+		else if (news.of === 'deleted') small += '\nYOUR ACCOUNT HAS BEEN DELETED.';
+		else if (news.of === 'welcome') small += `\n${account() === 'in' ? `YOU ARE ${myName()} NOW.` : 'SIGNED IN.'}`;
 		box.className = `standing ${state}`;
 		box.style.setProperty('--letters', String(big.length));
 		box.replaceChildren();
@@ -203,10 +215,38 @@ export class ResultScreen implements Screen {
 		]) {
 			if (!text) continue;
 			const el = document.createElement(tag);
-			el.textContent = text;
+			el.textContent = text.trim();
 			box.append(el);
 		}
+		if (this.offers) {
+			const key = controls.device === 'touch' ? '' : caps(controls.label('{respawn}'));
+			box.insertAdjacentHTML(
+				'beforeend',
+				`<p class="who"><span>${key}</span><button tabindex="-1">${OFFER}</button></p>`,
+			);
+		}
 		this.told();
+	}
+
+	/** Whoever is told what they are called is told how to be called something else, and not again. */
+	private get offers(): boolean {
+		const { standing } = this.r;
+		return accounts && !account() && standing.state === 'judged' && !!standing.first;
+	}
+
+	/** To Google and back. */
+	respawn() {
+		if (!this.offers) return;
+		void this.actions.signIn().then(why => {
+			this.why = why.toUpperCase();
+			this.drawStanding();
+		});
+	}
+
+	clicked(target: Element): boolean {
+		const who = !!target.closest('.who button');
+		if (who) this.respawn();
+		return who;
 	}
 
 	/** Once the player can read what they are called on the boards, it need not be said again. */
