@@ -121,9 +121,8 @@ export function adoptBests(bests: Account['bests'], all: boolean) {
 	const kept = save.enabled ? read() : {};
 	let changed = false;
 	for (const [board, mine] of Object.entries(all ? records : {})) {
-		if (!mine.sent || bests.some(b => b.board === board && b.ms <= mine.ms) || !tapesOf(board)) continue;
-		delete mine.sent;
-		if (kept[board]?.ms === mine.ms) kept[board] = mine;
+		if (!mine.sent || bests.some(b => b.board === board && b.ms <= mine.ms)) continue;
+		unsend(board, mine, kept);
 		changed = true;
 	}
 	for (const { board, rev, ms, splits, tape } of bests) {
@@ -226,12 +225,25 @@ export function markSent(board: string, ms: number) {
 	}
 }
 
+/**
+ * The boards do not have this run any more, so it is to be sent again. If it was run in another browser only that one can,
+ * and here the time goes: it would keep every slower run from the boards.
+ */
+function unsend(board: string, mine: RecordOf, kept: Record<string, RecordOf>) {
+	const ours = kept[board]?.ms === mine.ms;
+	delete mine.sent;
+	if (ours) kept[board] = mine;
+	if (!record(board) || tapesOf(board)) return;
+	delete records[board];
+	if (ours) delete kept[board];
+}
+
 /** The server knows nothing of this player any more: if they come back, their best runs are to be sent again. */
 export function forgetSent() {
-	for (const r of Object.values(records)) delete r.sent;
+	const kept = read();
+	for (const r of Object.values(kept)) delete r?.sent;
+	for (const [board, mine] of Object.entries(records)) unsend(board, mine, kept);
 	try {
-		const kept = read();
-		for (const r of Object.values(kept)) delete r?.sent;
 		localStorage.setItem(KEY, JSON.stringify(kept));
 	} catch {
 		// for this visit only

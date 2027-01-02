@@ -295,10 +295,10 @@ async function deliver(board: string): Promise<Standing> {
 	// whoever this browser cannot remember could never be taken off the boards again
 	if (!stored) return { state: 'off' };
 	const run = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText), ...about(runner) };
-	const a = await ask<RunJudged>('run', run satisfies RunSent);
+	const a = isUnsure(runner) ? UNSURE : await ask<RunJudged>('run', run satisfies RunSent);
 	if (await tooLate(token)) return { state: 'off' };
 	if (!a) return { state: 'waiting' };
-	if (await isOver(a)) return { state: settings.online ? 'waiting' : 'off' };
+	if (await isOver(a, runner)) return { state: settings.online ? 'waiting' : 'off' };
 	if (refused(a)) {
 		// these will not change by asking again
 		if (a.error === 'invalid' || a.error === 'copied') markSent(board, best.ms);
@@ -315,13 +315,23 @@ async function deliver(board: string): Promise<Standing> {
 /** Told when the server has judged a run. */
 export const sent: (() => void)[] = [];
 
-/** Told when the server takes nothing any more, as whoever was signed in is not, and the token is no account's either. */
-export const over: (() => Promise<void>)[] = [];
-async function isOver(a: unknown): Promise<boolean> {
+/**
+ * Told when the server takes nothing any more, as whoever was signed in is not, and the token is no account's either. With
+ * who sent it: they may be somebody else by now.
+ */
+export const over: ((was: Runner) => Promise<void>)[] = [];
+async function isOver(a: unknown, was: Runner): Promise<boolean> {
 	if (!refused(a) || a.error !== 'out') return false;
-	for (const act of over) await act();
+	for (const act of over) await act(was);
 	return true;
 }
+
+/**
+ * Somebody has signed in where the things of an account are, and the server has not said yet whether they are theirs. So
+ * nothing may leave as their run. It is as if the server had refused it: that is asked for, and then it is sent again.
+ */
+const isUnsure = ({ account }: Runner) => account === 'joining' && settings.whose !== '';
+const UNSURE: Refusal = { error: 'out' };
 
 /** They were forgotten in another tab, while something of theirs was on its way: then that has to go as well. */
 async function tooLate(token: string): Promise<boolean> {
@@ -351,9 +361,9 @@ export const share = (run: Pick<RunSent, 'board' | 'rev'> & { tapes: readonly Ui
 		if (!stored) return { error: 'off' };
 		const { board, rev, tapes } = run;
 		const sent = { token, name: settings.name, board, rev, tapes: tapes.map(toText), ...about(runner) };
-		const a = await ask<RunShared>('share', sent satisfies RunSent);
+		const a = isUnsure(runner) ? UNSURE : await ask<RunShared>('share', sent satisfies RunSent);
 		if (await tooLate(token)) return { error: 'silent' };
-		if (await isOver(a)) return { error: settings.online ? 'waiting' : 'silent' };
+		if (await isOver(a, runner)) return { error: settings.online ? 'waiting' : 'silent' };
 		if (a && !refused(a)) called(a);
 		return a ?? { error: 'waiting' };
 	});

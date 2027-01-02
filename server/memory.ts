@@ -126,9 +126,9 @@ export class MemoryStore implements Store {
 	private bytes = (id = '') =>
 		[...this.given.values()].reduce((n, r) => n + (!id || r.id === id ? sizeOf(r.tapes) : 0), 0);
 
-	private tell({ boards = [], codes = [], ...more }: News) {
-		const all = { boards: [...new Set(boards)], codes: [...new Set(codes)] };
-		if (boards.length || codes.length) this.changed({ ...all, ...more });
+	private tell({ boards = [], codes = [], gone = [], ...more }: News) {
+		const all = { boards: [...new Set(boards)], codes: [...new Set(codes)], ...(gone.length > 0 && { gone }) };
+		if (boards.length || codes.length || gone.length) this.changed({ ...all, ...more });
 	}
 
 	private sorted(on: string): [string, Entry][] {
@@ -316,7 +316,7 @@ export class MemoryStore implements Store {
 				finished: both(finished, progress.finished),
 				opened: both(opened, progress.opened),
 				allOpen: allOpen || progress.allOpen,
-				at: newer ? progress.at : at,
+				at: newer ? Math.max(progress.at, 1) : at,
 				...(newer ? { settings: { ...settings, ...progress.settings } } : settings && { settings }),
 			};
 		}
@@ -337,10 +337,10 @@ export class MemoryStore implements Store {
 		this.merge(account, id);
 	}
 
-	async me({ session, id = '', known, progress }: Asking) {
+	async me({ session, id = '', progress }: Asking) {
 		const account = this.signedIn(session);
 		if (!account) return { linked: this.guests.has(id) };
-		if (!known) this.take(account, id);
+		this.take(account, id);
 		const kept = this.sessions.get(session)!;
 		const renew = kept.seen < Date.now() - DAY;
 		if (renew) kept.seen = Date.now();

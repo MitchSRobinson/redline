@@ -68,8 +68,9 @@ export default function Page() {
 					it.
 				</p>
 				<p>
-					Everyone can see the times, the names and the runs: on the boards, on a page with all that is yours, and as
-					your ghost. A board is deleted once nobody has run on it for 90 days.
+					Everyone can see the times, the names, the runs and the code made from your key: on the boards, on a page with
+					all that is yours, which has that code in its address, and as your ghost. A board is deleted once nobody has
+					run on it for 90 days.
 				</p>
 				<p>
 					A run that you SHARE is stored too, with when you last shared it. Everyone who has the link can race it, and
@@ -92,9 +93,9 @@ export default function Page() {
 					<p>
 						Beside that we store the name you choose, when you made the account, which levels you have finished or
 						opened, settings such as look speed and volume and when you last changed them, and a code for each browser
-						that you have signed in with, and since when. Of these, only the name is shown to others. They stay until
-						you delete the account. While a browser is signed in, we also store on which day it was last used. That goes
-						when you sign out, or after 90 days.
+						that you have signed in with, and since when. Of these, others only see the name, and the code of the
+						browser in which you made the account. They stay until you delete the account. While a browser is signed in,
+						we also store when that was last used, to within a day. That goes when you sign out, or after 90 days.
 					</p>
 				</section>
 			)}
@@ -102,8 +103,9 @@ export default function Page() {
 				<h2>AGAINST FLOODS</h2>
 				<p>
 					The server counts how often an internet address asks for something, so that nobody can block it for the
-					others. For that it stores a code made from the address, never the address. There is a new code for each day
-					at the latest, and the old ones are deleted.
+					others. For that it stores a code made from the address, never the address.{' '}
+					{accounts && 'In the same way it counts how often an account changes its name. '}There is a new code for each
+					day at the latest, and the old ones are deleted.
 				</p>
 			</section>
 			<section>
@@ -140,7 +142,9 @@ export default function Page() {
 					week that a copy lasts.
 				</p>
 				<p>
-					What is in your browser stays there until you clear the data of this site. Do that last: without the key in it
+					What is in your browser stays there until you clear the data of this site
+					{accounts && ', but for the times of your account that were run in others'}. Do that last: without the key in
+					it
 					{accounts ? ', or an account,' : ''} nobody can tell which runs were yours.
 				</p>
 			</section>

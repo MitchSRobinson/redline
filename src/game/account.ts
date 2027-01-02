@@ -1,6 +1,7 @@
 import type { Result } from './actions.ts';
 import type { Account, JoinSent, Me, MeSent, SignedIn } from './api.ts';
 import {
+	type Runner,
 	accounts,
 	ask,
 	become,
@@ -20,6 +21,7 @@ import type { Place } from './places.ts';
 import { adoptBests, fromText, loadRecords, putAway, takeBack, toText } from './records.ts';
 import {
 	adopt,
+	areFresh,
 	catchUp,
 	known,
 	personal,
@@ -56,7 +58,9 @@ const LATER = 60_000;
 
 const mine = (at: number): MeSent['progress'] => {
 	const { finished, opened, allOpen } = settings;
-	return { finished: known(finished), opened: known(opened), allOpen, at, settings: personal() };
+	// what nobody has chosen is not to replace what somebody has on another device
+	const liked = !areFresh() && { settings: personal() };
+	return { finished: known(finished), opened: known(opened), allOpen, at, ...liked };
 };
 type Kept = Pick<Account['progress'], 'finished' | 'opened' | 'allOpen' | 'at'>;
 const flat = ({ finished, opened, allOpen, at }: Kept) => JSON.stringify([known(finished), known(opened), allOpen, at]);
@@ -82,7 +86,8 @@ export const sync = (): Promise<void> => (asking ??= exchange().finally(() => (a
 /** The same, and then send the runs that are waiting. */
 export const wake = () => sync().then(sendAll);
 
-async function exchange(): Promise<void> {
+/** `key` is who is signed in, if that has just been asked for. */
+async function exchange(key = ''): Promise<void> {
 	clearTimeout(timer);
 	timer = 0;
 	catchUp();
@@ -94,12 +99,19 @@ async function exchange(): Promise<void> {
 	const before = flat(settings);
 	// with 0 the settings of the account win, unless this has been its save all along
 	const progress = mine(joining && !whose ? 0 : at);
-	const a = await ask<Me>('me', { token, ...(!joining && { known: true }), progress } satisfies MeSent);
+	// the things of an account are here, and somebody else may have signed in: nothing goes along before that is known
+	const unsure = joining && !!whose && whose !== key;
+	const all: MeSent = { token, ...(!joining && { known: true }), progress };
+	const a = await ask<Me>('me', unsure ? {} : all);
 	// signed out, in here or in another tab
 	if (who()?.token !== token || !signedIn()) return;
 	due = !a || refused(a);
 	if (!a || refused(a)) return;
-	if (a.state === 'in') return take(a, at, before);
+	if (a.state === 'in') {
+		if (!unsure) return take(a, at, before);
+		if (a.key === whose || (await leave(whose, 'joining'))) return exchange(a.key);
+		return;
+	}
 	if (!joining && a.state === 'out' && a.linked === false) return deleted(token);
 	if (joining) news.of = 'failed';
 	become({ ...who()!, account: joining && !whose ? undefined : 'out' });
@@ -117,11 +129,10 @@ async function deleted(token: string): Promise<void> {
 	tell();
 }
 
-/** The server has refused a run, since whoever is signed in here is not any more. */
-async function isOver(): Promise<void> {
-	const { token = '', account } = who() ?? {};
+/** The server has refused a run of somebody who was signed in, or nobody knows yet whose it would be. */
+async function isOver({ token, account }: Runner): Promise<void> {
 	if (account !== 'joining') return deleted(token);
-	// it ended before the token was taken, so they are still a guest. That is for the server to say
+	// the token has not been taken yet, and whose it is now is for the server to say
 	await sync();
 	if (who()?.account !== 'joining') void sendAll();
 }
@@ -133,28 +144,20 @@ async function take(a: Account, at: number, before: string): Promise<void> {
 		if (await leave(a.theirs, 'joining')) return exchange();
 		return;
 	}
+	// not once the settings are those of the server: their time would lose against a clock here that is ahead
+	catchUp();
 	const same = flat(settings) === before;
 	const untouched = settings.at === at;
 	const arrived = settings.whose !== a.key;
 	unite(a.progress);
 	let settled = same;
 	if (untouched && a.progress.settings) adopt(a.progress.settings, a.progress.at);
-	if (arrived) {
-		const away = JSON.parse(localStorage.getItem(SAVE(a.key)) ?? 'null') as typeof settings | null;
-		if (away) {
-			unite(away);
-			if (untouched && away.at > a.progress.at) adopt(away, away.at);
-			settled = false;
-		}
-		takeBack(a.key);
-	}
+	if (arrived && haveBack(a.key)) settled = false;
 	adoptBests(a.bests, arrived);
 	become({ ...who()!, id: a.id, called: a.name, account: 'in', met: true });
-	// before anything is stored, which looks whether there is something to tell the server
 	agreed = settled ? flat(settings) : flat(a.progress);
 	// last, because it is what other tabs go by
-	if (arrived) swapSettings(a.key, settings);
-	else storeSettings();
+	swapSettings(a.key, settings);
 	tell();
 	if (!settled && flat(settings) !== agreed) later();
 }
@@ -162,11 +165,23 @@ async function take(a: Account, at: number, before: string): Promise<void> {
 /** The settings of an account that has signed out. Its records are beside them: see putAway(). */
 const SAVE = (whose: string) => `redline.away.${whose}.redline`;
 
+/** Add what was put away of this account to what is here. False if there was nothing. */
+function haveBack(whose: string): boolean {
+	const away = JSON.parse(localStorage.getItem(SAVE(whose)) ?? 'null') as typeof settings | null;
+	if (!away) return false;
+	unite(away);
+	if (away.at > settings.at) adopt(away, away.at);
+	takeBack(whose);
+	return true;
+}
+
 /** Put away all that is of this account, and start afresh as somebody new. False if there is no room for it. */
 async function leave(whose: string, account?: 'joining'): Promise<boolean> {
 	const was = who()!;
 	const { online, detail } = settings;
 	const fresh = await newRunner();
+	// it may have been put away before, and nobody has heard since that it was signed in again
+	haveBack(whose);
 	try {
 		localStorage.setItem(SAVE(whose), JSON.stringify(settings));
 		putAway(whose);
@@ -174,6 +189,7 @@ async function leave(whose: string, account?: 'joining'): Promise<boolean> {
 		// rather stay than lose a ghost
 		localStorage.removeItem(SAVE(whose));
 		become({ ...was, account: 'out' });
+		storeSettings();
 		tell();
 		return false;
 	}
@@ -220,15 +236,18 @@ async function arrive() {
 /** The name makes the account. `out`: it took too long, and Google has to be asked again. */
 export async function join(name: string): Promise<'done' | 'name' | 'taken' | 'out' | 'busy' | 'away'> {
 	const { token } = await me();
-	const { at } = settings;
+	const { at, whose } = settings;
 	const before = flat(settings);
-	// never 0, which would let the next browser that joins decide
-	const a = await ask<Account>('join', { name, token, progress: mine(Math.max(at, 1)) } satisfies JoinSent);
+	// what is here may be another account's, and then exchange() sees to it
+	const a = await ask<Account>('join', { name, ...(!whose && { token, progress: mine(at) }) } satisfies JoinSent);
 	if (!a) return 'away';
 	if (refused(a)) return a.error === 'name' || a.error === 'taken' || a.error === 'out' ? a.error : 'busy';
-	news.of = 'welcome';
-	await take(a, at, before);
-	void sendAll();
+	if (whose) await arrive();
+	else {
+		news.of = 'welcome';
+		await take(a, at, before);
+		void sendAll();
+	}
 	return 'done';
 }
 

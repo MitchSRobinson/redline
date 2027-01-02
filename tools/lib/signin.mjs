@@ -44,6 +44,13 @@ const UNHEARD = `if (location.hash.startsWith('#signin')) {
 	const { fetch } = window;
 	window.fetch = (what, how) => (String(what).endsWith('/api/me') ? Promise.reject(new TypeError()) : fetch(what, how));
 }`;
+/** The same, but the server has done what it was asked. */
+const LOST = UNHEARD.replace(
+	'Promise.reject(new TypeError())',
+	'fetch(what, how).then(() => Promise.reject(new TypeError()))',
+);
+/** A clock that is two hours ahead. */
+const AHEAD = `{ const { now } = Date; Date.now = () => now() + 7200000; }`;
 let visitors = 0;
 
 /** A browser of its own, at an address of its own, as the server counts how much comes from each. */
@@ -433,9 +440,12 @@ async function browsers(site) {
 	await b.begin();
 	await b.wait(`!localStorage['redline.runner']`, 'that the account is gone');
 	same(
-		await b.run(`[redline.settings.online, JSON.parse(localStorage['redline.records']).run.ms]`),
-		[false, run],
-		'the other browser learns of it, sends nothing any more, and keeps the times',
+		await b.run(`{
+			const { run, hurdle } = JSON.parse(localStorage['redline.records']);
+			[redline.settings.online, hurdle.ms, !!run, redline.settings.finished.includes('run')];
+		}`),
+		[false, hurdle, false, true],
+		'the other browser learns of it, sends nothing any more, and keeps the times that were run there',
 	);
 	for (const p of [a, b]) p.noErrors('two browsers');
 	await Promise.all([a.close(), b.close()]);
@@ -542,6 +552,148 @@ async function apart(site) {
 	await b.note('Your account has been deleted');
 	same([await b.who(), (await b.rows()).includes(SIGN_IN)], [null, true], 'nor does SIGN OUT need an account');
 	for (const p of [a, b]) p.noErrors('one browser without the other');
+	await Promise.all([a.close(), b.close()]);
+}
+
+/** Different people at one browser, which has not heard of everything, and settings from elsewhere. */
+async function strangers(site) {
+	const a = await openGame(site);
+	const b = await openGame(site);
+	const signIn = async (page, sub, name) => {
+		await page.run('redline.app.toMenu()');
+		await page.settings();
+		await page.signIn(sub);
+		if (!name) return;
+		await page.at('naming');
+		await page.type(name);
+	};
+	/** While the game opens, this runs before it. */
+	const during = async (page, source, what) => {
+		const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source });
+		await what();
+		await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+	};
+	const over = async page => {
+		await page.send('Network.clearBrowserCookies');
+		await page.open();
+		await page.begin();
+		await page.wait(`JSON.parse(localStorage['redline.runner']).account === 'out'`, 'that the session is over');
+	};
+	const has = page => page.run('[redline.settings.finished.join(), redline.settings.music]');
+	const ours = async (page, board, id) => (await onBoard(page, board)).filter(r => r[0] === id).length;
+
+	// settings from before anybody wrote down when they were changed
+	await a.open();
+	await a.begin();
+	await signIn(a, 'xaver', 'xaver');
+	await a.note('You are XAVER');
+	await b.open();
+	await b.run(`window.old = true; localStorage.redline = '{"music":0.3}'; location.reload()`);
+	await b.loaded();
+	await b.begin();
+	await signIn(b, 'xaver');
+	await b.note('You are XAVER');
+	same(
+		[(await has(b))[1], (await b.kept('redline')).at],
+		[0.3, 1],
+		'settings that nobody has chosen do not replace those of another browser',
+	);
+
+	await during(b, AHEAD, async () => {
+		await b.open();
+		await b.begin();
+		await b.run(`redline.settings.music = 0.4; redline.app.settingsChanged()`);
+		await sleep(1500);
+		const before = b.asked.length;
+		await b.run('redline.app.settingsChanged()');
+		await sleep(1500);
+		same(b.asked.slice(before), [], 'a clock that is ahead tells the server of a change once');
+	});
+
+	// somebody else signs in where a run is waiting, and nobody hears who. Then the account is deleted
+	const signOut = async page => {
+		await page.choose('SIGN OUT');
+		await page.note('signed out');
+	};
+	const end = async page => {
+		await page.choose('DELETE ACCOUNT');
+		await page.tap('Enter');
+		await page.note('off every board');
+		await page.run('redline.settings.online = true; redline.app.settingsChanged()');
+	};
+	await signOut(a);
+	await signIn(a, 'yves', 'yves');
+	await a.note('You are YVES');
+	const yves = await a.who();
+	await signOut(a);
+	await signIn(a, 'xaver');
+	await a.note('You are XAVER');
+	await b.open();
+	await b.begin();
+	await b.play('hurdle');
+	await over(b);
+	await b.run(`{
+		const records = JSON.parse(localStorage['redline.records']);
+		delete records.hurdle.sent;
+		localStorage['redline.records'] = JSON.stringify(records);
+	}`);
+	b.asked.length = 0;
+	await during(b, UNHEARD, () => signIn(b, 'yves'));
+	await sleep(500);
+	same(
+		[(await b.who()).account, (await b.kept('redline.records')).hurdle.sent, b.asked.includes('run')],
+		['joining', undefined, false],
+		'a run that waits is not sent for somebody else who signs in',
+	);
+	await end(a);
+	await b.open();
+	await b.begin();
+	await b.wait(`JSON.parse(localStorage['redline.runner']).account === 'in'`, 'who it is');
+	same(
+		[(await b.who()).id, await has(b), await b.kept('redline.records')],
+		[yves.id, ['', 0.8], null],
+		'and nothing of an account that has been deleted becomes theirs',
+	);
+
+	// put away twice, as the browser has not heard that they were there again
+	await b.run('redline.settings.online = false; redline.app.settingsChanged()');
+	await b.play('under');
+	await b.run('redline.app.toMenu()');
+	await b.settings();
+	await signOut(b);
+	await b.run('redline.settings.online = true; redline.app.settingsChanged()');
+	await b.play('run');
+	await during(b, LOST, () => signIn(b, 'yves'));
+	await b.choose('SIGN OUT');
+	await b.note('so they stay here');
+	await b.open();
+	await b.begin();
+	await signIn(b, 'zoe', 'zoe');
+	await b.note('You are ZOE');
+	same(await has(b), ['', 0.8], 'whoever signs in next has nothing of theirs');
+	await signOut(b);
+	await signIn(b, 'yves');
+	await b.note('You are YVES');
+	await b.wait(`JSON.parse(localStorage['redline.records']).under?.sent`, 'the run that was put away first');
+	same(
+		[(await has(b))[0], await ours(b, 'under', yves.id), await ours(b, 'run', yves.id)],
+		['run,under', 1, 1],
+		'and they have all of it back, whenever it was put away',
+	);
+
+	// nor if they are new
+	await over(b);
+	await signIn(a, 'yves');
+	await a.note('You are YVES');
+	await end(a);
+	await signIn(b, 'will', 'will');
+	await b.note('You are WILL');
+	same(
+		[await has(b), await b.kept('redline.records'), (await b.who()).id === yves.id],
+		[['', 0.8], null, false],
+		'nor of somebody who is new',
+	);
+	for (const p of [a, b]) p.noErrors('strangers');
 	await Promise.all([a.close(), b.close()]);
 }
 
@@ -780,7 +932,7 @@ const limit = setTimeout(() => {
 	process.exit(1);
 }, 150000);
 const only = process.argv[2];
-const parts = [browsers, apart, trips, troubles, hands, without].filter(p => !only || p.name === only);
+const parts = [browsers, apart, strangers, trips, troubles, hands, without].filter(p => !only || p.name === only);
 const player = async () => {
 	for (let part; (part = parts.shift());) {
 		// boards of its own: the autopilot's runs are all alike, and nobody can send what somebody else has sent

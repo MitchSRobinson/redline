@@ -140,7 +140,7 @@ What the owner has to do, in this order:
 3. **Try it at home:** put `GOOGLE_ID=...` and `GOOGLE_SECRET=...` into `.env.local`, which git ignores, run `tools/play` and open http://localhost:8060. It has to be this address, and not 127.0.0.1 or another port.
 4. **At Vercel,** in the project under Settings > Environment Variables: add `GOOGLE_ID` and `GOOGLE_SECRET`, both for Production and for Preview, the secret as a sensitive one.
 5. **Try it on the preview:** push what is on this branch to one that is called `preview`, and open https://redline-parkour-git-preview-mitchsrobinsons-projects.vercel.app. Previews of other branches have no sign-in, as Google does not know their addresses. If Vercel protects previews with its own login, that one comes first. Sign in with two browsers and a phone.
-6. **Merge.** Settings only count for what is built after they were made, so if they come later, deploy again. To switch accounts off, remove the two settings and deploy again: nobody loses anything, as the browsers' tokens still count.
+6. **Merge.** Settings only count for what is built after they were made, so if they come later, deploy again. To switch accounts off, remove the two settings and deploy again. Whoever is signed in keeps everything, as their browser's token still counts. Whoever has signed out reaches neither the times that were put aside there nor the account until there are accounts again. And the accounts stay in the database, while `/privacy` no longer speaks of them: so either it has to go on doing that, or they are deleted first, with `tools/board remove`.
 7. Later, if the consent screen is to show the game's name and logo, ask for Google's brand verification. For that the owner shows in Google's Search Console that the address is theirs, and the home page has to link to the privacy page: now only the settings, the screen for the name and the public pages do.
 
 If Google shows an error about the scope, see `openid` below.
@@ -154,7 +154,7 @@ Different from what was planned, or worth knowing:
 - The page says whether there are accounts, when it is built. So no guest has to ask, and the two settings need a new build.
 - The game also sends its token along when it opens signed in, as `known`. That was added to the server for the game's side: otherwise it could not tell that the account was deleted elsewhere, or would have been counted as bringing a guest along each time.
 - A run that is in progress is lost if somebody pauses it, opens the settings and signs in there. Finished ones are not.
-- After an account has been deleted, the times stay in the browser, but those that came from other devices have no run with them, so they cannot be sent again.
+- After an account has been deleted, the times that were run in a browser stay there. Those that came from other devices go, as they have no run with them and could not be sent again.
 - The row in the settings only says SIGN IN WITH GOOGLE. Google has rules for how buttons with its name look. The owner has to decide whether that matters here.
 - The preview people can sign in on is that of a branch called `preview`.
 - If a server from before accounts comes back for a while, its FORGET ME leaves the account, without runs if it comes from the browser that the runner is from, and with all of them if not. `docs/SPEEDRUN.md` has the rest.

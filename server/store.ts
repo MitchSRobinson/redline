@@ -132,7 +132,7 @@ export interface Asking {
 	session: string;
 	/** Made from the token of the browser. '' without one. */
 	id?: string;
-	/** That is part of the account already, so there is nothing to merge. It only says whose it is. */
+	/** That is part of the account already, so there is nothing to merge, unless it turns out that it is nobody's. */
 	known?: boolean;
 	progress?: (Progress & { settings?: Personal }) | null;
 }
@@ -611,7 +611,7 @@ export class PostgresStore implements Store {
 
 	private tell({ boards = [], codes = [], gone = [], ...more }: News) {
 		const all = { boards: [...new Set(boards)], codes: [...new Set(codes)], ...(gone.length > 0 && { gone }) };
-		if (boards.length || codes.length || more.unsure) this.changed({ ...all, ...more });
+		if (boards.length || codes.length || gone.length || more.unsure) this.changed({ ...all, ...more });
 	}
 
 	/** To change something. Without an answer it may have been done all the same, and then `news` is what may be different. */
@@ -1003,7 +1003,10 @@ export class PostgresStore implements Store {
 			${this.tracesOf(this.sql`select runner from claimed union select runner from own`)}`;
 	}
 
-	/** Adds progress to the account that has been found, unless the guest it is from is part of another one. */
+	/**
+	 * Adds progress to the account that has been found, unless the guest it is from is part of another one. The first settings
+	 * it gets never count as from 0, or those of the next browser that joins would take their place.
+	 */
 	private add(id: string, { finished, opened, allOpen, settings, at }: NonNullable<Asking['progress']>): Statement {
 		const { accounts, guests } = this.tables;
 		const { account } = this.found;
@@ -1015,7 +1018,7 @@ export class PostgresStore implements Store {
 				opened = array(select distinct unnest(opened || ${opened}::text[]) order by 1),
 				all_open = all_open or ${allOpen},
 				settings = case when ${newer} then coalesce(settings, '{}') || ${mine}::jsonb else settings end,
-				changed = case when ${newer} then to_timestamp(${at}::float8 / 1000) else changed end
+				changed = case when ${newer} then to_timestamp(greatest(${at}::float8, 1) / 1000) else changed end
 			where account = ${account} and not exists (select from ${guests} where guest = ${id} and account <> ${account})`;
 	}
 
@@ -1055,14 +1058,16 @@ export class PostgresStore implements Store {
 		const adding = progress ? [this.add(id, progress)] : [];
 		const said = await this.change({ unsure: id }, ...taking, ...adding, ...this.mine(session, id));
 		if (merging) this.tell(this.newsOf(said.slice(4)));
-		const [stray] = said.at(-1)!;
+		const [[found], , [stray]] = said.slice(-3);
 		const mine = this.readMine(said);
-		if (!stray || !('id' in mine)) return mine;
-		await this.gather(stray);
-		const now = await this.me({ session });
+		// it was one of too many guests, see PARTS, and is not any more. But whoever is signed in there is this account
+		const dropped = known && id && !found.linked;
+		if (!('id' in mine) || !(stray || dropped)) return mine;
+		if (stray) await this.gather(stray);
+		const now = await this.me({ session, ...(dropped && { id }) });
 		// what only this question could tell
 		const { renew, theirs } = mine;
-		return 'id' in now ? { ...now, renew, theirs } : now;
+		return 'id' in now ? { ...now, renew, theirs: theirs || now.theirs } : now;
 	}
 
 	async join({ google, name, session, id = '', progress, old = '' }: Joining): Promise<Mine | 'taken'> {

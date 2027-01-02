@@ -157,8 +157,12 @@ export interface JoinSent extends MeSent {
  */
 export interface MeSent {
 	token?: string;
-	/** The token has been part of the account since an earlier visit. It only comes along to hear whether it still is. */
+	/**
+	 * The token has been part of the account since an earlier visit. It comes along to hear whether it still is, and if it is
+	 * nobody's any more, as the account got too many, it becomes part of it again.
+	 */
 	known?: boolean;
+	/** No settings if nobody has ever chosen any there. */
 	progress?: Progress & { settings?: Personal };
 }
 

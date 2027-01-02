@@ -41,11 +41,13 @@ export const settings = {
 /** Those that belong to the player and not to the device: an account takes them along. */
 export const PERSONAL = ['sens', 'padSens', 'invert', 'fov', 'music', 'sound', 'bob', 'roll', 'ghost'] as const;
 export type Personal = Partial<Pick<typeof settings, (typeof PERSONAL)[number]>>;
-export const personal = (): Personal => Object.fromEntries(PERSONAL.map(k => [k, settings[k]]));
+export const personal = (of: Personal = settings): Personal => Object.fromEntries(PERSONAL.map(k => [k, of[k]]));
 
 const KEY = 'redline';
 /** What somebody new starts with in this browser. */
 let fresh = { ...settings };
+/** Nobody has ever chosen any of them here. Without `at` they may have, before that was kept. */
+export const areFresh = () => !settings.at && JSON.stringify(personal()) === JSON.stringify(personal(fresh));
 
 /** Off while a script drives the game, to keep it out of the player's save. */
 export const save = { enabled: true };

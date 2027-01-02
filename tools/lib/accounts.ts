@@ -778,11 +778,17 @@ async function tryMerge(where: Where) {
 	// a game that opens signed in sends its token along for this alone
 	const stranger = g.replace(/^../, '00');
 	const zoe = await person('ZOE');
-	const [own, other] = await Promise.all([g, stranger].map(id => store.me({ session: zoe.session, id, known: true })));
+	const own = await store.me({ session: zoe.session, id: g, known: true });
 	same(
-		['id' in own! && own.theirs, 'id' in other! && other.theirs, await store.me({ session: 'nobody', id: stranger })],
-		[ann.google, '', { linked: false }],
-		'a token that is known already says whose it is, and is not made part of anything',
+		['id' in own && own.theirs, await store.me({ session: 'nobody', id: stranger })],
+		[ann.google, { linked: false }],
+		'a token that is known already says whose it is',
+	);
+	const other = await store.me({ session: zoe.session, id: stranger, known: true });
+	same(
+		['id' in other && other.theirs, await store.me({ session: 'nobody', id: stranger })],
+		['', { linked: true }],
+		"and if it is nobody's any more, that of whoever is signed in there",
 	);
 
 	// somebody else's
@@ -1274,6 +1280,10 @@ async function tryTogether({ store, handle, query, schema }: Where) {
 		[1, [code], [desk.id, phone.id].sort()],
 		'the pages are told',
 	);
+	store.changed = n => void news.push(n);
+	await dead.post('forget', { token: dead.token });
+	store.changed = () => {};
+	same(news[1], { boards: [], codes: [], gone: [phone.id] }, 'and the second time as well, if the first told nobody');
 	same(
 		[await boardAt(desk), await store.shared(code), await store.links()],
 		[[], null, []],
@@ -1310,6 +1320,23 @@ async function tryTogether({ store, handle, query, schema }: Where) {
 		'deleting an account twice at once never ends that of the token',
 	);
 	await bob.post('forget');
+
+	// settings that nobody has chosen stay out of it
+	const [first, next, third] = [1, 2, 3].map(() => new Browser(handle));
+	const person = someone();
+	await first.signIn(person);
+	const none = (await first.join('DAN', { token: first.token, progress: NOTHING })).said as Account;
+	const from = async (b: Browser, fov: number) => {
+		await b.signIn(person);
+		return ((await b.me({ token: b.token, progress: { ...NOTHING, settings: { fov } } })).said as Account).progress;
+	};
+	const [theirs2, still] = [await from(next, 90), await from(third, 60)];
+	same(
+		[none.progress.settings, theirs2.settings, still.settings, still.at],
+		[undefined, { fov: 90 }, { fov: 90 }, 1],
+		'the first browser that has settings decides, and not the next',
+	);
+	await first.post('forget');
 
 	// signed in, without having sent the token yet
 	const late = new Browser(handle);
@@ -1495,6 +1522,10 @@ async function tryCrowd({ store, query, schema }: Where & { query: Query }) {
 		[PARTS, `crowd ${PARTS - 1}`, [`${ann.id} 500`]],
 		`of more than ${PARTS} guests the oldest are no part of an account any more`,
 	);
+	const dropped = `crowd ${PARTS + 100}`;
+	await store.me({ session: ann.session, id: dropped, known: true });
+	const said = await store.judge(run('crowd:1', dropped, 400, { known: true }));
+	same(typeof said === 'object' && said.id, ann.id, 'but each that is still signed in is again once it asks');
 	await store.forget(ann.id);
 }
 
