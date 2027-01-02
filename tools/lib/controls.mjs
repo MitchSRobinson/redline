@@ -1392,7 +1392,10 @@ async function downloads(site) {
 		const call = fails(url, times)
 			? ['Fetch.failRequest', { errorReason: 'ConnectionReset' }]
 			: ['Fetch.continueRequest'];
-		void send(call[0], { requestId, ...call[1] });
+		send(call[0], { requestId, ...call[1] }).catch(e => {
+			// the page has been left in the meantime, and nobody waits for the script any more
+			if (!/InterceptionId/.test(e.message)) throw e;
+		});
 	});
 	await send('Fetch.enable', { patterns: [{ urlPattern: '*/_next/static/chunks/*.js' }] });
 	await send('Network.enable');

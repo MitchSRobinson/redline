@@ -922,6 +922,21 @@ async function without(site) {
 		['NOBODY', 'NOBODY'],
 		'also where somebody has been called something else by a server that had them',
 	);
+
+	// a time whose tape is gone, and which no board has ever had
+	await page.run(`{
+		const records = JSON.parse(localStorage['redline.records']);
+		delete records.run.sent;
+		delete localStorage['redline.tape.run'];
+		localStorage['redline.records'] = JSON.stringify(records);
+	}`);
+	await page.open();
+	await page.begin();
+	await page.settings();
+	await page.choose('FORGET ME');
+	await page.tap('Enter');
+	await page.note('off every board');
+	ok((await page.kept('redline.records')).run?.ms > 0, 'and FORGET ME leaves them every time they have run');
 	page.noErrors('without accounts');
 	await page.close();
 }

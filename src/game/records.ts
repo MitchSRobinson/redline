@@ -231,9 +231,11 @@ export function markSent(board: string, ms: number) {
  */
 function unsend(board: string, mine: RecordOf, kept: Record<string, RecordOf>) {
 	const ours = kept[board]?.ms === mine.ms;
+	// what never was on a board can only be from here
+	const elsewhere = mine.sent && record(board) && !tapesOf(board);
 	delete mine.sent;
 	if (ours) kept[board] = mine;
-	if (!record(board) || tapesOf(board)) return;
+	if (!elsewhere) return;
 	delete records[board];
 	if (ours) delete kept[board];
 }
