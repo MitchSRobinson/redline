@@ -121,7 +121,7 @@ Different from what was planned, or worth knowing:
 
 ### Phase 4: accounts
 
-**State:** built on the branch `accounts`, which comes after `public-pages`: the server, the game's side and the privacy page. The checks try it in memory and on a Postgres, and in Chrome, with a pretend Google. Without the two settings in Vercel there are no accounts at all, and everything is as it was. Not tried yet: the real Google, the real Neon, and any real phone or gamepad.
+**State:** built on the branch `accounts`, which comes after `public-pages`: the server, the game's side and the privacy page. The checks try it in memory and on a Postgres, and in Chrome, with a pretend Google. Without the two settings in Vercel there are no accounts at all, and everything is as it was. On its preview, where nobody can sign in, a guest's run was sent, shared, renamed and forgotten, with the new tables at Neon. Not tried yet: the real Google, an account at Neon, and any real phone or gamepad.
 
 What the owner has to do, in this order:
 
