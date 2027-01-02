@@ -1,6 +1,21 @@
 import type { Result } from './actions.ts';
 import type { Account, JoinSent, Me, MeSent, SignedIn } from './api.ts';
-import { accounts, ask, become, farewell, gone, me, newRunner, refused, sendAll, sent, who } from './online.ts';
+import {
+	accounts,
+	ask,
+	become,
+	farewell,
+	forgetMe,
+	forgetToken,
+	gone,
+	me,
+	newRunner,
+	over,
+	refused,
+	sendAll,
+	sent,
+	who,
+} from './online.ts';
 import type { Place } from './places.ts';
 import { adoptBests, fromText, loadRecords, putAway, takeBack, toText } from './records.ts';
 import {
@@ -54,8 +69,13 @@ let asking: Promise<void> | null = null;
 
 const isDue = () => signedIn() && (due || flat(settings) !== agreed);
 const later = () => {
-	if (isDue()) timer ||= window.setTimeout(sync, LATER);
+	if (isDue()) timer ||= window.setTimeout(catchUpLater, LATER);
 };
+/** By then something else may have taken it along. */
+function catchUpLater() {
+	timer = 0;
+	if (isDue()) void sync();
+}
 
 /** Ask for the account, and hand over what has changed here. Guests have none. */
 export const sync = (): Promise<void> => (asking ??= exchange().finally(() => (asking = null)));
@@ -80,42 +100,61 @@ async function exchange(): Promise<void> {
 	due = !a || refused(a);
 	if (!a || refused(a)) return;
 	if (a.state === 'in') return take(a, at, before);
+	if (!joining && a.state === 'out' && a.linked === false) return deleted(token);
 	if (joining) news.of = 'failed';
-	if (!joining && a.state === 'out' && a.linked === false) {
-		gone();
-		news.of = 'deleted';
-	} else become({ ...who()!, account: joining && !whose ? undefined : 'out' });
+	become({ ...who()!, account: joining && !whose ? undefined : 'out' });
 	tell();
+}
+
+/** The account is gone, and with it all that the server had. This browser's token is nobody's any more. */
+async function deleted(token: string): Promise<void> {
+	// Something may have been sent with it since, by a page that had not heard of it, and no other key takes that back. If
+	// there is no answer the key stays, and the next time the server is asked for anything this comes up again
+	due = !(await forgetToken(token));
+	if (due || who()?.token !== token) return;
+	gone();
+	news.of = 'deleted';
+	tell();
+}
+
+/** The server has refused a run, since whoever is signed in here is not any more. */
+async function isOver(): Promise<void> {
+	const { token = '', account } = who() ?? {};
+	if (account !== 'joining') return deleted(token);
+	// it ended before the token was taken, so they are still a guest. That is for the server to say
+	await sync();
+	if (who()?.account !== 'joining') void sendAll();
 }
 
 /** This is who is signed in, and what they have. `at` and `before` are from when that was asked for. */
 async function take(a: Account, at: number, before: string): Promise<void> {
 	if (a.theirs) {
 		// what is here is another account's: it waits for them, and the one who is here starts afresh
-		await leave({ account: 'joining' });
-		return exchange();
+		if (await leave(a.theirs, 'joining')) return exchange();
+		return;
 	}
 	const same = flat(settings) === before;
 	const untouched = settings.at === at;
-	const arrived = settings.whose !== a.id;
+	const arrived = settings.whose !== a.key;
 	unite(a.progress);
 	let settled = same;
 	if (untouched && a.progress.settings) adopt(a.progress.settings, a.progress.at);
 	if (arrived) {
-		const away = JSON.parse(localStorage.getItem(SAVE(a.id)) ?? 'null') as typeof settings | null;
+		const away = JSON.parse(localStorage.getItem(SAVE(a.key)) ?? 'null') as typeof settings | null;
 		if (away) {
 			unite(away);
 			if (untouched && away.at > a.progress.at) adopt(away, away.at);
 			settled = false;
 		}
-		takeBack(a.id);
+		takeBack(a.key);
 	}
-	adoptBests(a.bests);
+	adoptBests(a.bests, arrived);
 	become({ ...who()!, id: a.id, called: a.name, account: 'in', met: true });
-	// last, because it is what other tabs go by
-	if (arrived) swapSettings(a.id, settings);
-	else storeSettings();
+	// before anything is stored, which looks whether there is something to tell the server
 	agreed = settled ? flat(settings) : flat(a.progress);
+	// last, because it is what other tabs go by
+	if (arrived) swapSettings(a.key, settings);
+	else storeSettings();
 	tell();
 	if (!settled && flat(settings) !== agreed) later();
 }
@@ -123,27 +162,41 @@ async function take(a: Account, at: number, before: string): Promise<void> {
 /** The settings of an account that has signed out. Its records are beside them: see putAway(). */
 const SAVE = (whose: string) => `redline.away.${whose}.redline`;
 
-/** Put away all that is of this account, and start afresh as somebody new. */
-async function leave(next: { account?: 'joining' } = {}) {
+/** Put away all that is of this account, and start afresh as somebody new. False if there is no room for it. */
+async function leave(whose: string, account?: 'joining'): Promise<boolean> {
 	const was = who()!;
-	const { online, detail, whose } = settings;
+	const { online, detail } = settings;
 	const fresh = await newRunner();
 	try {
-		localStorage.setItem(SAVE(whose || was.id), JSON.stringify(settings));
-		putAway(whose || was.id);
+		localStorage.setItem(SAVE(whose), JSON.stringify(settings));
+		putAway(whose);
 	} catch {
-		// no room to put it away: rather stay than lose a ghost
+		// rather stay than lose a ghost
+		localStorage.removeItem(SAVE(whose));
 		become({ ...was, account: 'out' });
-		return tell();
+		tell();
+		return false;
 	}
-	become({ ...fresh, ...next });
+	become({ ...fresh, ...(account && { account }) });
 	swapSettings('', { online, detail });
 	loadRecords();
 	agreed = '';
 	tell();
+	return true;
 }
 
 // --- signing in and out ---
+
+/** Whoever signs in has to be remembered, and what is theirs as well. */
+export function hasRoom(): boolean {
+	try {
+		localStorage.setItem('redline.room', ' '.repeat(3000));
+		localStorage.removeItem('redline.room');
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 /** Ask who is there, before anybody is sent to Google: nothing of the game would be left without a connection. */
 export async function askFirst(): Promise<'go' | 'name' | 'in' | 'busy' | 'away'> {
@@ -184,18 +237,32 @@ export const giveUp = () => void ask('out', {});
 
 /**
  * Sign out, and leave the browser to whoever plays next. What is waiting goes first, and all that this account has here is
- * put away until it signs in again. False if there is no connection: then nothing has changed.
+ * put away until it signs in again. `away`: no connection, so nothing has changed. `guest`: the server had not taken what is
+ * here yet, so it is still that of the guest who was going to sign in. `full`: there is no room to put it away. `deleted`: on
+ * the way out it turned out that there is no account any more.
  */
-export async function signOut(): Promise<boolean> {
+export async function signOut(): Promise<'done' | 'guest' | 'full' | 'deleted' | 'away'> {
 	if (isDue()) await sync();
 	await sendAll();
 	return farewell(async () => {
 		const a = await ask<object>('out', {});
-		if (!a || refused(a)) return false;
+		if (!a || refused(a)) return 'away';
+		if (!who()) return 'deleted';
 		news.of = '';
-		await leave();
-		return true;
+		if (settings.whose) return (await leave(settings.whose)) ? 'done' : 'full';
+		const { account, ...guest } = who()!;
+		// without room the browser may not know whose all this is, although the server has taken it
+		become(account === 'in' ? { ...guest, account: 'out' } : guest);
+		tell();
+		return account === 'in' ? 'full' : 'guest';
 	});
+}
+
+/** DELETE ACCOUNT, and FORGET ME for a guest. */
+export async function forget() {
+	// whoever has just signed in may sit where somebody else's things are, which are not to go with them
+	if (account() === 'joining') await sync();
+	return forgetMe();
 }
 
 /** The game opens. `back` is how it went at Google, for somebody who has just been there. */
@@ -204,6 +271,7 @@ export async function open(back: SignedIn | '') {
 	told.stored.push(later);
 	told.swapped.push(tell);
 	sent.push(() => void (isDue() && sync()));
+	over.push(isOver);
 	// another tab has signed in or out
 	addEventListener('storage', e => e.key === 'redline.runner' && tell());
 	addEventListener('online', () => void (isDue() && wake()));

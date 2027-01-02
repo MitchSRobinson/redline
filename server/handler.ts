@@ -11,6 +11,7 @@ import {
 	me,
 	out,
 	renameAccount,
+	sessionFor,
 	sessionOf,
 	signin,
 	withoutCookies,
@@ -106,7 +107,7 @@ async function played(store: Store, request: Request, kind: 'run' | 'share', her
 	const { on, levels } = boardFor(body.board, body.rev);
 	// where there are accounts, this is from a page that is older than they are
 	const name = nameFor(body.name, id);
-	const session = sessionOf(request, here);
+	const by = { session: sessionFor(body, request, here), known: here !== null && body.known === true };
 	const tapes = tapesFor(body.tapes, levels.length);
 	await count(store, request, kind);
 	// a level is a series of one
@@ -115,7 +116,7 @@ async function played(store: Store, request: Request, kind: 'run' | 'share', her
 	return {
 		on,
 		id,
-		session,
+		...by,
 		name: here ? null : name,
 		ms: played.ms,
 		run: runName(played.runs),
@@ -127,7 +128,9 @@ async function played(store: Store, request: Request, kind: 'run' | 'share', her
 async function run(store: Store, request: Request, _: URL, here: Here | null): Promise<Response> {
 	const run = await played(store, request, 'run', here);
 	const judged = await store.judge(run);
-	if (judged === 'copied') throw new Refused(409, 'copied');
+	if (judged === 'copied') throw new Refused(409, judged);
+	// the cookie stays, as it is for /api/me to say what has become of them
+	if (judged === 'out') throw new Refused(401, judged);
 	const { id, name, ...place } = judged;
 	return json({ id, name: name || defaultName(id), ms: run.ms, ...place } satisfies RunJudged);
 }
@@ -137,7 +140,8 @@ async function share(store: Store, request: Request, _: URL, here: Here | null):
 	const day = { minutes: 24 * 60, times: sizeOf(run.tapes) };
 	if (!(await store.allow(addressOf(request, 3), 'shared', A_DAY, day))) throw new Refused(429, 'busy');
 	const shared = await store.share(run, newCode(store.secret));
-	if (shared === 'copied') throw new Refused(409, 'copied');
+	if (shared === 'copied') throw new Refused(409, shared);
+	if (shared === 'out') throw new Refused(401, shared);
 	if (shared === 'full') {
 		// for the owner: tools/board shared says whose they are
 		console.error('no room for more shared runs');
@@ -214,12 +218,11 @@ async function rename(store: Store, request: Request, _: URL, here: Here | null)
 
 async function forget(store: Store, request: Request, _: URL, here: Here | null): Promise<Response> {
 	const body = await bodyOf(request, LARGEST_CHANGE);
-	const session = sessionOf(request, here);
+	const session = sessionFor(body, request, here);
 	const id = session && body.token === undefined ? '' : runnerOf(body.token);
 	await count(store, request, 'change');
-	// they think that they are signed in, and would think that the account is gone as well
-	if (here && session && !(await store.account(session))) return ended(here);
-	await store.forget(id, session);
+	// nobody is signed in any more, and they would think that the account is gone
+	if (!(await store.forget(id, session)) && here) return ended(here);
 	return withoutCookies(json({}), here);
 }
 

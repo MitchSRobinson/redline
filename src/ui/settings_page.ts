@@ -1,7 +1,7 @@
-import { account, news, signedIn, wake } from '../game/account.ts';
+import { account, forget, news, signedIn, wake } from '../game/account.ts';
 import type { Actions } from '../game/actions.ts';
 import { NAME } from '../game/api.ts';
-import { accounts, forgetMe, myId, myName, rename } from '../game/online.ts';
+import { accounts, myId, myName, rename } from '../game/online.ts';
 import { PRIVACY_PAGE } from '../game/pages.ts';
 import { GHOSTS, type Ghost, settings } from '../game/settings.ts';
 import { clamp } from '../sim/math.ts';
@@ -275,7 +275,7 @@ export class SettingsScreen implements Screen {
 		this.sure = false;
 		this.say('Asking the server.');
 		this.menu.refresh();
-		void forgetMe().then(how => {
+		void forget().then(how => {
 			// other rows than before
 			if (how === 'done') this.menu.redraw(this);
 			if (how === 'done') this.say('You are off every board, and ONLINE is off.');

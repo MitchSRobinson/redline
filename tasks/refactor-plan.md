@@ -137,7 +137,7 @@ What the owner has to do, in this order:
       - `https://redline-parkour.vercel.app/api/google`
       - `https://redline-parkour-git-preview-mitchsrobinsons-projects.vercel.app/api/google`
    7. Copy the client ID and the client secret. The secret may be shown only once.
-3. **Try it at home:** put `GOOGLE_ID=...` and `GOOGLE_SECRET=...` into `.env.local`, which git ignores, and run `tools/play`. It has to be on port 8060.
+3. **Try it at home:** put `GOOGLE_ID=...` and `GOOGLE_SECRET=...` into `.env.local`, which git ignores, run `tools/play` and open http://localhost:8060. It has to be this address, and not 127.0.0.1 or another port.
 4. **At Vercel,** in the project under Settings > Environment Variables: add `GOOGLE_ID` and `GOOGLE_SECRET`, both for Production and for Preview, the secret as a sensitive one.
 5. **Try it on the preview:** push what is on this branch to one that is called `preview`, and open https://redline-parkour-git-preview-mitchsrobinsons-projects.vercel.app. Previews of other branches have no sign-in, as Google does not know their addresses. If Vercel protects previews with its own login, that one comes first. Sign in with two browsers and a phone.
 6. **Merge.** Settings only count for what is built after they were made, so if they come later, deploy again. To switch accounts off, remove the two settings and deploy again: nobody loses anything, as the browsers' tokens still count.
@@ -157,7 +157,7 @@ Different from what was planned, or worth knowing:
 - After an account has been deleted, the times stay in the browser, but those that came from other devices have no run with them, so they cannot be sent again.
 - The row in the settings only says SIGN IN WITH GOOGLE. Google has rules for how buttons with its name look. The owner has to decide whether that matters here.
 - The preview people can sign in on is that of a branch called `preview`.
-- If a server from before accounts comes back for a while, its FORGET ME leaves the account, without runs. `docs/SPEEDRUN.md` has the rest.
+- If a server from before accounts comes back for a while, its FORGET ME leaves the account, without runs if it comes from the browser that the runner is from, and with all of them if not. `docs/SPEEDRUN.md` has the rest.
 
 - Sign in with Google. The first time, the player chooses a unique username before the account is used anywhere. Never fill in or show their Google name, picture or email address.
 - Signing in leaves the game for Google and comes back. The player returns to where they were, and a run that was just finished is not lost.

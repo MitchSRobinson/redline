@@ -204,6 +204,7 @@ export class ResultScreen implements Screen {
 		}
 		if (this.why) small += `\n${this.why}`;
 		else if (news.of === 'failed') small += '\nTHE SIGN-IN DID NOT WORK.';
+		else if (news.of === 'deleted') small += '\nYOUR ACCOUNT HAS BEEN DELETED.';
 		else if (news.of === 'welcome') small += `\n${account() === 'in' ? `YOU ARE ${myName()} NOW.` : 'SIGNED IN.'}`;
 		box.className = `standing ${state}`;
 		box.style.setProperty('--letters', String(big.length));

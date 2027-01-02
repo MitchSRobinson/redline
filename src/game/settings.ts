@@ -34,7 +34,7 @@ export const settings = {
 	finished: [] as string[],
 	/** When one of the PERSONAL settings was last changed, in milliseconds. 0: they are as they came. */
 	at: 0,
-	/** Whose save this is: the id of the account it goes with, or '' for a guest. See account.ts. */
+	/** Whose save this is: the `key` of the account it goes with, or '' for a guest. See account.ts. */
 	whose: '',
 };
 
@@ -169,7 +169,12 @@ export function storeSettings() {
 export function swapSettings(whose: string, mine: Partial<typeof settings>) {
 	Object.assign(settings, { ...fresh, ...mine, whose });
 	agree();
-	if (save.enabled) localStorage.setItem(KEY, JSON.stringify(settings));
+	if (!save.enabled) return;
+	try {
+		localStorage.setItem(KEY, JSON.stringify(settings));
+	} catch {
+		// no room: what is there stays, and catchUp() goes back to that
+	}
 }
 
 /** Milliseconds as 0:07.258. Cut off, never rounded up: a time is not better or worse than it says. */

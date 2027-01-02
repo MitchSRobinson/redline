@@ -7,8 +7,11 @@ import type { Personal } from '../src/game/settings.ts';
 export interface Store {
 	/** Counts what an address asks for. False once it has had more than `most` of these within the minute. */
 	allow(address: string, what: string, most: number, more?: Counting): Promise<boolean>;
-	/** Put a run on its board, all in one go. 'copied' if another runner was the first to send this very run. */
-	judge(run: Judging): Promise<(Judged & Called) | 'copied'>;
+	/**
+	 * Put a run on its board, all in one go. 'copied' if another runner was the first to send this very run, and 'out' if it
+	 * says that it is an account's, and there is none: then nothing is kept, as nobody could have it taken away again.
+	 */
+	judge(run: Judging): Promise<(Judged & Called) | 'copied' | 'out'>;
 	/** The first `most` of a board. */
 	board(on: string, most: number): Promise<Standings>;
 	/** rank 0: not on this board. */
@@ -22,14 +25,15 @@ export interface Store {
 	rename(id: string, name: string, free?: boolean): Promise<Called | null>;
 	/**
 	 * Take a runner off every board there is, those of older versions too, end what they share, and forget the name. If they
-	 * have an account that goes as well, with every browser that is signed in, and all that has become part of it.
+	 * have an account that goes as well, with every browser that is signed in, and all that has become part of it. With a
+	 * session it is that account and no other: false if it is over, and then nothing has been done.
 	 */
-	forget(id: string, session?: string): Promise<void>;
+	forget(id: string, session?: string): Promise<boolean>;
 	/**
 	 * Keep a run for whoever has its code, until its runner has shared SHARES others since. It gets this code, unless the
-	 * same runner has shared it before. 'copied' as for judge(), 'full' if there is no room left.
+	 * same runner has shared it before. 'copied' and 'out' as for judge(), 'full' if there is no room left.
 	 */
-	share(run: Judging, code: string): Promise<({ code: string } & Called) | 'copied' | 'full'>;
+	share(run: Judging, code: string): Promise<({ code: string } & Called) | 'copied' | 'out' | 'full'>;
 	shared(code: string): Promise<Shared | null>;
 	/** End one shared run. False if there is none. */
 	unshare(code: string): Promise<boolean>;
@@ -37,8 +41,8 @@ export interface Store {
 	shares(id?: string): Promise<Shares>;
 	/** All that is shared, the newest first. */
 	links(): Promise<Link[]>;
-	/** Where there is something of a runner, and of their account: on which boards, and in which shared runs. */
-	traces(id: string, session?: string): Promise<Required<Pick<News, 'boards' | 'codes'>>>;
+	/** Where there is something of a runner, and of their account: on which boards, in which shared runs, and under which ids. */
+	traces(id: string, session?: string): Promise<Required<Pick<News, 'boards' | 'codes' | 'gone'>>>;
 
 	// Accounts. `google` and `session` are hashes: what is in here signs nobody in
 
@@ -81,7 +85,7 @@ export interface News {
 	codes?: string[];
 	/** Runners who have been forgotten, or have become part of an account. */
 	gone?: string[];
-	/** A runner for whom something may have changed or not: the answer of the database got lost. */
+	/** A runner for whom all of this may have changed or not, and more: the answer of the database got lost. */
 	unsure?: string;
 	/** Anything may have changed: see tools/board. */
 	all?: boolean;
@@ -99,6 +103,8 @@ export interface Judging {
 	/** Made from the token. Whose run it is, is for the store to say: the session's, or that of whom the token belongs to. */
 	id: string;
 	session?: string;
+	/** The token has become part of an account, as far as its browser knows. */
+	known?: boolean;
 	/** Null where guests cannot choose one: then it stays what it is. */
 	name: string | null;
 	ms: number;
@@ -142,8 +148,10 @@ export interface Joining extends Asking {
 export interface Mine extends Called {
 	progress: Progress & { settings?: Personal };
 	bests: { on: string; ms: number; splits: number[]; tape: boolean }[];
-	/** The runner that came along belongs to another account, and nothing has become of them. */
-	theirs: boolean;
+	/** Whose account it is, as `google` has it everywhere here. */
+	google: string;
+	/** The same of another account that the runner who came along belongs to: nothing has become of them. Or ''. */
+	theirs: string;
 	/** A day or more has passed: the cookie is to last from now. */
 	renew: boolean;
 }
@@ -163,7 +171,7 @@ export interface Standings {
 }
 
 /** What others get to see of a shared run. */
-export type Shared = Omit<Judging, 'run' | 'session'> & Called;
+export type Shared = Omit<Judging, 'run' | 'session' | 'known'> & Called;
 
 export interface Shares {
 	total: number;
@@ -193,6 +201,8 @@ export const TAPES = 50;
 export const STAYS = 90;
 /** Browsers that one account is signed in on. The one after that ends the oldest. */
 export const BROWSERS = 20;
+/** Guests who are part of one account. Whoever signs out and in again is a new one each time. Here too the oldest goes. */
+export const PARTS = 1000;
 /** Seconds that a request to the database may take. It sleeps after five minutes without one, and has to wake first. */
 const PATIENCE = 5;
 
@@ -216,6 +226,8 @@ const MISSING = ['42P01', '42703', '3F000'];
 const MADE = ['23505', '42P06', '42P07'];
 /** And when it has ended one of two transactions that were waiting for each other. */
 const DEADLOCK = '40P01';
+/** Or an account was deleted while somebody signed in to it. */
+const DELETED = '23503';
 
 /**
  * The boards in Postgres, over HTTP as Neon offers it. Each stage has a schema of its own, redline_production and
@@ -328,11 +340,13 @@ export class PostgresStore implements Store {
 	/**
 	 * Finds out whose run it is, and holds them: from here on they are neither forgotten nor made part of an account. Whoever
 	 * is found may be gone once they are held, which leaves the one that the token belongs to, and then the guest: so, thrice.
+	 * Nobody, if they think that they have an account and it is gone: that is no guest, who would never know of this run.
 	 */
-	private hold(id: string, session?: string): Statement[] {
+	private hold({ id, session, known }: Judging): Statement[] {
 		const { accounts } = this.tables;
+		const guest = session || known ? '' : id;
 		const find = this.lock(this.sql`set_config('redline.runner', coalesce(
-			(select runner from ${accounts} where account = ${this.accountOf(id, session)}), ${id}), true)`);
+			(select runner from ${accounts} where account = ${this.accountOf(id, session)}), ${guest}), true)`);
 		return [this.lock(id), find, find, find];
 	}
 
@@ -365,7 +379,11 @@ export class PostgresStore implements Store {
 				return await this.once(statements);
 			} catch (e) {
 				const { code = '', message = '', sourceError } = e as Partial<NeonDbError>;
-				if (n < 3 && code === DEADLOCK) continue;
+				if (n < 5 && [DEADLOCK, DELETED].includes(code)) {
+					// not all of them again at the same moment
+					await new Promise(done => setTimeout(done, Math.random() * 50 * n));
+					continue;
+				}
 				if (n < 3 && MISSING.includes(code)) {
 					await this.make();
 					continue;
@@ -389,8 +407,9 @@ export class PostgresStore implements Store {
 	 * goes when its runner has not been on a board for a while, and who has an account keeps it.
 	 *
 	 * What servers from before accounts do to one: they take the runs of a guest who is part of it for those of a guest, until
-	 * gather() finds them. They write other names into `names`, which nobody reads, see `called`. And FORGET ME ends the runs
-	 * there, but not the account, which has none then.
+	 * gather() finds them. They write other names into `names`, which nobody reads, see `called`. And FORGET ME there ends the
+	 * runs if it comes from the browser whose guest became the runner, but not the account, which has none then. From any
+	 * other browser it ends nothing at all.
 	 */
 	protected steps(): Record<string, Statement[]> {
 		const { sql } = this;
@@ -438,9 +457,10 @@ export class PostgresStore implements Store {
 					runner text not null unique, made timestamptz not null,
 					finished text[] not null default '{}', opened text[] not null default '{}',
 					all_open boolean not null default false, settings jsonb, changed timestamptz)`,
-				// the runners of browsers that have been signed in: what they send is the account's
+				// the runners of browsers that have been signed in, and since when: what they send is the account's
 				sql`create table ${guests} (
-					guest text primary key, account text not null references ${accounts} on delete cascade)`,
+					guest text primary key, account text not null references ${accounts} on delete cascade,
+					made timestamptz not null)`,
 				sql`create index guests_of_account on ${guests} (account)`,
 				// 'session' is a hash of what the browser has, and 'seen' moves once a day
 				sql`create table ${sessions} (
@@ -535,13 +555,32 @@ export class PostgresStore implements Store {
 		];
 	}
 
-	/** A run that nobody else has sent or shared. */
+	/** It is the runner's, or that of a guest who is part of them, if a server from before accounts has judged it: see strays(). */
+	private get own(): Statement {
+		const { accounts, guests } = this.tables;
+		const { runner } = this.found;
+		return this.sql`(runner = ${runner} or runner in
+			(select guest from ${guests} join ${accounts} a using (account) where a.runner = ${runner}))`;
+	}
+
+	/** A run of somebody, see hold(), that nobody else has sent or shared. */
 	private fair(on: string, run: string): Statement {
 		const { sent, shared } = this.tables;
+		const { own } = this;
+		return this.sql`select where ${this.found.runner} <> ''
+			and not exists (select from ${sent} where board = ${on} and run = ${run} and not ${own})
+			and not exists (select from ${shared} where board = ${on} and run = ${run} and not ${own})`;
+	}
+
+	/** Writes down that there is something of them from now on, as part of a statement that has found out whether there is. */
+	private callThem(name: string | null, whether: string): Statement {
+		const { sql } = this;
+		const { names, accounts } = this.tables;
 		const { runner } = this.found;
-		return this
-			.sql`select where not exists (select from ${sent} where board = ${on} and run = ${run} and runner <> ${runner})
-			and not exists (select from ${shared} where board = ${on} and run = ${run} and runner <> ${runner})`;
+		// where the name stays, it is the one that is there by then: they may be giving it up at this moment
+		return sql`insert into ${names} as n select ${runner}, ${this.naming(name)}, now() from ${sql.unsafe(whether)}
+			on conflict (runner) do update set seen = excluded.seen,
+				name = coalesce((select name from ${accounts} where runner = ${runner}), ${name}::text, n.name)`;
 	}
 
 	/** What to write into `names`: an account keeps its own, and if `name` is null everyone keeps theirs. */
@@ -575,32 +614,33 @@ export class PostgresStore implements Store {
 		if (boards.length || codes.length || more.unsure) this.changed({ ...all, ...more });
 	}
 
-	/** To change something of a runner. Without an answer it may have been done all the same. */
-	private async change(id: string, ...statements: Statement[]): Promise<Rows[]> {
+	/** To change something. Without an answer it may have been done all the same, and then `news` is what may be different. */
+	private async change(news: News, ...statements: Statement[]): Promise<Rows[]> {
 		try {
 			return await this.ask(...statements);
 		} catch (e) {
-			this.tell({ unsure: id });
+			this.tell(news);
 			throw e;
 		}
 	}
 
-	async judge({ on, id, session, ms, run, tapes, splits, name }: Judging): Promise<(Judged & Called) | 'copied'> {
+	async judge(judging: Judging): Promise<(Judged & Called) | 'copied' | 'out'> {
+		const { on, id, ms, run, tapes, splits, name } = judging;
 		const { sql } = this;
 		const { runner } = this.found;
-		const { boards, names, bests, sent } = this.tables;
+		const { boards, bests, sent } = this.tables;
+		const hold = this.hold(judging);
 		const today = new Date().getUTCDate();
 		const all = await this.change(
-			id,
-			...this.hold(id, session),
+			{ unsure: id, boards: [on] },
+			...hold,
 			sql`delete from ${boards} where board = ${on} and seen < ${this.expired}`,
 			// locks it: from here on nobody else is judged on this board, and nobody on it is forgotten
 			sql`insert into ${boards} as o values (${on}, now(), 0) on conflict (board) do update set runs = o.runs`,
 			sql`with fair as (
 				${this.fair(on, run)}
 			), called as (
-				insert into ${names} select ${runner}, ${this.naming(name)}, now() from fair
-				on conflict (runner) do update set name = excluded.name, seen = excluded.seen
+				${this.callThem(name, 'fair')}
 			), counted as (
 				update ${boards} set seen = now(), runs = runs + 1 where board = ${on} and exists (select from fair)
 				returning runs
@@ -627,11 +667,11 @@ export class PostgresStore implements Store {
 			...(today === this.swept ? [] : this.sweep()),
 		);
 		this.swept = today;
-		const [, , [news], , [{ rank, best, total }], [who], ...swept] = all.slice(this.hold(id).length);
+		const [, , [news], , [{ rank, best, total }], [who], ...swept] = all.slice(hold.length);
 		if (news.fair) this.tell({ codes: news.codes, boards: news.better ? [on, ...news.boards] : news.boards });
 		// another day, if it does not work now
 		for (const stray of swept.at(-1) ?? []) await this.gather(stray).catch(() => {});
-		return news.fair ? { rank, best, total, ...(who as Called) } : 'copied';
+		return !who.id ? 'out' : news.fair ? { rank, best, total, ...(who as Called) } : 'copied';
 	}
 
 	/** Gives nothing if there is no such board. */
@@ -712,63 +752,83 @@ export class PostgresStore implements Store {
 		const { boards, names, bests, sent, shared, accounts } = this.tables;
 		const { account, guests } = this.found;
 		const all = await this.traces(id, session);
-		const gone: string[] = [];
-		const find = this.holdAccount(this.accountOf(id, session), id);
+		const find = this.holdAccount(this.accountToEnd(id, session), id);
+		let done = true;
 		try {
 			const said = await this.ask(
 				...[find, find, this.holdAll(id)],
 				// they may have become part of an account while this waited for them
 				...[find, this.holdAll(id)],
 				// not the guest of somebody else's account who sits at this browser
-				sql`select set_config('redline.guests', ${this.everyone(id)}, true) as gone`,
+				sql`select set_config('redline.guests', ${this.everyone(id, session)}, true) as gone`,
 				// whoever is being judged on one of these gets an answer that still holds
 				sql`select from ${boards} where board in (select board from ${bests} where runner = ${guests})
 					order by board for update`,
 				sql`delete from ${bests} where runner = ${guests} returning board`,
 				sql`delete from ${sent} where runner = ${guests}`,
 				sql`delete from ${shared} where runner = ${guests} returning code`,
-				sql`delete from ${names} where runner = ${guests}`,
+				sql`delete from ${names} where runner = ${guests} returning runner`,
+				// or a guest who has the same name would be called so again, and no page be told
+				this.claim(),
 				// with its sessions, and who was part of it
 				sql`delete from ${accounts} where account = ${account}`,
 			);
+			done = said[5][0].gone !== '';
 			// some may have come in between
-			gone.push(...said[5][0].gone.split(','));
 			all.boards.push(...said[7].map(r => r.board));
 			all.codes.push(...said[9].map(r => r.code));
+			all.gone.push(...said[10].map(r => r.runner));
 		} finally {
-			this.tell({ ...all, gone: [...new Set([...gone, ...(id ? [id] : [])])] });
+			if (done) this.tell({ ...all, gone: [...new Set([...all.gone, ...(id ? [id] : [])])] });
 		}
+		return done;
 	}
 
-	/** The runner and the guests of the account that has been found, and `id` if they are no part of another one. */
-	private everyone(id: string): Statement {
+	/** Never the one that the token belongs to, if they are signed in: that may be somebody else's, who sits here as well. */
+	private accountToEnd(id: string, session?: string): Statement {
+		return session ? this.signedIn(session) : this.accountOf(id);
+	}
+
+	/**
+	 * The runner and the guests of the account that has been found, and `id` if they are no part of another one. Nobody, if
+	 * there was to be an account and there is none.
+	 */
+	private everyone(id: string, session = ''): Statement {
 		const { accounts, guests } = this.tables;
 		const { account } = this.found;
 		return this.sql`(select coalesce(string_agg(who, ','), '') from (
 			select guest as who from ${guests} where account = ${account}
 			union select runner from ${accounts} where account = ${account}
-			union select ${id} where not exists (select from ${guests} where guest = ${id} and account <> ${account})
+			union select ${id} where (${session} = '' or ${account} <> '')
+				and not exists (select from ${guests} where guest = ${id} and account <> ${account})
 		) everyone where who <> '')`;
 	}
 
 	async traces(id: string, session?: string) {
-		const { accounts, guests } = this.tables;
-		const account = this.accountOf(id, session);
-		const [[found]] = await this.ask(
-			this.tracesOf(this.sql`select ${id} union select runner from ${accounts} where account = ${account}
-				union select guest from ${guests} where account = ${account}`),
+		const { accounts, guests, names } = this.tables;
+		const account = this.accountToEnd(id, session);
+		const all = this.sql`select ${id} union select runner from ${accounts} where account = ${account}
+			union select guest from ${guests} where account = ${account}`;
+		const [[found], gone] = await this.ask(
+			this.tracesOf(all),
+			this.sql`select runner from ${names} where runner in (${all})`,
 		);
-		return { boards: found.boards as string[], codes: found.codes as string[] };
+		return { boards: found.boards as string[], codes: found.codes as string[], gone: gone.map(r => r.runner) };
 	}
 
-	async share({ on, id, session, ms, run, tapes, splits, name }: Judging, code: string) {
+	async share(judging: Judging, code: string) {
+		const { on, id, session, ms, run, tapes, splits, name } = judging;
 		const { sql } = this;
-		const { names, shared } = this.tables;
+		const { shared, accounts } = this.tables;
 		const { runner } = this.found;
 		const bytes = sizeOf(tapes);
+		const hold = this.hold(judging);
+		// the first may have to end, and more if several are shared at once. Whoever asks later would not find them any more
+		const [oldest] = await this.ask(sql`select code from ${shared} where runner = coalesce(
+			(select runner from ${accounts} where account = ${this.accountOf(id, session)}), ${id}) order by seen limit 3`);
 		const all = await this.change(
-			id,
-			...this.hold(id, session),
+			{ unsure: id, codes: [code, ...oldest.map(r => r.code)] },
+			...hold,
 			// two who share the same run at once: the second waits here for the first, and then has nothing to add
 			sql`with fair as (
 				${this.fair(on, run)}
@@ -776,8 +836,7 @@ export class PostgresStore implements Store {
 				select from fair where (select coalesce(sum(bytes), 0) from ${shared}) + ${bytes} <= ${this.room}
 					or exists (select from ${shared} where board = ${on} and run = ${run})
 			), called as (
-				insert into ${names} select ${runner}, ${this.naming(name)}, now() from fits
-				on conflict (runner) do update set name = excluded.name, seen = excluded.seen
+				${this.callThem(name, 'fits')}
 			)
 			insert into ${shared} as s
 			select ${code}, ${on}, ${run}, ${runner}, ${ms}, ${splits}::int[], ${tapes}::text[], ${bytes}, now() from fits
@@ -789,13 +848,14 @@ export class PostgresStore implements Store {
 					and exists (select from ${shared} where code = ${code})
 					and (select count(*) from ${shared} where runner = ${runner}) > ${SHARES} order by seen limit 1)
 				returning code`,
-			sql`select (select code from ${shared} where board = ${on} and run = ${run} and runner = ${runner}) as kept,
+			sql`select (select code from ${shared} where board = ${on} and run = ${run} and ${this.own}) as kept,
 				not exists (${this.fair(on, run)}) as copied`,
 			this.whoWasIt(),
 		);
-		const [[stays], ended, [{ kept, copied }], [who]] = all.slice(this.hold(id).length);
+		const [[stays], ended, [{ kept, copied }], [who]] = all.slice(hold.length);
 		const codes = [...(stays?.codes ?? []), ...ended.map(r => r.code), ...(kept === code ? [code] : [])];
 		this.tell({ codes, boards: stays?.boards });
+		if (!who.id) return 'out';
 		return kept ? { code: kept as string, ...(who as Called) } : copied ? 'copied' : 'full';
 	}
 
@@ -870,7 +930,8 @@ export class PostgresStore implements Store {
 	/** Makes a guest who is held, and part of no account, part of the one that has been found. */
 	private take(id: string): Statement {
 		const { account } = this.found;
-		return this.sql`insert into ${this.tables.guests} select ${id}, ${account} where ${account} <> '' and ${id} <> ''
+		return this
+			.sql`insert into ${this.tables.guests} select ${id}, ${account}, now() where ${account} <> '' and ${id} <> ''
 			on conflict (guest) do nothing`;
 	}
 
@@ -903,6 +964,9 @@ export class PostgresStore implements Store {
 			sql`update ${sent} set runner = ${runner} where runner = ${merged}`,
 			sql`update ${shared} set runner = ${runner} where runner = ${merged} returning code`,
 			sql`delete from ${names} where runner = ${merged} returning runner`,
+			// all of them are held whenever something is done to the account, and a database can only hold so many
+			sql`delete from ${guests} where guest in (select guest from ${guests}
+				where account = ${account} and guest <> ${runner} order by made desc, guest offset ${PARTS})`,
 		];
 	}
 	private newsOf(merged: Rows[]): News {
@@ -923,7 +987,7 @@ export class PostgresStore implements Store {
 			this.sql`(select account from ${this.tables.accounts} where account = ${account})`,
 			'',
 		);
-		const said = await this.change(runner, find, find, this.holdAll(''), ...this.merge());
+		const said = await this.change({ unsure: runner }, find, find, this.holdAll(''), ...this.merge());
 		this.tell(this.newsOf(said.slice(3)));
 	}
 
@@ -963,10 +1027,11 @@ export class PostgresStore implements Store {
 		return [
 			sql`update ${sessions} set seen = now() where session = ${session} and account = ${account}
 				and seen < now() - interval '1 day' returning session`,
-			sql`select a.runner as id, name, finished, opened, all_open, settings,
+			sql`select a.runner as id, name, google, finished, opened, all_open, settings,
 					coalesce(extract(epoch from changed) * 1000, 0)::float8 as at,
 					exists (select from ${guests} where guest = ${id}) as linked,
-					exists (select from ${guests} where guest = ${id} and account <> ${account}) as theirs
+					coalesce((select o.google from ${guests} g join ${accounts} o using (account)
+						where guest = ${id} and account <> ${account}), '') as theirs
 				from (select ${account} as account) f left join ${accounts} a using (account)`,
 			sql`select board as on, ms, splits, tapes is not null as tape from ${bests} join ${boards} using (board)
 				where runner = (select runner from ${accounts} where account = ${account}) and seen >= ${this.expired}
@@ -976,10 +1041,10 @@ export class PostgresStore implements Store {
 	}
 	private readMine(said: Rows[]): Mine | { linked: boolean } {
 		const [renew, [found], bests] = said.slice(-4);
-		const { id, name, finished, opened, all_open: allOpen, settings, at, linked, theirs } = found;
+		const { id, name, google, finished, opened, all_open: allOpen, settings, at, linked, theirs } = found;
 		if (!id) return { linked };
 		const progress = { finished, opened, allOpen, at, ...(settings && { settings }) };
-		return { id, name, progress, bests: bests as Mine['bests'], theirs, renew: renew.length > 0 };
+		return { id, name, google, progress, bests: bests as Mine['bests'], theirs, renew: renew.length > 0 };
 	}
 
 	async me({ session, id = '', known, progress }: Asking): Promise<Mine | { linked: boolean }> {
@@ -988,15 +1053,16 @@ export class PostgresStore implements Store {
 		const merging = id && !known;
 		const taking = merging ? [find, find, this.holdAll(id), this.take(id), ...this.merge()] : [this.settle(account)];
 		const adding = progress ? [this.add(id, progress)] : [];
-		const said = await this.change(id, ...taking, ...adding, ...this.mine(session, id));
+		const said = await this.change({ unsure: id }, ...taking, ...adding, ...this.mine(session, id));
 		if (merging) this.tell(this.newsOf(said.slice(4)));
 		const [stray] = said.at(-1)!;
 		const mine = this.readMine(said);
-		if (!stray) return mine;
+		if (!stray || !('id' in mine)) return mine;
 		await this.gather(stray);
-		const { renew = false } = mine as Partial<Mine>;
 		const now = await this.me({ session });
-		return 'id' in now ? { ...now, renew } : now;
+		// what only this question could tell
+		const { renew, theirs } = mine;
+		return 'id' in now ? { ...now, renew, theirs } : now;
 	}
 
 	async join({ google, name, session, id = '', progress, old = '' }: Joining): Promise<Mine | 'taken'> {
@@ -1025,7 +1091,7 @@ export class PostgresStore implements Store {
 				...this.mine(session, id),
 			);
 			const mine = this.readMine(said);
-			news = 'id' in mine ? [before, this.newsOf(said.slice(7)), said[16][0]] : [];
+			news = 'id' in mine ? [before, this.newsOf(said.slice(7)), said[17][0]] : [];
 			return 'id' in mine ? mine : 'taken';
 		} finally {
 			this.tellAll(news);
@@ -1043,9 +1109,11 @@ export class PostgresStore implements Store {
 		);
 		let news: News[] = [before];
 		try {
-			const [, , , , claimed, [now]] = await this.ask(
+			const [, , , , , claimed, [now]] = await this.ask(
 				this.lock(`name ${name}`),
 				...[find, find],
+				// whoever else has the old name gives it up first. They would be called so again, and no page be told
+				this.claim(),
 				sql`update ${accounts} set name = ${name} where account = ${this.found.account}
 					and not exists (select from ${accounts} where name = ${name})`,
 				this.claim(),

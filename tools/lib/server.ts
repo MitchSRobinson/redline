@@ -39,7 +39,7 @@ function same(got: unknown, wanted: unknown, what: string) {
 
 /** Where a run came, without whose it is: tools/lib/accounts.ts looks at that. */
 const placed = (j: Awaited<ReturnType<Store['judge']>>) =>
-	j === 'copied' ? j : { rank: j.rank, best: j.best, total: j.total };
+	typeof j === 'string' ? j : { rank: j.rank, best: j.best, total: j.total };
 
 // what the server writes in its log, to see that it keeps secrets
 const logged: string[] = [];
@@ -246,7 +246,7 @@ async function tryRanks(store: Store) {
 	await put(full, who(30), 999);
 	same(await has(), [...Array(TAPES).fill(true), false], 'getting better among the first pushes nobody out');
 	const crowd = Array.from({ length: 60 }, (_, n) => put(full, who(100 + n), 3000 + (n % 7)));
-	const places = (await Promise.all(crowd)).map(j => (j === 'copied' ? j : j.total));
+	const places = (await Promise.all(crowd)).map(j => (typeof j === 'string' ? j : j.total));
 	same(places.toSorted(), Array.from({ length: 60 }, (_, n) => 52 + n).toSorted(), 'sixty at once are all counted');
 	const { rows, total } = await store.board(full, 100);
 	same([rows.length, total], [100, 111], 'a board shows the first hundred of them');
@@ -1110,7 +1110,7 @@ async function tryPostgres(make: Make, stage: string, query: Query) {
 		await store.judge({ ...copy, id: who(400) });
 		const copies = [1, 2, 3, 4].map(i => store.judge({ ...copy, id: who(400 + i) }));
 		const [, ...said] = await Promise.all([store.forget(who(400)), ...copies]);
-		odd.push(...said.filter(j => j !== 'copied' && !(j.rank > 0 && j.best === 900)));
+		odd.push(...said.filter(j => j !== 'copied' && j !== 'out' && !(j.rank > 0 && j.best === 900)));
 		await Promise.all([1, 2, 3, 4].map(i => store.forget(who(400 + i))));
 	}
 	same(odd, [], 'and are told that it is copied, or where they are with it');

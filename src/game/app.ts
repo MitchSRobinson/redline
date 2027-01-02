@@ -31,6 +31,7 @@ import {
 	askFirst,
 	backFrom,
 	changed,
+	hasRoom,
 	keepTrip,
 	news,
 	open as openAccount,
@@ -810,6 +811,7 @@ export class App implements Actions, Host {
 	/** From here to Google: by another page, so what there is of this one is kept for when they are back. */
 	async signIn(): Promise<string> {
 		if (!settings.online) return 'Turn ONLINE on first.';
+		if (!hasRoom()) return 'This browser has no room left to remember you.';
 		this.menu.busy = this.leaving = true;
 		const choice = ++this.choice;
 		const how = await askFirst();
@@ -826,19 +828,24 @@ export class App implements Actions, Host {
 		}
 		this.leaving = this.menu.busy = false;
 		if (how === 'name') this.menu.askName();
+		// it heard of that while it was busy
+		if (how === 'in') this.menu.renewed();
 		return how === 'away' ? 'No connection. Try again.' : how === 'busy' ? 'Too many tries. Try again later.' : '';
 	}
 
 	async signOut(): Promise<string> {
 		this.menu.busy = true;
-		const done = await signOut();
+		const how = await signOut();
 		this.menu.busy = false;
-		if (!done) return 'No connection. You are still signed in.';
+		if (how === 'away') return 'No connection. You are still signed in.';
 		// what was run here is not theirs who play next
 		this.result = undefined;
 		this.toMenu();
 		this.menu.goTo({ at: 'title' });
 		this.openSettings([SIGN_IN]);
+		if (how === 'deleted') return 'Your account has been deleted, and ONLINE is off.';
+		if (how === 'full') return 'You are signed out, but your times are still here: there is no room to put them away.';
+		if (how === 'guest') return 'You are signed out. Your times never got to the account, so they stay here.';
 		return 'You are signed out. Your times wait here until you are back.';
 	}
 

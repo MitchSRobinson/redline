@@ -34,6 +34,16 @@ const PRETEND_PAD = `{
 		}
 	};
 }`;
+/** What the game does a minute after a change, it does after a second. */
+const HURRY = `{
+	const { setTimeout } = window;
+	window.setTimeout = (what, ms, ...more) => setTimeout(what, ms === 60000 ? 1000 : ms, ...more);
+}`;
+/** Whoever comes back from Google finds that the server does not say who they are. */
+const UNHEARD = `if (location.hash.startsWith('#signin')) {
+	const { fetch } = window;
+	window.fetch = (what, how) => (String(what).endsWith('/api/me') ? Promise.reject(new TypeError()) : fetch(what, how));
+}`;
 let visitors = 0;
 
 /** A browser of its own, at an address of its own, as the server counts how much comes from each. */
@@ -42,7 +52,7 @@ async function openGame(site, options = {}) {
 	const { send, run, until, tap, tapOn } = page;
 	await send('Network.enable');
 	await send('Network.setExtraHTTPHeaders', { headers: { 'x-real-ip': `10.0.0.${++visitors}` } });
-	await send('Page.addScriptToEvaluateOnNewDocument', { source: PRETEND_PAD });
+	await send('Page.addScriptToEvaluateOnNewDocument', { source: HURRY + PRETEND_PAD });
 	/** Who they are at Google: see visit() in google.ts. Null while they have not decided yet. */
 	const google = { who: null };
 	await standIn(page, () => google.who);
@@ -109,6 +119,8 @@ async function openGame(site, options = {}) {
 		async settings() {
 			await run('redline.app.openSettings()');
 			await at('settings');
+			// the keys are those of the menu from the next picture on
+			await run('redline.frames(2)');
 		},
 		/** To Google and back, as this person, from the row in the settings. */
 		async signIn(sub) {
@@ -289,6 +301,9 @@ async function browsers(site) {
 	await a.tap('Enter');
 	await a.note('You are OLD HAND');
 	const { id } = await a.who();
+	a.asked.length = 0;
+	await sleep(1500);
+	same(a.asked, [], 'and who has just signed in is not asked about again');
 
 	await b.open();
 	await b.begin();
@@ -309,12 +324,20 @@ async function browsers(site) {
 		'its settings, and what was finished in either',
 	);
 	await b.run(`redline.settings.ghost = 'best'; redline.app.settingsChanged()`);
-	await b.run(`redline.app.play(redline.levels.indexOf('under'))`);
-	await b.wait(`redline.app.mode === 'play'`);
+	const race = async () => {
+		await b.run(`redline.app.toMenu(); redline.app.play(redline.levels.indexOf('under'))`);
+		await b.wait(`redline.app.mode === 'play'`);
+	};
+	await b.run(`window.real = fetch;
+		window.fetch = (what, how) => what.includes('/api/tape')
+			? Promise.resolve(Response.json({ error: 'busy' }, { status: 429 })) : real(what, how)`);
+	await race();
+	await b.run('window.fetch = real');
+	await race();
 	same(
 		await b.run('[redline.app.rival.name, redline.app.rival.ms]'),
 		['BEST', under],
-		'a best run from elsewhere can be raced',
+		'a best run from elsewhere can be raced, also if there was no answer the first time',
 	);
 	ok(await b.run(`!!localStorage['redline.tape.under']`), 'and is kept');
 
@@ -418,6 +441,110 @@ async function browsers(site) {
 	await Promise.all([a.close(), b.close()]);
 }
 
+/** What one browser has not heard of what has been done in another. */
+async function apart(site) {
+	const a = await openGame(site);
+	const b = await openGame(site);
+	const signIn = async (page, name) => {
+		await page.run('redline.app.toMenu(); redline.settings.online = true; redline.app.settingsChanged()');
+		await page.settings();
+		await page.signIn('apart');
+		if (name) {
+			await page.at('naming');
+			await page.type(name);
+		}
+		await page.note('You are APART');
+		return (await page.who()).id;
+	};
+	const leave = async page => {
+		await page.choose('DELETE ACCOUNT');
+		await page.tap('Enter');
+		await page.note('off every board');
+	};
+	const sent = (page, level) => page.run(`JSON.parse(localStorage['redline.records']).${level}?.sent ?? false`);
+	/** Who is on a board beside those who are there from the start: see shared.ts. */
+	const ours = async (page, board) =>
+		(await onBoard(page, board)).map(r => r[0]).filter(id => !/^(.)\1{15}$|^0{13}/.test(id));
+	for (const page of [a, b]) {
+		await page.open();
+		await page.begin();
+	}
+	await a.play('run');
+	const id = await signIn(a, 'apart');
+	same(await signIn(b), id, 'one account in two browsers');
+
+	// the game has forgotten who is here, and the browser still has the cookie
+	await a.run('window.old = true; localStorage.clear(); location.reload()');
+	await a.loaded();
+	await a.begin();
+	await a.play('under');
+	const guest = await a.who();
+	same(
+		[guest.id !== id, await ours(a, 'under')],
+		[true, [guest.id]],
+		'whoever the game takes for a guest is one, whatever the cookie says',
+	);
+	await a.run('redline.app.toMenu()');
+	await a.settings();
+	await a.choose('FORGET ME');
+	await a.tap('Enter');
+	await a.note('off every board');
+	await b.play('hurdle');
+	same(
+		[await ours(a, 'under'), await ours(b, 'hurdle'), (await b.who()).account],
+		[[], [id], 'in'],
+		'and FORGET ME does not end an account that they have not heard of',
+	);
+	same(await signIn(a), id, 'which they can sign in to');
+
+	// deleted in one, while the other has a run open
+	await leave(a);
+	await b.run(`Object.defineProperties(navigator, { canShare: { value: undefined },
+		clipboard: { value: { writeText: async text => (window.copied = text) } } })`);
+	await b.choose('SHARE');
+	await b.wait(`document.querySelector('.standing').textContent.includes('YOUR ACCOUNT HAS BEEN DELETED')`);
+	same(
+		[await b.who(), await b.run('[redline.settings.online, !!window.copied]'), await ours(b, 'hurdle')],
+		[null, [false, false], []],
+		'an account that has been deleted elsewhere shares nothing, and the browser says what has happened',
+	);
+	same([await sent(b, 'run'), await sent(b, 'hurdle')], [false, false], 'its times are still there, and on no board');
+	const second = await signIn(b, 'apart');
+	await b.wait(`JSON.parse(localStorage['redline.records']).hurdle.sent`, 'that the times are sent again');
+	same([second !== id, await ours(b, 'hurdle')], [true, [second]], 'another account has them on the boards again');
+
+	// the same, with what is theirs put away
+	await b.choose('SIGN OUT');
+	await b.note('signed out');
+	await signIn(a);
+	await leave(a);
+	const third = await signIn(b, 'apart');
+	await b.wait(`JSON.parse(localStorage['redline.records']).hurdle?.sent`, 'what was put away');
+	same(
+		[await ours(b, 'hurdle'), await b.run(`!!localStorage['redline.tape.hurdle']`)],
+		[[third], true],
+		'and so has one that was made while they were signed out',
+	);
+
+	// and with the next run
+	await signIn(a);
+	await leave(a);
+	await b.play('wire');
+	await b.wait(`document.querySelector('.standing').textContent.includes('YOUR ACCOUNT HAS BEEN DELETED')`);
+	same([await b.who(), await ours(b, 'wire')], [null, []], 'a run is not put on a board for nobody either');
+
+	// and on the way out, if there is something to tell the server
+	await signIn(b, 'apart');
+	await signIn(a);
+	await leave(a);
+	await b.run('redline.settings.music = 0.1; redline.app.settingsChanged()');
+	await b.choose('SIGN OUT');
+	await b.note('Your account has been deleted');
+	same([await b.who(), (await b.rows()).includes(SIGN_IN)], [null, true], 'nor does SIGN OUT need an account');
+	for (const p of [a, b]) p.noErrors('one browser without the other');
+	await Promise.all([a.close(), b.close()]);
+}
+
 /** No connection, ONLINE off, and another tab. */
 async function troubles(site) {
 	const page = await openGame(site);
@@ -514,6 +641,60 @@ async function troubles(site) {
 	await page.signIn('troubles');
 	await wait(`JSON.parse(localStorage['redline.records']).under?.sent`, 'that it is sent after all');
 	ok(true, 'until they sign in again, and then it is sent');
+
+	// no room
+	const room = most =>
+		run(`{
+		const { setItem } = Storage.prototype;
+		window.roomy ??= setItem;
+		Storage.prototype.setItem = ${
+			most
+				? `function (key, text) {
+			if (${most}) throw new DOMException('full', 'QuotaExceededError');
+			roomy.call(this, key, text);
+		}`
+				: 'roomy'
+		};
+	}`);
+	await room(`key.startsWith('redline.away.')`);
+	await choose('SIGN OUT');
+	await note('no room to put them away');
+	same(
+		[(await page.who()).account, (await page.kept('redline')).finished.length],
+		['out', 2],
+		'without room to put anything away it stays where it is',
+	);
+	await room('text.length > 2000');
+	page.asked.length = 0;
+	await choose(SIGN_IN);
+	await note('no room left');
+	same(
+		[page.asked, await run('location.pathname + redline.app.menu.busy')],
+		[[], '/settingsfalse'],
+		'and nobody is sent to Google whom this browser could not remember',
+	);
+	await room('');
+
+	// signed out again before the server has answered
+	const fresh = await openGame(site);
+	await fresh.open();
+	await fresh.begin();
+	const ran = await fresh.play('hurdle');
+	await fresh.run('redline.app.toMenu()');
+	await fresh.settings();
+	const before = await fresh.who();
+	await fresh.send('Page.addScriptToEvaluateOnNewDocument', { source: UNHEARD });
+	await fresh.signIn('troubles');
+	await fresh.wait(`JSON.parse(localStorage['redline.runner']).account === 'joining'`, 'who is signing in');
+	await fresh.choose('SIGN OUT');
+	await fresh.note('so they stay here');
+	same(
+		[await fresh.who(), (await fresh.kept('redline.records')).hurdle.ms],
+		[{ ...before, met: true }, ran],
+		'whoever signs out before the server has heard of them is the guest they were, with their times',
+	);
+	fresh.noErrors('no answer');
+	await fresh.close();
 	page.noErrors('troubles');
 	await page.close();
 }
@@ -564,6 +745,10 @@ async function hands(site) {
 /** Where there are no accounts, all is as it was. */
 async function without(site) {
 	const page = await openGame(site);
+	// there were some once
+	const called = { called: 'RUNNER 0000', token: '12'.repeat(32), id: 'ab'.repeat(8) };
+	const source = `if (!localStorage['redline.runner']) localStorage['redline.runner'] = '${JSON.stringify(called)}'`;
+	await page.send('Page.addScriptToEvaluateOnNewDocument', { source });
 	await page.open();
 	await page.begin();
 	await page.play('run');
@@ -578,6 +763,13 @@ async function without(site) {
 		[['NAME', 'FORGET ME'], true, []],
 		'without accounts guests choose a name as before, and nobody hears of Google',
 	);
+	await page.run('redline.app.toMenu()');
+	await page.settings();
+	same(
+		[await page.run(`document.querySelector('.row input').value`), (await onBoard(page, 'run'))[0][1]],
+		['NOBODY', 'NOBODY'],
+		'also where somebody has been called something else by a server that had them',
+	);
 	page.noErrors('without accounts');
 	await page.close();
 }
@@ -588,7 +780,7 @@ const limit = setTimeout(() => {
 	process.exit(1);
 }, 150000);
 const only = process.argv[2];
-const parts = [browsers, trips, troubles, hands, without].filter(p => !only || p.name === only);
+const parts = [browsers, apart, trips, troubles, hands, without].filter(p => !only || p.name === only);
 const player = async () => {
 	for (let part; (part = parts.shift());) {
 		// boards of its own: the autopilot's runs are all alike, and nobody can send what somebody else has sent

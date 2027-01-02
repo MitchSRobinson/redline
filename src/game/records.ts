@@ -114,11 +114,18 @@ function write(board: string, all: Record<string, RecordOf>, proof: Tapes) {
 
 /**
  * What the boards have of somebody who is signed in. What was run in another browser is a record here as well, without a
- * tape. What was run here and is better stays, and is sent if it has not been.
+ * tape. What was run here and is better stays, and is sent if it has not been. `all` is for somebody who has just signed in:
+ * what they have here may be from before they deleted another account, and then the server does not know of it any more.
  */
-export function adoptBests(bests: Account['bests']) {
+export function adoptBests(bests: Account['bests'], all: boolean) {
 	const kept = save.enabled ? read() : {};
 	let changed = false;
+	for (const [board, mine] of Object.entries(all ? records : {})) {
+		if (!mine.sent || bests.some(b => b.board === board && b.ms <= mine.ms) || !tapesOf(board)) continue;
+		delete mine.sent;
+		if (kept[board]?.ms === mine.ms) kept[board] = mine;
+		changed = true;
+	}
 	for (const { board, rev, ms, splits, tape } of bests) {
 		if (rev !== revOfBoard(board)) continue;
 		const mine = record(board);

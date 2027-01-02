@@ -82,7 +82,7 @@ The server makes its tables by itself. A free database sleeps when nobody asks i
 
 ### Accounts
 
-They are on where the settings `GOOGLE_ID` and `GOOGLE_SECRET` are, of a web client at Google, and the address is one that Google knows: see `server/google.ts`. The pages have to be built with the two settings. Without them guests choose a name as they please. To try it at home, put both into `.env.local`, which git ignores, and start `tools/play` at http://localhost:8060. The checks have a Google of their own and need neither.
+They are on where the settings `GOOGLE_ID` and `GOOGLE_SECRET` are, of a web client at Google, and the address is one that Google knows: see `server/google.ts`. The pages have to be built with the two settings. Without them guests choose a name as they please. To try it at home, put both into `.env.local`, which git ignores, start `tools/play` and open http://localhost:8060, as Google knows no other address here. The checks have a Google of their own and need neither.
 
 Typeface: Barlow Condensed, SIL Open Font License (`public/fonts/OFL.txt`).
 

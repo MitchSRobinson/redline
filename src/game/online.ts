@@ -101,7 +101,7 @@ async function answerTo<T>(path: string, body?: object): Promise<T | Refusal | n
 }
 
 export const refused = (a: unknown): a is Refusal => typeof a === 'object' && a !== null && 'error' in a;
-const about = (board: string, more: Record<string, string | number> = {}) =>
+const asking = (board: string, more: Record<string, string | number> = {}) =>
 	new URLSearchParams({ b: board, rev: revOfBoard(board), ...more } as Record<string, string>).toString();
 
 /** Who this browser is to the server. Made up the first time it is needed, and only once if two runs are sent at once. */
@@ -145,6 +145,16 @@ export async function newRunner(): Promise<Runner> {
 	return { token, id: hex(new Uint8Array(hash)).slice(0, 16) };
 }
 
+/**
+ * What the server has to know of this browser beside its token. A cookie may be there that the game knows nothing of, or be
+ * somebody else's by now. So it only counts while the server has not taken the token yet.
+ */
+const about = ({ account }: Runner): Pick<RunSent, 'alone' | 'known'> => {
+	if (!accounts) return {};
+	const known = account === 'in' || account === 'out';
+	return { ...(account !== 'joining' && { alone: true }), ...(known && { known }) };
+};
+
 /** Who this browser is, if that is known. */
 export const who = (): Runner | null => keptRunner() ?? runner;
 
@@ -163,10 +173,15 @@ export const accounts = (document.documentElement.dataset.accounts ?? '')
 	.split(' ')
 	.some(site => site !== '' && `${location.origin}:`.startsWith(`${site}:`));
 
-/** The server has said what somebody is called. */
+/** The server has said what somebody is called. Without accounts that only matters to those who have met some. */
 function called({ id, name }: { id: string; name: string }) {
 	const now = who();
-	if (accounts && now && (now.id !== id || now.called !== name)) become({ ...now, id, called: name });
+	if (!now || !(accounts || now.called) || (now.id === id && now.called === name)) return;
+	// until the token is taken they may turn out to be the guest they were
+	if (accounts && now.account === 'joining') return;
+	// a guest who is somebody else to the server is part of an account, and the answer that said so got lost
+	const { account = accounts && now.id !== id ? 'out' : undefined } = now;
+	become({ ...now, id, called: name, ...(account && { account }) });
 }
 
 function keepRunner() {
@@ -191,16 +206,19 @@ export function myId(): string {
 	return who()?.id ?? '';
 }
 
-/** The name on the boards. */
-export const myName = () =>
-	who()?.called || settings.name || (myId() ? `RUNNER ${myId().slice(0, 4).toUpperCase()}` : 'RUNNER');
+/** The name on the boards. Where there are no accounts now, guests choose theirs again. */
+export const myName = () => {
+	const { called = '', account } = who() ?? {};
+	const code = myId() ? `RUNNER ${myId().slice(0, 4).toUpperCase()}` : 'RUNNER';
+	return ((accounts || account) && called) || settings.name || code;
+};
 
 /** The first 100 of a board, or null if it cannot be had. */
 export async function boardOf(board: string, fresh = false): Promise<Standings | null> {
 	if (!settings.online) return null;
 	const known = boards.get(board);
 	if (known && !fresh && performance.now() - known.at < KEEP * 1000) return known.board;
-	const got = ask<Board>(`board?${about(board)}`).then(a => (a && !refused(a) ? withMe(board, a) : null));
+	const got = ask<Board>(`board?${asking(board)}`).then(a => (a && !refused(a) ? withMe(board, a) : null));
 	boards.set(board, { at: performance.now(), board: got });
 	void got.then(b => b ?? boards.delete(board));
 	return got;
@@ -233,21 +251,23 @@ function withMe(board: string, { total, rows: all }: Board): Standings {
 /** Where this runner stands on a board. rank is 0 if they do not. Null if it cannot be had. */
 export async function rankOn(board: string): Promise<Rank | null> {
 	if (!myId()) return null;
-	const a = await ask<Rank>(`rank?${about(board, { p: myId() })}`);
+	const a = await ask<Rank>(`rank?${asking(board, { p: myId() })}`);
 	return a && !refused(a) ? a : null;
 }
 
 /** The tapes behind a row of a board, one per level. */
 export async function tapesBehind(board: string, row: Row): Promise<Uint8Array[] | null> {
 	if (!row.tape) return null;
-	const a = await ask<TapeSent>(`tape?${about(board, { p: row.id, ms: row.ms })}`);
+	const a = await ask<TapeSent>(`tape?${asking(board, { p: row.id, ms: row.ms })}`);
 	return a && !refused(a) ? a.tapes.map(fromText) : null;
 }
 
 /** The same for the player's own best run. `none`: the board has them no longer. */
 export async function myTapes(board: string, ms: number): Promise<Uint8Array[] | 'none' | null> {
-	const a = await ask<TapeSent>(`tape?${about(board, { p: myId(), ms })}`);
-	return a && (refused(a) ? 'none' : a.tapes.map(fromText));
+	const a = await ask<TapeSent>(`tape?${asking(board, { p: myId(), ms })}`);
+	// anything else may be over the next time
+	if (refused(a)) return a.error === 'invalid' ? 'none' : null;
+	return a && a.tapes.map(fromText);
 }
 
 /** Any number of runs may be on their way, from all the tabs, but none while a runner is being forgotten. */
@@ -270,13 +290,15 @@ async function deliver(board: string): Promise<Standing> {
 	const best = record(board);
 	const tapes = tapesOf(board);
 	if (!best || !tapes || best.sent) return { state: 'slower' };
-	const { token } = await me();
+	const runner = await me();
+	const { token } = runner;
 	// whoever this browser cannot remember could never be taken off the boards again
 	if (!stored) return { state: 'off' };
-	const run: RunSent = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText) };
-	const a = await ask<RunJudged>('run', run);
+	const run = { token, name: settings.name, board, rev: best.rev, tapes: tapes.map(toText), ...about(runner) };
+	const a = await ask<RunJudged>('run', run satisfies RunSent);
 	if (await tooLate(token)) return { state: 'off' };
 	if (!a) return { state: 'waiting' };
+	if (await isOver(a)) return { state: settings.online ? 'waiting' : 'off' };
 	if (refused(a)) {
 		// these will not change by asking again
 		if (a.error === 'invalid' || a.error === 'copied') markSent(board, best.ms);
@@ -287,17 +309,31 @@ async function deliver(board: string): Promise<Standing> {
 	mine.set(board, { judged: a, splits: best.splits, at: performance.now() });
 	boards.delete(board);
 	for (const act of sent) act();
-	return { state: 'judged', judged: a, first: !runner?.met };
+	return { state: 'judged', judged: a, first: !who()?.met };
 }
 
 /** Told when the server has judged a run. */
 export const sent: (() => void)[] = [];
 
+/** Told when the server takes nothing any more, as whoever was signed in is not, and the token is no account's either. */
+export const over: (() => Promise<void>)[] = [];
+async function isOver(a: unknown): Promise<boolean> {
+	if (!refused(a) || a.error !== 'out') return false;
+	for (const act of over) await act();
+	return true;
+}
+
 /** They were forgotten in another tab, while something of theirs was on its way: then that has to go as well. */
 async function tooLate(token: string): Promise<boolean> {
 	if (!forgotten()) return false;
-	await ask('forget', { token } satisfies ForgetSent);
+	await forgetToken(token);
 	return true;
+}
+
+/** Whoever this token is, and nobody else who is signed in here. False if there was no answer. */
+export async function forgetToken(token: string): Promise<boolean> {
+	const a = await ask('forget', { token, alone: true } satisfies ForgetSent);
+	return !!a && !refused(a);
 }
 
 /** Why a run has no link. silent: the player wants nothing sent. waiting: no connection. */
@@ -309,13 +345,15 @@ export const share = (run: Pick<RunSent, 'board' | 'rev'> & { tapes: readonly Ui
 		catchUp();
 		if (!settings.online) return { error: 'silent' };
 		if (!save.enabled) return { error: 'off' };
-		const { token } = await me();
+		const runner = await me();
+		const { token } = runner;
 		// as with the boards: it could never be taken back
 		if (!stored) return { error: 'off' };
 		const { board, rev, tapes } = run;
-		const sent: RunSent = { token, name: settings.name, board, rev, tapes: tapes.map(toText) };
-		const a = await ask<RunShared>('share', sent);
+		const sent = { token, name: settings.name, board, rev, tapes: tapes.map(toText), ...about(runner) };
+		const a = await ask<RunShared>('share', sent satisfies RunSent);
 		if (await tooLate(token)) return { error: 'silent' };
+		if (await isOver(a)) return { error: settings.online ? 'waiting' : 'silent' };
 		if (a && !refused(a)) called(a);
 		return a ?? { error: 'waiting' };
 	});
@@ -334,7 +372,7 @@ export async function sendAll() {
  */
 export async function rename(name: string): Promise<NameKept | Refusal | null> {
 	const { token, account } = await me();
-	if (account) {
+	if (accounts && account) {
 		const a = await ask<NameKept>('name', { name } satisfies NameSent);
 		if (a && !refused(a)) {
 			called(a);
@@ -346,6 +384,7 @@ export async function rename(name: string): Promise<NameKept | Refusal | null> {
 	if (refused(a) && a.error === 'name') return a;
 	settings.name = name;
 	boards.clear();
+	if (a && !refused(a)) called(a);
 	return a;
 }
 
@@ -366,11 +405,9 @@ export async function farewell<T>(what: () => Promise<T>): Promise<T> {
  */
 export const forgetMe = () =>
 	farewell(async (): Promise<'done' | 'out' | 'away'> => {
-		const { token, account } = await me();
-		const sent: ForgetSent = { token };
-		let a = await ask<object>('forget', sent);
-		// the session has ended. The token is of the account all the same, and now it counts
-		if (refused(a) && a.error === 'out' && (account === 'in' || account === 'out')) a = await ask('forget', sent);
+		const runner = await me();
+		const { alone } = about(runner);
+		const a = await ask<object>('forget', { token: runner.token, alone } satisfies ForgetSent);
 		if (refused(a) && a.error === 'out') return 'out';
 		if (!a || refused(a)) return 'away';
 		gone();
@@ -384,9 +421,9 @@ export function gone() {
 	mine.clear();
 	forgetSent();
 	boards.clear();
+	// saved before any other tab may send again
+	swapSettings('', { ...settings, online: false, name: '' });
 	try {
-		// saved before any other tab may send again
-		swapSettings('', { ...settings, online: false, name: '' });
 		localStorage.removeItem(KEY);
 	} catch {
 		// it was for this visit only

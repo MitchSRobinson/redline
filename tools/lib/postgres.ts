@@ -23,6 +23,8 @@ interface Late {
 export async function openPostgres() {
 	const db = await PGlite.create();
 	const late: Late[] = [];
+	/** How many answers from now one gets lost, although all is done. Less than 0: none. */
+	const lost = { in: -1 };
 	/** The questions so far, each with what it asked first. */
 	const asked: string[] = [];
 	const web = http.createServer(async (request, response) => {
@@ -43,6 +45,7 @@ export async function openPostgres() {
 			const all = JSON.stringify(queries);
 			const at = late.findIndex(l => all.includes(l.words) && all.includes(l.about));
 			if (at >= 0) await new Promise(done => setTimeout(done, late.splice(at, 1)[0].ms));
+			if (lost.in >= 0 && lost.in-- === 0) return void response.destroy();
 			answer(200, { results });
 		} catch (e) {
 			const { message, code } = e as { message: string; code?: string };
@@ -54,6 +57,7 @@ export async function openPostgres() {
 		url: urlAt(web),
 		db,
 		late,
+		lost,
 		asked,
 		async close() {
 			web.closeAllConnections();

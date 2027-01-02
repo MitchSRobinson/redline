@@ -119,8 +119,9 @@ export class MemoryStore implements Store {
 		return this.signedIn(session) || this.guests.get(id) || own || '';
 	}
 
-	/** Whose run it is. */
-	private whoIs = (id: string, session = '') => this.owners.get(this.accountOf(id, session))?.id ?? id;
+	/** Whose run it is. '' if they think that they have an account and it is gone. */
+	private whoIs = ({ id, session, known }: { id: string; session?: string; known?: boolean }) =>
+		this.owners.get(this.accountOf(id, session))?.id ?? (session || known ? '' : id);
 
 	private bytes = (id = '') =>
 		[...this.given.values()].reduce((n, r) => n + (!id || r.id === id ? sizeOf(r.tapes) : 0), 0);
@@ -134,17 +135,10 @@ export class MemoryStore implements Store {
 		return [...(this.boards.get(on)?.runners ?? [])].sort(([, a], [, b]) => a.ms - b.ms || a.seq - b.seq);
 	}
 
-	async judge({
-		on,
-		id: guest,
-		session,
-		ms,
-		run,
-		tapes,
-		splits,
-		name,
-	}: Judging): Promise<(Judged & Called) | 'copied'> {
-		const id = this.whoIs(guest, session);
+	async judge(judging: Judging): Promise<(Judged & Called) | 'copied' | 'out'> {
+		const { on, ms, run, tapes, splits, name } = judging;
+		const id = this.whoIs(judging);
+		if (!id) return 'out';
 		let board = this.boards.get(on);
 		if (!board) this.boards.set(on, (board = { seq: 0, runners: new Map(), sent: new Map() }));
 		if (this.copied(on, run, id)) return 'copied';
@@ -187,13 +181,17 @@ export class MemoryStore implements Store {
 	async rename(id: string, name: string, free = true) {
 		const taken = [...this.owners.values()].some(o => o.id === id || o.name === name);
 		if (this.names.has(id) && !taken && (free || !name)) this.tell(this.put(id, name));
-		const who = this.whoIs(id);
+		const who = this.whoIs({ id });
 		return this.names.has(who) || this.ownerOf(who) ? { id: who, name: this.nameOf(who) } : null;
 	}
 
+	/** Never the one that the token belongs to, if they are signed in: that may be somebody else's. */
+	private accountToEnd = (id: string, session = '') => (session ? this.signedIn(session) : this.accountOf(id));
+
 	/** The runner, everyone who is part of their account, and the guest who asks if they are no part of another. */
 	private everyone(id: string, session?: string): string[] {
-		const account = this.accountOf(id, session);
+		const account = this.accountToEnd(id, session);
+		if (session && !account) return [];
 		const guests = [...this.guests].filter(([, a]) => a === account).map(([guest]) => guest);
 		const all = [this.owners.get(account)?.id, ...guests, (this.guests.get(id) ?? account) === account && id];
 		return [...new Set(all.filter(who => !!who))] as string[];
@@ -201,13 +199,15 @@ export class MemoryStore implements Store {
 
 	async traces(id: string, session?: string) {
 		const all = [...new Set([id, ...this.everyone(id, session)])];
-		return { boards: all.flatMap(this.boardsOf), codes: all.flatMap(this.linksOf) };
+		const gone = all.filter(who => this.names.has(who));
+		return { boards: all.flatMap(this.boardsOf), codes: all.flatMap(this.linksOf), gone };
 	}
 
 	async forget(id: string, session?: string) {
 		const all = await this.traces(id, session);
 		const gone = this.everyone(id, session);
-		const account = this.accountOf(id, session);
+		const account = this.accountToEnd(id, session);
+		if (session && !account) return false;
 		for (const who of gone) {
 			this.names.delete(who);
 			for (const { runners, sent } of this.boards.values()) {
@@ -217,14 +217,17 @@ export class MemoryStore implements Store {
 			for (const code of this.linksOf(who)) this.given.delete(code);
 			this.guests.delete(who);
 		}
+		if (account) this.claim(account);
 		this.owners.delete(account);
 		for (const [session, s] of this.sessions) if (s.account === account) this.sessions.delete(session);
 		this.tell({ ...all, gone });
+		return true;
 	}
 
 	async share(run: Judging, code: string) {
 		const { on, name } = run;
-		const id = this.whoIs(run.id, run.session);
+		const id = this.whoIs(run);
+		if (!id) return 'out';
 		if (this.copied(on, run.run, id)) return 'copied';
 		const before = this.linksOf(id).find(c => this.given.get(c)?.on === on && this.given.get(c)?.run === run.run);
 		if (!before && this.bytes() + sizeOf(run.tapes) > this.room) return 'full';
@@ -241,7 +244,7 @@ export class MemoryStore implements Store {
 	async shared(code: string) {
 		const kept = this.given.get(code);
 		if (!kept) return null;
-		const { run, session, ...rest } = kept;
+		const { run, session, known, ...rest } = kept;
 		return { ...rest, name: this.nameOf(rest.id) };
 	}
 
@@ -303,7 +306,8 @@ export class MemoryStore implements Store {
 	/** What is kept for an account, with what has come along. */
 	private mine(account: string, id: string, progress: Asking['progress']): Mine {
 		const owner = this.owners.get(account)!;
-		const theirs = (this.guests.get(id) ?? account) !== account;
+		const other = this.guests.get(id) ?? account;
+		const theirs = other === account ? '' : this.owners.get(other)!.google;
 		if (progress && !theirs) {
 			const { finished, opened, allOpen, at, settings } = owner.progress;
 			const both = (a: string[], b: string[]) => [...new Set([...a, ...b])].sort();
@@ -316,7 +320,7 @@ export class MemoryStore implements Store {
 				...(newer ? { settings: { ...settings, ...progress.settings } } : settings && { settings }),
 			};
 		}
-		const { id: runner, name } = owner;
+		const { id: runner, name, google } = owner;
 		const bests = [...this.boards]
 			.filter(([, b]) => b.runners.has(runner))
 			.sort(([a], [b]) => (a < b ? -1 : 1))
@@ -324,7 +328,7 @@ export class MemoryStore implements Store {
 				const { ms, splits, tapes } = runners.get(runner)!;
 				return { on, ms, splits, tape: tapes !== null };
 			});
-		return { id: runner, name, progress: owner.progress, bests, theirs, renew: false };
+		return { id: runner, name, google, progress: owner.progress, bests, theirs, renew: false };
 	}
 
 	private take(account: string, id: string) {
@@ -359,7 +363,7 @@ export class MemoryStore implements Store {
 		return this.mine(account, id, progress);
 	}
 
-	/** Nobody else is called so any more. */
+	/** Nobody else is called so any more, also once the account is not either. */
 	private claim(account: string) {
 		const { id, name } = this.owners.get(account)!;
 		for (const [who, called] of [...this.names]) if (who === id || called === name) this.tell(this.put(who, ''));
@@ -370,6 +374,7 @@ export class MemoryStore implements Store {
 		const owner = this.owners.get(account);
 		if (!owner) return null;
 		if ([...this.owners.values()].some(o => o !== owner && o.name === name)) return 'taken';
+		this.claim(account);
 		owner.name = name;
 		this.claim(account);
 		return { id: owner.id, name };

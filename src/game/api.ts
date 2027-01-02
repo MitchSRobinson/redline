@@ -19,6 +19,13 @@ export interface RunSent {
 	rev: string;
 	/** One tape in base64, or five for a series. */
 	tapes: string[];
+	/**
+	 * The browser knows of nobody who is signed in, or has made its token a part of their account: so the token says whose
+	 * run it is, and a cookie does not count. Otherwise the cookie comes first.
+	 */
+	alone?: boolean;
+	/** The token is part of an account, as far as the browser knows. If it is not any more, the answer is `out`. */
+	known?: boolean;
 }
 
 export interface RunJudged {
@@ -86,6 +93,8 @@ export interface NameKept {
  */
 export interface ForgetSent {
 	token?: string;
+	/** As in RunSent. */
+	alone?: boolean;
 }
 
 /**
@@ -180,12 +189,14 @@ export interface Account {
 	/** Who they are on the boards. */
 	id: string;
 	name: string;
+	/** What a browser files their things under. It is always the same for a person, whatever account they make. */
+	key: string;
 	/** What is kept, with what has just been sent. */
 	progress: Progress & { settings?: Personal };
 	/** Their best on every board as it is now. */
 	bests: { board: string; rev: string; ms: number; splits?: number[]; /** It can be raced. */ tape: boolean }[];
-	/** The token that was sent belongs to another account. Nothing has become of it, or of the progress that came along. */
-	theirs?: true;
+	/** The key of another account, if the token is part of that. Nothing has become of it, or of the progress with it. */
+	theirs?: string;
 }
 
 /** POST /api/out: {} signs this browser out, or ends a sign-in that has no name yet. The answer is {}. */

@@ -75,6 +75,10 @@ export function sessionOf(request: Request, here: Here | null): string {
 	return hash(session);
 }
 
+/** The same for something that comes with a token. The browser may know better than its cookie whose that is. */
+export const sessionFor = (body: Record<string, unknown>, request: Request, here: Here | null) =>
+	body.alone === true ? '' : sessionOf(request, here);
+
 /** Somebody new who has been at Google: a hash of who they are there. '' if not, or if that was too long ago. */
 function newcomer(request: Request, here: Here): string {
 	const [person = '', until = ''] = read(here, request, 'new').split(' ');
@@ -163,12 +167,19 @@ function progressFor(sent: unknown): Asking['progress'] {
 	};
 }
 
-function accountFrom({ id, name, progress, bests, theirs }: Mine): Account {
+/**
+ * What a browser files things under that are somebody's. It is the same for the same person, also if they delete their
+ * account and make another, and says nothing about them.
+ */
+const keyOf = (google: string) => hash(`kept for ${google}`).slice(0, 16);
+
+function accountFrom({ id, name, google, progress, bests, theirs }: Mine): Account {
 	const now = bests.flatMap(({ on, ms, splits, tape }) => {
 		const found = boardAt(on);
 		return found ? [{ ...found, ms, ...(splits.length > 0 && { splits }), tape }] : [];
 	});
-	return { state: 'in', id, name, progress, bests: now, ...(theirs && { theirs }) };
+	const key = keyOf(google);
+	return { state: 'in', id, name, key, progress, bests: now, ...(theirs && { theirs: keyOf(theirs) }) };
 }
 
 /** A name that an account can have. */
@@ -219,11 +230,13 @@ export async function out(store: Store, request: Request, _: URL, at: Here | nul
 	const here = ours(request, at);
 	await bodyOf(request, LARGEST);
 	const session = sessionOf(request, here);
-	if (session)
-		await store.out(session).catch(e => {
-			if (!(e instanceof Away)) throw e;
-			console.error(`the database is away, and a session stays in it: ${e.message}`);
-		});
+	try {
+		// an old cookie may come as often as a good one
+		if (session) await count(store, request, 'sync').then(() => store.out(session));
+	} catch (e) {
+		if (!(e instanceof Away || e instanceof Refused)) throw e;
+		console.error(`a session stays in the database: ${e.message}`);
+	}
 	return set(set(json({}), here, 'in', ''), here, 'new', '');
 }
 
@@ -237,9 +250,14 @@ export async function renameAccount(store: Store, request: Request, here: Here, 
 	if (!now) return ended(here);
 	if (now.name === wanted) return json(now);
 	// it is their own doing, wherever they are, so it is counted for them and not for the address
-	if (!(await store.allow(now.id, 'renamed', RENAMES, { minutes: 24 * 60 }))) throw new Refused(429, 'busy');
+	const day = { minutes: 24 * 60 };
+	if (!(await store.allow(now.id, 'renamed', RENAMES, day))) throw new Refused(429, 'busy');
 	const called = await store.call(session, wanted);
-	if (called === 'taken') throw new Refused(409, 'taken');
+	if (called === 'taken') {
+		// they have no other name, so this was none of the five
+		await store.allow(now.id, 'renamed', RENAMES, { ...day, times: -1 });
+		throw new Refused(409, 'taken');
+	}
 	return called ? json(called) : ended(here);
 }
 /** Times a day that an account may choose another name. */

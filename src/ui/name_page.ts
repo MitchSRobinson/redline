@@ -105,8 +105,7 @@ export class NameScreen implements Screen {
 		if (!NAME.test(wanted)) return this.explain(NAME_NOTE);
 		this.busy = true;
 		this.explain('Asking the server.');
-		const how = await join(wanted);
-		this.busy = false;
+		const how = await join(wanted).finally(() => (this.busy = false));
 		// they have gone back meanwhile
 		if (!this.from) return;
 		if (how === 'done') {

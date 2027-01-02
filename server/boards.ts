@@ -44,8 +44,12 @@ if (store) {
 			await new Promise(done => setTimeout(done, AGAIN * 1000));
 			// Something that was being made just then had read the old already, and was only kept after the first time.
 			// And if an answer got lost, the database may have one now
-			const { unsure } = news;
-			tell(unsure ? { gone: [unsure], ...(await store.traces(unsure).catch(() => ({}))) } : news);
+			const { unsure, boards = [], codes = [] } = news;
+			if (!unsure) return tell(news);
+			const found = await store.traces(unsure).catch(() => null);
+			// while it is away, pages cannot be made anew
+			const all = found && { boards: [...boards, ...found.boards], codes: [...codes, ...found.codes] };
+			tell({ gone: [unsure], ...all });
 		});
 	};
 }

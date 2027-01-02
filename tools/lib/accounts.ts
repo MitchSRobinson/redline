@@ -14,7 +14,7 @@ import { type Google, googleFrom } from '../../server/google.ts';
 import { newCode, server } from '../../server/handler.ts';
 import { MemoryStore } from '../../server/memory.ts';
 import { defaultName } from '../../server/names.ts';
-import { BROWSERS, type Judging, PostgresStore, SHARES, type Store, TAPES } from '../../server/store.ts';
+import { BROWSERS, type Judging, PARTS, PostgresStore, SHARES, type Store, TAPES } from '../../server/store.ts';
 import { boardKey } from '../../server/versions.ts';
 import type { Account, MeSent } from '../../src/game/api.ts';
 import { LEVELS, SERIES } from '../../src/levels/index.ts';
@@ -142,6 +142,8 @@ interface Where {
 	handle: Handle;
 	query?: Query;
 	schema: string;
+	/** See postgres.ts. */
+	lost?: { in: number };
 }
 const handleOf = (store: Store, how: Google | null = google) => server(store, how);
 
@@ -183,9 +185,10 @@ async function trySignIn({ store, handle }: Where) {
 	const made = await ann.join(' ann ');
 	same(
 		made.said,
-		{ state: 'in', id: ann.id, name: 'ANN', progress: NOTHING, bests: [] },
+		{ state: 'in', id: ann.id, name: 'ANN', key: made.said.key, progress: NOTHING, bests: [] },
 		'with a name there is an account, and its runner is who this browser was',
 	);
+	ok(/^[0-9a-f]{16}$/.test(made.said.key), 'and a key to file things under');
 	same([...ann.jar.keys()], ['redline-in'], 'and one cookie');
 	same((await ann.me()).said, made.said, 'they are signed in');
 	same((await ann.me({ token: ann.token })).said, made.said, 'and sending the token again changes nothing');
@@ -446,8 +449,32 @@ async function tryCheats({ store, handle }: Where) {
 		const b = bob.copy();
 		return () => b.me().then(a => a.status);
 	});
+	const ann2 = new Browser(handle);
+	const sub3 = someone();
+	await ann2.signIn(sub3);
+	await ann2.join('ANN');
+	const tried: unknown[] = [];
+	for (let n = 0; n < 6; n++) tried.push((await bob.post('name', { name: 'ANN' })).status);
+	same(
+		[[...new Set(tried)], (await bob.copy().post('name', { name: 'BOB 0' })).status],
+		[[409], 200],
+		'names that are taken are not counted',
+	);
+	const old = new Browser(handle);
+	const before2 = logged.length;
+	for (let n = 0; n < 62; n++) {
+		old.jar = new Map(ann2.jar);
+		await old.post('out');
+	}
+	same(
+		[logged.length > before2, old.jar.size],
+		[true, 0],
+		'an old cookie that signs out again and again asks no more, and goes all the same',
+	);
+	await ann2.signIn(sub3);
+	await ann2.post('forget');
 	let n = 0;
-	await twice(5, [200, 429, 429], 'five other names a day, wherever one is', async () => {
+	await twice(4, [200, 429, 429], 'five other names a day, wherever one is', async () => {
 		if (n) await sleep(1);
 		const from = n;
 		return () =>
@@ -738,7 +765,7 @@ async function tryMerge(where: Where) {
 	// afterwards
 	const later = await judge('only there:1', g, 400);
 	same(
-		later !== 'copied' && [later.id, later.name, later.rank, later.best],
+		typeof later === 'object' && [later.id, later.name, later.rank, later.best],
 		[h, 'ANN', 1, 400],
 		"what the guest sends then is the account's",
 	);
@@ -754,7 +781,7 @@ async function tryMerge(where: Where) {
 	const [own, other] = await Promise.all([g, stranger].map(id => store.me({ session: zoe.session, id, known: true })));
 	same(
 		['id' in own! && own.theirs, 'id' in other! && other.theirs, await store.me({ session: 'nobody', id: stranger })],
-		[true, false, { linked: false }],
+		[ann.google, '', { linked: false }],
 		'a token that is known already says whose it is, and is not made part of anything',
 	);
 
@@ -763,7 +790,7 @@ async function tryMerge(where: Where) {
 	const theirs = await bob.me(g);
 	same(
 		'id' in theirs && [theirs.theirs, theirs.bests],
-		[true, []],
+		[ann.google, []],
 		'a guest who is part of an account does not become part of another',
 	);
 	same(
@@ -781,7 +808,7 @@ async function tryMerge(where: Where) {
 	});
 	same(
 		second !== 'taken' && [second.theirs, second.id === g || second.id === h, second.progress.finished],
-		[true, false, []],
+		[ann.google, false, []],
 		'nor by making one: that begins with nothing of theirs',
 	);
 
@@ -831,6 +858,11 @@ async function tryMerge(where: Where) {
 	same(await orphans(where), [], 'and nothing is left behind anywhere');
 
 	// leaving
+	same(
+		[await store.forget(g, 'nobody'), (await store.accounts(h)).total],
+		[false, 1],
+		'a session that is over ends nothing, and not the account of the token that comes along',
+	);
 	await store.forget(g);
 	same(
 		[await store.account(ann.session), (await store.accounts(h)).total, (await store.shares(h)).total],
@@ -838,8 +870,18 @@ async function tryMerge(where: Where) {
 		'FORGET ME with the token of any guest ends the account',
 	);
 	same(await board('only there:1'), [`${bob.id} 380`], 'and all its runs, and no others');
+	const since = [
+		await judge('only there:1', g, 300, { known: true }),
+		await judge('only there:1', g, 300, { session: 'nobody' }),
+		await store.share(run('only there:1', g, 300, { known: true }), 'since'),
+	];
+	same(
+		[since, await board('only there:1'), await store.shared('since')],
+		[['out', 'out', 'out'], [`${bob.id} 380`], null],
+		'what is sent for it later is not kept, if the browser says that there was an account',
+	);
 	const back = await judge('only there:1', g, 300);
-	same(back !== 'copied' && [back.id, back.name], [g, ''], 'after that the token is that of a guest');
+	same(typeof back === 'object' && [back.id, back.name], [g, ''], 'after that the token is that of a guest');
 	for (const p of [zoe, bob, dan, eve, fay]) await store.forget('', p.session);
 	for (const s of ['session CAT']) await store.forget('', s);
 	same((await store.accounts()).total, 0, 'and a session alone ends the others');
@@ -858,17 +900,25 @@ function dice(seed: number) {
 }
 
 /**
- * Hundreds of things in any order: guests and accounts who run, share, sign in, become one and leave. What must come of it is
- * simple to say, so it is worked out here as well: of all the runs of one person, the best on each board, and of two that
- * are the same the one that came first.
+ * Hundreds of things in any order: guests and accounts who run, share, sign in, become one, change their names and leave.
+ * What must come of it is simple to say, so it is worked out here as well: of all the runs of one person, the best on each
+ * board, and of two that are the same the one that came first. And whatever looks different from before, somebody was told.
  */
 async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce = false) {
-	const { store, query, schema } = where;
+	const { store, query, schema, lost } = where;
 	const roll = dice(seed);
+	/** One thing after another, and no server that tells nobody. */
+	const calm = !old.length && !atOnce;
 	const GUESTS = 7;
 	const PEOPLE = 3;
 	const guest = (n: number) => `${seed.toString(16).padStart(3, '0')}${n}`.padStart(16, 'd');
-	const person = (n: number) => ({ google: `any ${seed} ${n}`, session: `any ${seed} ${n}`, name: `P${n} OF ${seed}` });
+	/** Whoever has to ask for an account again asks for another session, as the server does. */
+	const sessions = Array<number>(PEOPLE).fill(0);
+	const person = (n: number) => ({
+		google: `any ${seed} ${n}`,
+		session: `any ${seed} ${n} ${sessions[n]}`,
+		name: `P${n} OF ${seed}`,
+	});
 	/** The runs of everyone, whose guest, or whose account they are. */
 	let all: { on: string; ms: number; run: string; of: string }[] = [];
 	let links: { code: string; of: string }[] = [];
@@ -889,9 +939,62 @@ async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce
 		waiting.push(what);
 		if (waiting.length >= 12) await arrive();
 	};
+	/** What they are called: p0 is the first account, g0 the first guest. A guest with the name of an account loses it. */
+	const names = new Map<string, string>();
+	const NAMES = ['ANN', 'BOB', 'CAT', person(0).name];
+	const isTaken = (name: string, by = '') => [...names].some(([of, n]) => of[0] === 'p' && of !== by && n === name);
+	const take = (of: string, name: string) => {
+		for (const [guest, n] of names) if (guest[0] === 'g' && n === name) names.set(guest, '');
+		names.set(of, name);
+	};
+	/** Do it, or do it and hear nothing of it, and then do it again. */
+	const doing = async <T>(what: () => Promise<T>, again = () => {}): Promise<T> => {
+		if (!calm || !lost || roll(8)) return what();
+		lost.in = roll(2);
+		try {
+			return await what();
+		} catch {
+			again();
+			return what();
+		} finally {
+			lost.in = -1;
+		}
+	};
+	const told = new Set<string>();
+	const unsure = new Set<string>();
+	if (calm)
+		store.changed = ({ boards = [], codes = [], unsure: id }) => {
+			for (const what of [...boards, ...codes]) told.add(what);
+			if (id) unsure.add(id);
+		};
+	/** What the public pages show of each board and each shared run. */
+	const shown = async () => {
+		const all = new Map<string, string>();
+		for (let b = 0; b < 4; b++) {
+			const on = `any:${seed}:${b}`;
+			all.set(on, JSON.stringify((await store.board(on, 100)).rows));
+		}
+		for (const link of await store.links())
+			if (link.code.startsWith(`any ${seed} `)) all.set(link.code, link.name + link.id);
+		return all;
+	};
+	let before = calm ? await shown() : null;
+	/** Is everybody told who has to know? */
+	const hear = async (step: number) => {
+		if (!before) return;
+		for (const id of unsure) for (const what of Object.values(await store.traces(id)).flat()) told.add(what);
+		const now = await shown();
+		for (const what of new Set([...before.keys(), ...now.keys()]))
+			if (before.get(what) !== now.get(what) && !told.has(what))
+				wrong.push(`until ${step} nobody has told of ${what}: ${before.get(what)} is ${now.get(what)}`);
+		before = now;
+		told.clear();
+		unsure.clear();
+	};
 	const merge = (g: number, p: number) => {
 		if (part.has(g)) return;
 		part.set(g, p);
+		names.delete(`g${g}`);
 		for (const x of [...all, ...links]) if (x.of === `g${g}`) x.of = `p${p}`;
 	};
 
@@ -903,14 +1006,19 @@ async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce
 		const by = !session && old.length && roll(3) === 0 ? old[roll(old.length)] : store;
 		const on = `any:${seed}:${roll(4)}`;
 		const id = guest(g);
+		// a guest may have one from a server without accounts
+		const name = calm && !session && roll(4) === 0 ? NAMES[roll(NAMES.length)] : null;
+		const call = () => void (name && of[0] === 'g' && names.set(of, isTaken(name) ? '' : name));
+		if (step % 16 === 0) await hear(step);
 		if (what < 62) {
 			// with many at once nobody knows who was first
 			const ms = atOnce ? 1000 + ((step * 7919) % 5003) : 500 + roll(12);
 			const run = `any ${seed} ${++made}`;
-			const sent = { on, id, ms, run, name: by === store ? null : 'OLD', tapes: [`tape of ${run}`], splits: [ms] };
+			const sent = { on, id, ms, run, name: by === store ? name : 'OLD', tapes: [`tape of ${run}`], splits: [ms] };
 			all.push({ on, ms, run, of });
+			call();
 			await during(
-				by.judge({ ...sent, ...(by === store && { session }) }).then(said => {
+				doing(() => by.judge({ ...sent, ...(by === store && { session }) })).then(said => {
 					if (said === 'copied') wrong.push(`${run} copied`);
 				}),
 			);
@@ -921,21 +1029,36 @@ async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce
 			const code = `any ${seed} ${made}`;
 			if (!('share' in by)) continue;
 			links.push({ code, of });
+			call();
+			const { share } = by;
 			await during(
-				by.share(
-					{
-						on,
-						id,
-						ms: 1,
-						run,
-						name: by === store ? null : '',
-						tapes: ['t'],
-						splits: [],
-						...(by === store && { session }),
-					} as Judging,
-					code,
+				doing(() =>
+					share.call(
+						by,
+						{
+							on,
+							id,
+							ms: 1,
+							run,
+							name: by === store ? name : '',
+							tapes: ['t'],
+							splits: [],
+							...(by === store && { session }),
+						} as Judging,
+						code,
+					),
 				),
 			);
+		} else if (calm && what < 82) {
+			if (roll(3) === 0) {
+				await doing(() => store.rename(id, '', false));
+				if (names.has(`g${g}`)) names.set(`g${g}`, '');
+			} else if (has.has(p)) {
+				const wanted = NAMES[roll(NAMES.length)];
+				const said = await doing(() => store.call(person(p).session, wanted));
+				if ((said === 'taken') !== isTaken(wanted, `p${p}`)) wrong.push(`${wanted}: ${JSON.stringify(said)}`);
+				if (said !== 'taken') take(`p${p}`, wanted);
+			}
 		} else if (what < 95) {
 			const along = roll(4) > 0;
 			const was = has.has(p);
@@ -948,16 +1071,23 @@ async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce
 				merge(g, p);
 			}
 			has.add(p);
-			if (was) await during(store.me({ session: person(p).session, id: along ? id : '' }));
+			if (was) await during(doing(() => store.me({ session: person(p).session, id: along ? id : '' })));
 			else {
+				// a name that nobody else can have
+				const name = isTaken(person(p).name) ? `NEW ${p} OF ${seed}` : person(p).name;
 				// the others have to know whose session it is
-				const mine = await store.join({ ...person(p), id: along ? id : '' });
+				const mine = await doing(
+					() => store.join({ ...person(p), name, id: along ? id : '' }),
+					() => sessions[p]++,
+				);
 				if (mine === 'taken') wrong.push('taken');
 				else runner.set(`p${p}`, mine.id);
+				take(`p${p}`, name);
 			}
 		} else if (!atOnce) {
 			const gone = session ? p : part.get(g);
-			await store.forget(session ? '' : id, session);
+			await doing(() => store.forget(session ? '' : id, session));
+			names.delete(of);
 			if (gone !== undefined) {
 				has.delete(gone);
 				for (const [g, of] of part) if (of === gone) part.delete(g);
@@ -967,6 +1097,8 @@ async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce
 		}
 	}
 	await arrive();
+	await hear(160);
+	store.changed = () => {};
 	// what servers from before have left
 	for (const p of has) await store.me({ session: person(p).session });
 	const idOf = (of: string) => runner.get(of) ?? guest(Number(of.slice(1)));
@@ -976,11 +1108,7 @@ async function tryAnyOrder(where: Where, seed: number, old: Store[] = [], atOnce
 		const wanted = new Map<string, string>();
 		// in the order in which they came
 		for (const r of all.filter(r => r.on === on).sort((x, y) => x.ms - y.ms))
-			if (!wanted.has(r.of))
-				wanted.set(
-					r.of,
-					`${idOf(r.of)} ${r.ms} tape of ${r.run} ${r.of[0] === 'p' ? person(Number(r.of[1])).name : ''}`,
-				);
+			if (!wanted.has(r.of)) wanted.set(r.of, `${idOf(r.of)} ${r.ms} tape of ${r.run} ${names.get(r.of) ?? ''}`);
 		const { rows } = await store.board(on, 100);
 		const got = await Promise.all(
 			rows.map(
@@ -1113,6 +1241,15 @@ async function tryTogether({ store, handle, query, schema }: Where) {
 		desk.id,
 		'somebody signed in is the account, whatever the token',
 	);
+	const alone = new Browser(handle);
+	alone.jar = new Map(phone.jar);
+	const own = (await alone.post('run', { ...sent(alone, middle), alone: true })).said;
+	await alone.post('forget', { token: alone.token, alone: true });
+	same(
+		[own.error ?? own.id, (await boardAt(desk)).map(r => r[0]), (await desk.me()).said.state],
+		['copied', [desk.id], 'in'],
+		'unless the browser knows nothing of them: then its token counts, also for FORGET ME',
+	);
 
 	// a dead session
 	const dead = phone.copy();
@@ -1148,11 +1285,31 @@ async function tryTogether({ store, handle, query, schema }: Where) {
 			if ((await query(`select * from ${schema}.${t}`)).length) left.push(t);
 		same(left, [], 'there is not a row left in any table');
 	}
+	const orphan = await desk.post('run', { ...sent(desk, fast), alone: true, known: true });
 	same(
-		[await desk.signIn(sub), (await desk.join('ANN')).said.bests],
-		['/play/wire#signin=new', []],
-		'the next time they are new, and the name is free',
+		[orphan.status, orphan.said, (await desk.post('share', { ...sent(desk, fast), alone: true, known: true })).said],
+		[401, { error: 'out' }, { error: 'out' }],
+		'a page that is still open there can send nothing for it',
 	);
+	same([await boardAt(desk), await store.links()], [[], []], 'which would be on a board for good');
+	const back = await desk.signIn(sub);
+	const newer = (await desk.join('ANN')).said as Account;
+	same([back, newer.bests], ['/play/wire#signin=new', []], 'the next time they are new, and the name is free');
+	same(newer.key, joined.key, 'and find what they have filed away');
+
+	// two requests with the token of somebody else who has been here, as after an answer that got lost
+	const [bob, ann] = [new Browser(handle), new Browser(handle)];
+	await bob.signIn(someone());
+	await bob.join('BOB');
+	await ann.signIn(someone());
+	await ann.join('CAT');
+	const both2 = [ann.copy(), ann.copy()].map(b => b.post('forget', { token: bob.token }));
+	same(
+		[(await Promise.all(both2)).map(a => a.status).sort(), (await bob.me()).said.state, (await ann.me()).said.state],
+		[[200, 401], 'in', 'out'],
+		'deleting an account twice at once never ends that of the token',
+	);
+	await bob.post('forget');
 
 	// signed in, without having sent the token yet
 	const late = new Browser(handle);
@@ -1246,6 +1403,27 @@ async function tryOld(where: Where & { query: Query }, olds: Store[], fresh: () 
 			['', 'GUEST', name],
 			'an account keeps its name, and nobody else has it, whatever an old server writes',
 		);
+		const last = run(on('d'), g, 400);
+		await old.judge({ ...last, name });
+		if ('share' in old) await old.share({ ...last, ms: 390, run: `mine ${n}`, name }, `mine ${n}`);
+		const again = [
+			await store.judge({ ...last, id: h }),
+			await store.share({ ...last, id: h }, `again ${n}`),
+			...('share' in old ? [await store.share({ ...last, run: `mine ${n}`, id: h }, `again ${n}`)] : []),
+		];
+		ok(
+			again.every(a => typeof a === 'object'),
+			'a run that it has judged for a guest is their own, when the account sends it',
+		);
+		const zoe = await person(`ZOE ${n}`, who(903 + n * 10));
+		const mixed = await store.me({ session: ann.session, id: zoe.id, known: true });
+		same(
+			'id' in mixed && [mixed.theirs, mixed.bests.map(b => b.on)],
+			[zoe.google, [on('a'), on('b'), on('d')]],
+			'whose token it is, is known also while such runs are gathered',
+		);
+		await store.forget('', zoe.session);
+		await by('a', g, 400, 'GUEST');
 		if (n % 2) await ann.me();
 		// or whoever comes first on another day
 		else await fresh().judge(run('another:1', who(999), 500));
@@ -1285,15 +1463,39 @@ async function tryOld(where: Where & { query: Query }, olds: Store[], fresh: () 
 			{ id: h, name: `NEW ${n}` },
 			'which can still choose another name',
 		);
+		same(
+			(await store.board(on('a'), 9)).rows.map(r => r.name),
+			[''],
+			'and a guest who was called so as well is not called so again',
+		);
 		const late = await store.judge(run(on('c'), h, 700));
-		same(late !== 'copied' && [late.id, late.name], [h, `NEW ${n}`], 'and runs under it');
+		same(typeof late === 'object' && [late.id, late.name], [h, `NEW ${n}`], 'and runs under it');
+		await by('a', x, 290, `NEW ${n}`);
 		await store.forget(h);
+		same((await store.board(on('a'), 9)).rows[0].name, '', 'nor when the account is deleted');
 		for (const id of [g, x, who(998), who(999)]) await store.forget(id);
 	}
 
 	const wrong: string[] = [];
 	for (let seed = 1; seed <= 12; seed++) wrong.push(...(await tryAnyOrder(where, 100 + seed, olds)));
 	same(wrong, [], 'twelve times 160 things in any order, a third of them by old servers');
+}
+
+/** An account with more guests than anybody has. Everything that is done to it has to hold them all. */
+async function tryCrowd({ store, query, schema }: Where & { query: Query }) {
+	const { run, person, board } = runs(store);
+	const ann = await person('CROWD', who(1));
+	await query(`insert into ${schema}.guests select 'crowd ' || n, account, now() - n * interval '1 day'
+		from ${schema}.accounts, generate_series(1, ${PARTS + 200}) n where name = 'CROWD'`);
+	await store.judge(run('crowd:1', who(2), 500));
+	await ann.me(who(2));
+	const left = await query(`select guest from ${schema}.guests where guest like 'crowd%' order by made limit 1`);
+	same(
+		[(await store.accounts(ann.id)).rows[0].guests, left[0].guest, await board('crowd:1')],
+		[PARTS, `crowd ${PARTS - 1}`, [`${ann.id} 500`]],
+		`of more than ${PARTS} guests the oldest are no part of an account any more`,
+	);
+	await store.forget(ann.id);
 }
 
 /** What only many at once can get wrong. Here they come one after the other: see postgres.ts. */
@@ -1340,6 +1542,13 @@ async function tryAtOnce(where: Where, olds: Store[]) {
 		await store.forget(g);
 		if ((await board(on)).length || (await store.accounts(h)).total) odd.push('still there');
 	}
+	for (let n = 0; n < 15; n++) {
+		const g = who(700 + n);
+		await store.judge(run(`name:${n}`, g, 500, { name: 'MINE' }));
+		await Promise.all([1, 2].map(i => store.judge(run(`name:${n}`, g, 500 - i))).concat(store.rename(g, '') as any));
+		if ((await store.board(`name:${n}`, 1)).rows[0].name) odd.push('still has the name that they gave up');
+		await store.forget(g);
+	}
 	same(
 		[odd, await orphans(where)],
 		[[], []],
@@ -1372,13 +1581,34 @@ async function tryLost({ url, late }: Awaited<ReturnType<typeof openPostgres>>) 
 		['no answer: TimeoutError', [{ boards: [], codes: [], unsure: g }]],
 		'so is who has become part of an account',
 	);
-	same(await store.traces(g), { boards: ['lost:1'], codes: ['lost'] }, 'and then it is known where they are now');
+	same(
+		await store.traces(g),
+		{ boards: ['lost:1'], codes: ['lost'], gone: [h] },
+		'and then it is known where they are now',
+	);
+	for (let n = 1; n < SHARES; n++) await store.share(run(`lost:${n}`, g, 600), `lost ${n}`);
+	news.length = 0;
+	late.push({ words: 'ahead as', about: g, ms: 5600 });
+	late.push({ words: 'fits as', about: g, ms: 5600 });
+	await Promise.all([
+		store.judge(run('lost:2', g, 500)).catch(() => {}),
+		store.share(run('lost:3', g, 400), 'lost more').catch(() => {}),
+	]);
+	same(
+		news.sort((a, b) => b.boards.length - a.boards.length),
+		[
+			{ boards: ['lost:2'], codes: [], unsure: g },
+			{ boards: [], codes: ['lost more', 'lost', 'lost 1', 'lost 2'], unsure: g },
+		],
+		'and where there is a run, or none any more, although nobody has heard of it',
+	);
+	same([!!(await store.shared('lost more')), await store.shared('lost')], [true, null], 'for it is there');
 	late.push({ words: 'for update', about: g, ms: 5600 });
 	news.length = 0;
 	await store.forget(g).catch(() => {});
 	same(
-		[news[0]?.boards, news[0]?.codes, (await store.accounts()).total],
-		[['lost:1'], ['lost'], 0],
+		[news[0]?.boards, news[0]?.codes.length, (await store.accounts()).total],
+		[['lost:1', 'lost:2'], SHARES, 0],
 		'and who has left',
 	);
 	store.changed = () => {};
@@ -1498,13 +1728,14 @@ async function tryAll(where: Where) {
 
 const local = await openPostgres();
 /** Everything that only a database can get wrong as well. */
-async function tryPostgres(url: string, stage: string, query: Query) {
+async function tryPostgres(url: string, stage: string, query: Query, lost?: { in: number }) {
 	const store = new PostgresStore(url, stage);
-	const where = { store, handle: handleOf(store), query, schema: `redline_${stage}` };
+	const where = { store, handle: handleOf(store), query, schema: `redline_${stage}`, lost };
 	await store.accounts();
 	await tryAll(where);
 	const olds = await oldStores(url, stage);
 	await tryOld(where, olds, () => new PostgresStore(url, stage));
+	await tryCrowd(where);
 	await tryAtOnce(where, olds);
 }
 try {
@@ -1515,7 +1746,7 @@ try {
 	await tryAtOnce(where, []);
 	console.log('  on Postgres:');
 	const look: Query = async text => (await local.db.query(text)).rows as Record<string, any>[];
-	await tryPostgres(local.url, 'preview', look);
+	await tryPostgres(local.url, 'preview', look, local.lost);
 	await tryLost(local);
 	await tryWeb(local);
 	if (process.argv.includes('neon')) {

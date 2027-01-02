@@ -52,8 +52,9 @@ export default function Page() {
 				{accounts && (
 					<p>
 						A cookie keeps you signed in, until 90 days after you were last here. Two others are only there while you
-						sign in, for 30 minutes at most. Signing out puts what belongs to your account aside in that browser, where
-						it waits for you. On a computer that is not yours, clear the data of this site afterwards.
+						sign in, for 30 minutes at most. Signing out puts what belongs to your account aside in that browser, under
+						a code that is the same whenever you sign in, and there it waits for you. On a computer that is not yours,
+						clear the data of this site afterwards.
 					</p>
 				)}
 			</section>
@@ -62,16 +63,18 @@ export default function Page() {
 				<p>
 					While ONLINE is on, your best runs are sent to the server: what you pressed and where you looked, moment by
 					moment. The server runs them again to work out your time. It stores the time, the name that you go by in the
-					game, a code that is made from your key, and one that is made from the run, so that nobody else can send the
-					same. Of the first 50 on a board it also stores the run, so that others can race it.
+					game, when you last sent something, a code that is made from your key, and one that is made from the run, so
+					that nobody else can send the same. Of the first 50 on a board it also stores the run, so that others can race
+					it.
 				</p>
 				<p>
-					Everyone can see this: on the boards, on a page with all your runs, and as your ghost. A board is deleted once
-					nobody has run on it for 90 days.
+					Everyone can see the times, the names and the runs: on the boards, on a page with all that is yours, and as
+					your ghost. A board is deleted once nobody has run on it for 90 days.
 				</p>
 				<p>
-					A run that you SHARE is stored too. Everyone who has the link can race it, and it is on the page with your
-					runs. It stays until you have yourself deleted, or have shared 100 others after it.
+					A run that you SHARE is stored too, with when you last shared it. Everyone who has the link can race it, and
+					it is on the page with your runs. It stays until you have yourself deleted, or have shared 100 others after
+					it.
 				</p>
 				<p>
 					With ONLINE off the game sends nothing, unless you ask to be {accounts ? 'signed out or deleted' : 'deleted'}.
@@ -87,10 +90,11 @@ export default function Page() {
 						not the number.
 					</p>
 					<p>
-						Beside that we store the name you choose, the day you chose it, which levels you have finished or opened,
-						settings such as look speed and volume, and a code for each browser that you have signed in with. Of these,
-						only the name is shown to others. They stay until you delete the account. While a browser is signed in, we
-						also store when it was last used. That goes when you sign out, or after 90 days.
+						Beside that we store the name you choose, when you made the account, which levels you have finished or
+						opened, settings such as look speed and volume and when you last changed them, and a code for each browser
+						that you have signed in with, and since when. Of these, only the name is shown to others. They stay until
+						you delete the account. While a browser is signed in, we also store on which day it was last used. That goes
+						when you sign out, or after 90 days.
 					</p>
 				</section>
 			)}
@@ -106,11 +110,14 @@ export default function Page() {
 				<h2>WHO ELSE IS INVOLVED</h2>
 				<ul>
 					<li>
-						<b>Vercel</b> runs the server. Everything you ask this site for goes through it, and so it sees your
-						internet address.
+						<b>Vercel</b> runs the server. Everything you ask this site for goes through it, so it sees your internet
+						address and what browser you have, and may keep a record of that for a while. It also keeps copies of what
+						everyone can see, so that the database need not be asked each time. Those of the boards are made anew when
+						something on them changes or is deleted, and after about a week at the latest. Those of a run that others
+						can race stay until its runner is deleted.
 					</li>
 					<li>
-						<b>Neon</b> runs the database, in London, where all that is stored on the server is. What is deleted there
+						<b>Neon</b> runs the database, in London, where everything is that the server stores. What is deleted there
 						can be brought back for a short time, in case something breaks.
 					</li>
 					{accounts && (
@@ -129,7 +136,8 @@ export default function Page() {
 					{accounts ? 'FORGET ME, or DELETE ACCOUNT if you have one' : 'FORGET ME'}. It takes your runs, your shared
 					links and your name off the server
 					{accounts && ', and the account with all that is stored for it'}, at once. Copies of a board may be seen for
-					some minutes more, and those of a ghost for an hour.
+					some minutes more, and those of a ghost for an hour. Should something break at that moment, it can take the
+					week that a copy lasts.
 				</p>
 				<p>
 					What is in your browser stays there until you clear the data of this site. Do that last: without the key in it
